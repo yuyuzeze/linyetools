@@ -75,7 +75,10 @@ impl MeetingAudioExtractor for FfmpegMeetingAudioExtractor {
         if cancel.is_cancelled() {
             return Err(CorrectionError::Cancelled);
         }
-        let mut child = Command::new(&self.ffmpeg)
+        let mut command = Command::new(&self.ffmpeg);
+        #[cfg(windows)]
+        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW: no console flash from the GUI app
+        let mut child = command
             .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
             .arg(media)
             .args(["-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le"])

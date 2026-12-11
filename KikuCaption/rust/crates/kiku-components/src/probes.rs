@@ -61,7 +61,8 @@ pub fn run_version(exe: &Path, timeout: Duration) -> ToolRun {
     if !exe.is_file() {
         return ToolRun { started: false, exit_code: -1, stdout: String::new() };
     }
-    let mut child = match std::process::Command::new(exe)
+    // Hidden: the app is a GUI process, so a console child would flash a window.
+    let mut child = match kiku_recording::process::hidden(exe)
         .arg("-version")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
