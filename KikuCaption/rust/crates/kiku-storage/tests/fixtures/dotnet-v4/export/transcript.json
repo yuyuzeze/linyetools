@@ -1,0 +1,54 @@
+[
+  {
+    "id": "aaaaaaaa000000000000000000000001",
+    "sessionId": "11111111222233334444555555555555",
+    "sequenceNumber": 1,
+    "start": 0.5,
+    "end": 2.25,
+    "language": "ja",
+    "text": "おはようございます。",
+    "translation": "早上好。",
+    "status": "Translated",
+    "confidence": 0.9,
+    "createdAt": "2026-12-01T10:00:01.0000000+09:00"
+  },
+  {
+    "id": "aaaaaaaa000000000000000000000002",
+    "sessionId": "11111111222233334444555555555555",
+    "sequenceNumber": 2,
+    "start": 3,
+    "end": 2,
+    "language": "ja",
+    "text": "逆の時間",
+    "translation": null,
+    "status": "TranslationFailed",
+    "confidence": null,
+    "createdAt": "2026-12-01T10:00:02.0000000+09:00"
+  },
+  {
+    "id": "aaaaaaaa000000000000000000000003",
+    "sessionId": "11111111222233334444555555555555",
+    "sequenceNumber": 3,
+    "start": 3725.678,
+    "end": 3727.001,
+    "language": "ja",
+    "text": "  一時間後\n二行目  ",
+    "translation": null,
+    "status": "Final",
+    "confidence": 0.75,
+    "createdAt": "2026-12-01T10:00:03.0000000+09:00"
+  },
+  {
+    "id": "aaaaaaaa000000000000000000000006",
+    "sessionId": "11111111222233334444555555555555",
+    "sequenceNumber": 6,
+    "start": 4004,
+    "end": 4005.5,
+    "language": "ja",
+    "text": "翻訳済み",
+    "translation": "  已翻译  ",
+    "status": "Translated",
+    "confidence": 1,
+    "createdAt": "2026-12-01T10:00:06.0000000+09:00"
+  }
+]

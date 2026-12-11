@@ -1,0 +1,17 @@
+{
+  "sessionId": "11111111222233334444555555555555",
+  "startedAt": "2026-12-01T10:00:00.1234567+09:00",
+  "endedAt": "2026-12-01T11:30:00.0000000+09:00",
+  "recognitionLanguage": "ja",
+  "state": "Completed",
+  "outputDirectory": "rust\\crates\\kiku-storage\\tests\\fixtures\\dotnet-v4\\export",
+  "recordingPath": "C:\\rec\\meeting.mp4",
+  "segmentCount": 4,
+  "translatedCount": 2,
+  "translationEnabled": true,
+  "translationSource": "ja",
+  "translationTarget": "zh",
+  "translationModel": "gpt-4o-mini",
+  "appVersion": "dotnet-fixture",
+  "dataFormatVersion": 2
+}

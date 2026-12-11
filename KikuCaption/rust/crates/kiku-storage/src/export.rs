@@ -1,0 +1,161 @@
+//! Readable per-session files: transcript.json/.txt/.srt, translation.srt and session.json.
+
+use crate::{StorageError, TranscriptStore};
+use kiku_core::time::{clock, seconds_3, srt_time, to_iso};
+use kiku_core::{id_n, StoredSegment, StoredSession, TranscriptStatus};
+use serde_json::json;
+use std::fmt::Write as _;
+use std::io::Write as _;
+use std::path::Path;
+use uuid::Uuid;
+
+pub const DATA_FORMAT_VERSION: i32 = 2;
+
+/// Writes `content` to `path.tmp`, flushes it to disk, then renames over `path`.
+pub fn write_atomic(path: &Path, content: &str) -> std::io::Result<()> {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = std::path::PathBuf::from(tmp);
+    {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(content.as_bytes())?;
+        f.sync_all()?;
+    }
+    std::fs::rename(&tmp, path)
+}
+
+pub struct Exporter {
+    app_version: String,
+}
+
+impl Exporter {
+    pub fn new(app_version: impl Into<String>) -> Self {
+        Self { app_version: app_version.into() }
+    }
+
+    pub fn export(&self, store: &TranscriptStore, session_id: Uuid, output_directory: &Path) -> Result<(), StorageError> {
+        let stored = store
+            .get_session(session_id)?
+            .ok_or_else(|| StorageError::msg("session_not_found", "找不到会话，无法导出。"))?;
+        // A confirmed line stays through its translation lifecycle; only Partial is excluded.
+        let segments: Vec<StoredSegment> = store
+            .get_segments(session_id)?
+            .into_iter()
+            .filter(|s| s.segment.status != TranscriptStatus::Partial && !s.segment.text.trim().is_empty())
+            .collect();
+        let translated: Vec<&StoredSegment> = segments
+            .iter()
+            .filter(|s| {
+                s.segment.status == TranscriptStatus::Translated
+                    && s.segment.translation.as_deref().is_some_and(|t| !t.trim().is_empty())
+            })
+            .collect();
+
+        std::fs::create_dir_all(output_directory)?;
+        write_atomic(&output_directory.join("transcript.json"), &transcript_json(&segments))?;
+        write_atomic(&output_directory.join("transcript.txt"), &transcript_txt(&segments))?;
+        write_atomic(
+            &output_directory.join("transcript.srt"),
+            &srt(segments.iter().map(|s| (s, s.segment.text.trim()))),
+        )?;
+        if !translated.is_empty() {
+            write_atomic(
+                &output_directory.join("translation.srt"),
+                &srt(translated.iter().map(|s| (*s, s.segment.translation.as_deref().unwrap_or("").trim()))),
+            )?;
+        }
+        write_atomic(
+            &output_directory.join("session.json"),
+            &self.session_json(&stored, segments.len(), translated.len()),
+        )?;
+        Ok(())
+    }
+
+    fn session_json(&self, stored: &StoredSession, segment_count: usize, translated_count: usize) -> String {
+        let s = &stored.session;
+        // Legacy sessions (pre-v3) have no direction snapshot: infer the historical ja→zh behaviour.
+        let any = translated_count > 0;
+        let enabled = s.translation_enabled.unwrap_or(any);
+        let source = s
+            .translation_source
+            .clone()
+            .unwrap_or_else(|| if any { "ja".into() } else { s.recognition_language.clone() });
+        let target = s.translation_target.clone().or_else(|| any.then(|| "zh".to_string()));
+        let v = json!({
+            "sessionId": id_n(&s.id),
+            "startedAt": to_iso(&s.started_at),
+            "endedAt": s.ended_at.as_ref().map(to_iso),
+            "recognitionLanguage": s.recognition_language,
+            "state": stored.state,
+            "outputDirectory": s.output_directory,
+            "recordingPath": s.recording_path,
+            "segmentCount": segment_count,
+            "translatedCount": translated_count,
+            "translationEnabled": enabled,
+            "translationSource": source,
+            "translationTarget": target,
+            "translationModel": s.translation_model,
+            "appVersion": self.app_version,
+            "dataFormatVersion": DATA_FORMAT_VERSION,
+        });
+        pretty(&v)
+    }
+}
+
+fn transcript_json(segments: &[StoredSegment]) -> String {
+    let items: Vec<_> = segments
+        .iter()
+        .map(|s| {
+            let g = &s.segment;
+            json!({
+                "id": id_n(&g.id),
+                "sessionId": id_n(&g.session_id),
+                "sequenceNumber": s.sequence_number,
+                "start": num(seconds_3(g.start)),
+                "end": num(seconds_3(g.end)),
+                "language": g.language,
+                "text": g.text,
+                "translation": g.translation,
+                "status": g.status.as_str(),
+                "confidence": g.confidence.map(num),
+                "createdAt": to_iso(&g.created_at),
+            })
+        })
+        .collect();
+    pretty(&serde_json::Value::Array(items))
+}
+
+/// "[HH:mm:ss] text" per line, LF endings.
+fn transcript_txt(segments: &[StoredSegment]) -> String {
+    let mut b = String::new();
+    for s in segments {
+        let _ = writeln!(b, "[{}] {}", clock(s.segment.start), s.segment.text.trim());
+    }
+    b
+}
+
+/// SRT with CRLF endings, contiguous numbering, end clamped to start.
+fn srt<'a>(items: impl Iterator<Item = (&'a StoredSegment, &'a str)>) -> String {
+    let mut b = String::new();
+    for (i, (s, text)) in items.enumerate() {
+        let start = s.segment.start;
+        let end = s.segment.end.max(start);
+        let _ = write!(b, "{}\r\n{} --> {}\r\n{}\r\n\r\n", i + 1, srt_time(start), srt_time(end), text);
+    }
+    b
+}
+
+/// Matches System.Text.Json's indented output on Windows: two-space indent, CRLF line breaks, CJK
+/// unescaped. Raw newlines only come from the formatter (newlines inside strings are escaped).
+fn pretty(v: &serde_json::Value) -> String {
+    serde_json::to_string_pretty(v).unwrap_or_default().replace('\n', "\r\n")
+}
+
+/// .NET writes a whole double as `3`, not `3.0`.
+fn num(x: f64) -> serde_json::Value {
+    if x.fract() == 0.0 && x.abs() < 9.0e15 {
+        serde_json::Value::from(x as i64)
+    } else {
+        serde_json::Value::from(x)
+    }
+}

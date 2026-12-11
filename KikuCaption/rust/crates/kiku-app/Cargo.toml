@@ -1,0 +1,24 @@
+[package]
+name = "kiku-app"
+description = "KikuCaption desktop app (Tauri 2)."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "KikuCaption"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde.workspace = true
+serde_json.workspace = true
+
+[features]
+# `cargo build` without the Tauri CLI must opt into serving dist/ from the binary.
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]

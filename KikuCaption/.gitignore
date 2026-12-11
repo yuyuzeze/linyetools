@@ -53,3 +53,4 @@ tools/ffmpeg/*.dll
 tools/kiku-worker/*
 !tools/kiku-worker/.gitkeep
 /rust/target/
+/rust/crates/kiku-app/gen/
