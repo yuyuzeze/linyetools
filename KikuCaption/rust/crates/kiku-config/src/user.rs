@@ -109,7 +109,7 @@ impl Default for UserSettings {
 pub fn user_data_dir() -> PathBuf {
     std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
-        .unwrap_or_else(|| std::env::temp_dir())
+        .unwrap_or_else(std::env::temp_dir)
         .join("KikuCaption")
 }
 

@@ -5,7 +5,7 @@ use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
 pub struct AppConfig {
     pub speech: SpeechSettings,
@@ -14,19 +14,6 @@ pub struct AppConfig {
     pub subtitle: SubtitleSettings,
     pub storage: StorageSettings,
     pub model_download: ModelDownloadSettings,
-}
-
-impl Default for AppConfig {
-    fn default() -> Self {
-        Self {
-            speech: SpeechSettings::default(),
-            translation: TranslationSettings::default(),
-            recording: RecordingSettings::default(),
-            subtitle: SubtitleSettings::default(),
-            storage: StorageSettings::default(),
-            model_download: ModelDownloadSettings::default(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
