@@ -6,20 +6,15 @@
 
 1. 解压 `KikuCaption-<版本>-win-x64.zip` 到一个**用户可写目录**（如桌面或文档下的文件夹，**不要**放在
    `C:\Program Files`，否则默认输出目录不可写）。
-2. 安装 **Python 3.13.x**（勾选「Add to PATH」）。
-3. 在解压目录打开 PowerShell，运行一次性环境安装：
-   ```powershell
-   ./setup-python.ps1
-   ```
-   它创建 venv 并安装锁定依赖（不含模型）。
-4. **FFmpeg**：包内 `tools/ffmpeg` 若已含 `ffmpeg.exe`/`ffprobe.exe` 即可；否则在 `appsettings.json` 设置
+2. 不需要安装 Python：语音识别程序（`tools/kiku-worker`，whisper.cpp）已内置。
+3. **FFmpeg**：包内 `tools/ffmpeg` 若已含 `ffmpeg.exe`/`ffprobe.exe` 即可；否则在 `appsettings.json` 设置
    `Recording:FFmpegPath` 指向本机 FFmpeg。FFmpeg 为 **GPL v3**，分发义务见 `THIRD_PARTY_NOTICES.md`。
 
 ## 2. 首次启动
 
 - 双击 `KikuCaption.exe`。程序做环境预检并显示结果（通过/警告/阻断）。
-- **模型首次下载**：首次识别会下载 faster-whisper `small` 模型（约 464 MB，**需联网一次**，有进度与磁盘提示）。
-  下载完成后**可离线使用、不重复下载**。
+- **模型下载**：打开「环境」页，在「语音识别模型」中点击下载 Whisper `small`（约 264 MB，**需联网一次**，有进度显示）；
+  会后校正需要再下载 `medium`（约 823 MB）。下载后会校验 SHA-256 并试加载一次，之后**可离线使用、不重复下载**。
 
 ## 3. 录制一场 Teams 会议
 

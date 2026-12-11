@@ -38,7 +38,7 @@ public sealed class UserSettingsStore
         {
             // First launch: the packaged edition decides the speech-recognition default. The Full
             // edition (and any dev build) defaults ON; the RecordingOnly edition defaults OFF because
-            // it ships without Python/Whisper. The user can flip it in Settings and upgrade later.
+            // it ships without Whisper models. The user can flip it in Settings and upgrade later.
             return (new UserSettings { EnableSpeechRecognition = FirstLaunchSpeechDefault() }, false);
         }
 

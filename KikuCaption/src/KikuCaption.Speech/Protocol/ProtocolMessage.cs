@@ -4,7 +4,7 @@ namespace KikuCaption.Speech.Protocol;
 
 /// <summary>
 /// One protocol message. A single flat record covers every message type; unused fields are
-/// null and omitted from the wire form. Property names match the Python worker exactly.
+/// null and omitted from the wire form. Property names match the Rust worker exactly.
 /// </summary>
 public sealed record ProtocolMessage
 {

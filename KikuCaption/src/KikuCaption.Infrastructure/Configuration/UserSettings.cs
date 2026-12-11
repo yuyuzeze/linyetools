@@ -10,7 +10,6 @@ public sealed record UserSettings
     public string? OutputDirectory { get; init; }
     public string RecognitionLanguage { get; init; } = "ja";
     public string? WhisperModelPath { get; init; }
-    public string? PythonPath { get; init; }
     public string? FFmpegPath { get; init; }
     public string CaptureType { get; init; } = "screen";
     public string? CaptureTarget { get; init; }
@@ -30,7 +29,7 @@ public sealed record UserSettings
 
     // UI-R6A: enable local speech recognition. Default true preserves existing behavior; a missing
     // field in an older settings file also defaults to true (record init default). When false, a
-    // meeting only records screen + system audio + optional mic (no Python/Whisper/captions). Takes
+    // meeting only records screen + system audio + optional mic (no Whisper/captions). Takes
     // effect from the NEXT meeting (snapshotted into SessionCapabilities at start).
     public bool EnableSpeechRecognition { get; init; } = true;
 

@@ -10,7 +10,7 @@ namespace KikuCaption.App.ViewModels;
 
 /// <summary>
 /// Milestone 2 verification panel: pick a WAV, choose ja/zh, and recognize it via the resident
-/// Python worker. All work is async so the UI never blocks on model load or inference.
+/// Rust speech worker. All work is async so the UI never blocks on model load or inference.
 /// </summary>
 public partial class SpeechViewModel : ObservableObject
 {

@@ -9,10 +9,10 @@ using Xunit;
 
 namespace KikuCaption.Speech.Tests;
 
-public class PythonSpeechRecognizerTests
+public class WhisperSpeechRecognizerTests
 {
-    private static PythonSpeechRecognizer Create(FakeWhisperWorker worker) =>
-        new(worker, NullLogger<PythonSpeechRecognizer>.Instance);
+    private static WhisperSpeechRecognizer Create(FakeWhisperWorker worker) =>
+        new(worker, NullLogger<WhisperSpeechRecognizer>.Instance);
 
     private static SpeechOptions Options(string language = "ja", int timeoutMs = 5000) => new()
     {

@@ -378,7 +378,7 @@ public partial class RealtimeCaptionViewModel : ObservableObject, IMeetingCaptur
         bool recordingRequested = _recordingRuntime.FFmpegPath is not null;
 
         // Preflight before creating any session (Milestone 7 §2). When recognition is off, the speech
-        // dependencies (Python/worker/model) are skipped, not required, so they never block recording.
+        // dependencies (worker/model) are skipped, not required, so they never block recording.
         var report = await _preflight.RunAsync(recordingRequested, enableSpeech, SelectedCaptureType, SelectedWindow, CancellationToken.None);
         PreflightSummary = SummarizePreflight(report);
         if (report.HasBlocking)
@@ -447,7 +447,7 @@ public partial class RealtimeCaptionViewModel : ObservableObject, IMeetingCaptur
             Timeline.BeginSession(); // fresh full-meeting timeline (Milestone 3.1)
 
             // The Speech branch + pipeline are created + consumed ONLY when recognition is enabled. In
-            // recording-only mode we never create the pipeline, never start Python/Whisper, and never
+            // recording-only mode we never create the pipeline, never start the speech worker, and never
             // produce captions/translation.
             Guid sessionId;
             if (_sessionCapabilities.SpeechRecognitionEnabled)

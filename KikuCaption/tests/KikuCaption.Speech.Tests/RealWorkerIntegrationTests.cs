@@ -11,9 +11,8 @@ using Xunit.Abstractions;
 namespace KikuCaption.Speech.Tests;
 
 /// <summary>
-/// End-to-end tests against the REAL Python worker + faster-whisper small model. Disabled by
-/// default (set <c>KIKU_REALMODEL=1</c> to run) so the normal suite stays fast and venv/model
-/// free. The Chinese-speech test additionally needs a 16 kHz mono WAV path in <c>KIKU_ZH_WAV</c>.
+/// End-to-end tests against the REAL Rust worker (kiku-worker) + GGML small model. Disabled by
+/// default (set <c>KIKU_REALMODEL=1</c> to run) so the normal suite stays fast and model free. The Chinese-speech test additionally needs a 16 kHz mono WAV path in <c>KIKU_ZH_WAV</c>.
 /// </summary>
 [Trait("Category", "RealModel")]
 public class RealWorkerIntegrationTests
@@ -26,32 +25,20 @@ public class RealWorkerIntegrationTests
 
     private static (WhisperWorkerOptions Options, string ModelDir)? Locate()
     {
-        var located = WhisperWorkerLocator.TryLocate(AppContext.BaseDirectory);
-        if (located is null)
+        // Rust worker (tools/kiku-worker) + GGML small model (models/whisper-cpp) from the dev tree.
+        var exe = NativeWhisperWorker.LocateExecutable(AppContext.BaseDirectory);
+        var modelDir = NativeWhisperWorker.LocateModelDirectory(AppContext.BaseDirectory);
+        if (exe is null || modelDir is null || NativeWhisperWorker.ResolveModel(modelDir, "small") is null)
         {
             return null;
         }
 
-        var (python, script) = located.Value;
-        if (!File.Exists(python) || !File.Exists(script))
-        {
-            return null;
-        }
-
-        var repoRoot = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(script)))!;
-        var modelDir = Path.Combine(repoRoot, "models", "whisper");
-
-        return (new WhisperWorkerOptions
-        {
-            PythonExecutable = python,
-            WorkerScript = script,
-            ModelCacheDirectory = modelDir
-        }, modelDir);
+        return (new WhisperWorkerOptions { WorkerExecutable = exe, ModelDirectory = modelDir }, modelDir);
     }
 
-    private static PythonSpeechRecognizer CreateRecognizer(WhisperWorkerOptions options)
+    private static WhisperSpeechRecognizer CreateRecognizer(WhisperWorkerOptions options)
         => new(new ProcessWhisperWorker(options, NullLogger<ProcessWhisperWorker>.Instance),
-            NullLogger<PythonSpeechRecognizer>.Instance);
+            NullLogger<WhisperSpeechRecognizer>.Instance);
 
     private static async IAsyncEnumerable<AudioChunk> Tone(double seconds,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
@@ -91,18 +78,18 @@ public class RealWorkerIntegrationTests
         var located = Locate();
         if (located is null || !Directory.Exists(located.Value.ModelDir))
         {
-            _output.WriteLine("[SKIPPED] 未找到 venv/worker 或模型未下载。");
+            _output.WriteLine("[SKIPPED] 未找到 tools/kiku-worker 或 models/whisper-cpp 模型。");
             return;
         }
 
         var worker = new ProcessWhisperWorker(located.Value.Options, NullLogger<ProcessWhisperWorker>.Instance);
-        var recognizer = new PythonSpeechRecognizer(worker, NullLogger<PythonSpeechRecognizer>.Instance);
+        var recognizer = new WhisperSpeechRecognizer(worker, NullLogger<WhisperSpeechRecognizer>.Instance);
 
         var stopwatch = Stopwatch.StartNew();
         await recognizer.InitializeAsync(new SpeechOptions
         {
             Language = "ja",
-            ModelCacheDirectory = located.Value.Options.ModelCacheDirectory,
+            ModelCacheDirectory = located.Value.Options.ModelDirectory,
             InitializeTimeout = TimeSpan.FromMinutes(3)
         }, CancellationToken.None);
         _output.WriteLine($"ready (model loaded) in {stopwatch.ElapsedMilliseconds} ms");
@@ -146,7 +133,7 @@ public class RealWorkerIntegrationTests
         var located = Locate();
         if (located is null || !Directory.Exists(located.Value.ModelDir))
         {
-            _output.WriteLine("[SKIPPED] 未找到 venv/worker 或模型未下载。");
+            _output.WriteLine("[SKIPPED] 未找到 tools/kiku-worker 或 models/whisper-cpp 模型。");
             return;
         }
 
@@ -154,7 +141,7 @@ public class RealWorkerIntegrationTests
         await recognizer.InitializeAsync(new SpeechOptions
         {
             Language = "zh",
-            ModelCacheDirectory = located.Value.Options.ModelCacheDirectory,
+            ModelCacheDirectory = located.Value.Options.ModelDirectory,
             InitializeTimeout = TimeSpan.FromMinutes(3)
         }, CancellationToken.None);
 

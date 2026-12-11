@@ -28,8 +28,10 @@ public sealed partial class ModelManagementViewModel : ObservableObject
 
         foreach (var entry in catalog.Entries)
         {
-            Models.Add(new ModelDownloadViewModel(entry, coordinator, loc, mode,
-                loggerFactory.CreateLogger<ModelDownloadViewModel>()));
+            var row = new ModelDownloadViewModel(entry, coordinator, loc, mode,
+                loggerFactory.CreateLogger<ModelDownloadViewModel>());
+            row.InstallCompleted += (_, _) => ModelInstalled?.Invoke(this, EventArgs.Empty);
+            Models.Add(row);
         }
 
         _mode.PropertyChanged += (_, _) => OnPropertyChanged(nameof(SpeechEnabled));
@@ -44,6 +46,9 @@ public sealed partial class ModelManagementViewModel : ObservableObject
     }
 
     public ObservableCollection<ModelDownloadViewModel> Models { get; } = new();
+
+    /// <summary>Raised after any model finished downloading + verifying successfully.</summary>
+    public event EventHandler? ModelInstalled;
 
     public bool SpeechEnabled => _mode.SpeechRecognitionEnabled;
 

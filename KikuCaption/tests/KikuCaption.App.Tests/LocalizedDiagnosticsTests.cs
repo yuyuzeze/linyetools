@@ -23,14 +23,12 @@ public class LocalizedDiagnosticsTests
     private static readonly string[] ProbeCodes =
     {
         "EnvMsg.DotNet.Ok", "EnvMsg.DotNet.Old", "EnvRem.DotNet.Old",
-        "EnvMsg.Python.Ok", "EnvMsg.Python.OkOldish", "EnvMsg.Python.Missing", "EnvRem.Python.Missing",
         "EnvMsg.FFmpeg.Missing", "EnvMsg.FFmpeg.NotRunnable", "EnvMsg.FFmpeg.Ok",
         "EnvRem.FFmpeg.Missing", "EnvRem.FFmpeg.NotRunnable",
         "EnvMsg.FFprobe.MissingBeside", "EnvMsg.FFprobe.MissingPair", "EnvMsg.FFprobe.NotRunnable", "EnvMsg.FFprobe.Ok",
         "EnvRem.FFprobe.Missing", "EnvRem.FFprobe.NotRunnable",
         "EnvMsg.Disk.Info", "EnvMsg.Disk.Error", "EnvRem.Disk.Low", "EnvRem.Disk.Error",
-        "EnvMsg.Worker.NoScript", "EnvMsg.Worker.NoPython", "EnvMsg.Worker.Ok",
-        "EnvRem.Worker.NoScript", "EnvRem.Worker.NoPython",
+        "EnvMsg.Worker.Missing", "EnvMsg.Worker.Ok", "EnvRem.Worker.Missing",
         "EnvMsg.Model.Ok", "EnvMsg.Model.Missing", "EnvRem.Model.Missing",
         "EnvMsg.Audio.EnumFail", "EnvMsg.Audio.Missing", "EnvMsg.Audio.Ok",
         "EnvRem.Audio.EnumFail", "EnvRem.Audio.Missing",
@@ -176,9 +174,8 @@ public class LocalizedDiagnosticsTests
         string[] oldChinese =
         {
             "已在 .NET 10 或更高版本运行时上运行。",
-            "已检测到可用的 Python 解释器",
-            "已找到本地识别 Worker 脚本",
-            "已检测到 Whisper 模型缓存",
+            "已找到本地语音识别程序",
+            "已安装 Whisper small 模型",
             "已检测到默认音频输出设备",
             "已检测到可运行的 FFmpeg。"
         };

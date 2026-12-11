@@ -24,12 +24,11 @@ public static class InfrastructureServiceCollectionExtensions
             .Bind(configuration);
         services.AddSingleton<IValidateOptions<KikuCaptionOptions>, KikuCaptionOptionsValidator>();
 
-        // Process helper for probes that shell out to python/ffmpeg.
+        // Process helper for probes that shell out to ffmpeg.
         services.AddSingleton<IProcessRunner, ProcessRunner>();
 
         // Environment probes + aggregating checker.
         services.AddSingleton<IEnvironmentProbe, DotNetRuntimeProbe>();
-        services.AddSingleton<IEnvironmentProbe, PythonProbe>();
         services.AddSingleton<IEnvironmentProbe, FFmpegProbe>();
         services.AddSingleton<IEnvironmentProbe, FFprobeProbe>();
         services.AddSingleton<IEnvironmentProbe, DiskSpaceProbe>();

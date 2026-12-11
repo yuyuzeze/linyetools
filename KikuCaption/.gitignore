@@ -40,14 +40,10 @@ appsettings.*.local.json
 secrets.json
 *.secret
 
-# Python worker environment + downloaded models (user/runtime data, not source).
+# Downloaded models (user/runtime data, not source).
 # NOTE: /models/ is anchored to the repo root — an unanchored "models/" would wrongly match
 # source folders like src/KikuCaption.Core/Models on case-insensitive Windows.
-python/whisper_worker/.venv/
 /models/
-__pycache__/
-*.py[cod]
-.pytest_cache/
 
 # FFmpeg binaries (downloaded to tools/ffmpeg; not committed — keep .gitkeep only)
 tools/ffmpeg/*.exe

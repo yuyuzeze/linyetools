@@ -24,7 +24,7 @@ public sealed record SpeechDictionaryProfile
     public const int MaxNameLength = 60;
 
     /// <summary>
-    /// Explicit upper bound for the initial prompt. The C#↔Python protocol has no dedicated
+    /// Explicit upper bound for the initial prompt. The C#↔worker protocol has no dedicated
     /// prompt-size cap, so we bound it here (front and back use the same limit): 2000 characters is
     /// far larger than any real meeting hint yet keeps a single JSON-Lines message small.
     /// </summary>

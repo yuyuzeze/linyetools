@@ -13,31 +13,19 @@ internal static class RealModelSupport
 
     public static (WhisperWorkerOptions Options, string ModelDir)? Locate()
     {
-        var located = WhisperWorkerLocator.TryLocate(AppContext.BaseDirectory);
-        if (located is null)
+        // Rust worker (tools/kiku-worker) + GGML small model (models/whisper-cpp) from the dev tree.
+        var exe = NativeWhisperWorker.LocateExecutable(AppContext.BaseDirectory);
+        var modelDir = NativeWhisperWorker.LocateModelDirectory(AppContext.BaseDirectory);
+        if (exe is null || modelDir is null || NativeWhisperWorker.ResolveModel(modelDir, "small") is null)
         {
             return null;
         }
 
-        var (python, script) = located.Value;
-        if (!File.Exists(python) || !File.Exists(script))
-        {
-            return null;
-        }
-
-        var repoRoot = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(script)))!;
-        var modelDir = Path.Combine(repoRoot, "models", "whisper");
-
-        return (new WhisperWorkerOptions
-        {
-            PythonExecutable = python,
-            WorkerScript = script,
-            ModelCacheDirectory = modelDir
-        }, modelDir);
+        return (new WhisperWorkerOptions { WorkerExecutable = exe, ModelDirectory = modelDir }, modelDir);
     }
 
     public static Func<ISpeechRecognizer> RecognizerFactory(WhisperWorkerOptions options)
-        => () => new PythonSpeechRecognizer(
+        => () => new WhisperSpeechRecognizer(
             new ProcessWhisperWorker(options, NullLogger<ProcessWhisperWorker>.Instance),
-            NullLogger<PythonSpeechRecognizer>.Instance);
+            NullLogger<WhisperSpeechRecognizer>.Instance);
 }

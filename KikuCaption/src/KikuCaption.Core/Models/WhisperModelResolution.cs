@@ -22,10 +22,10 @@ public enum ModelVerificationLevel
     /// <summary>Not verified (no receipt / unknown).</summary>
     None,
 
-    /// <summary>Files present and model.bin is a plausible size — but not runtime-loaded.</summary>
+    /// <summary>The model file is present and a plausible size — but not runtime-loaded.</summary>
     StructureVerified,
 
-    /// <summary>Actually loaded by faster-whisper / CTranslate2 successfully.</summary>
+    /// <summary>Actually loaded by whisper.cpp (kiku-worker --check-model) successfully.</summary>
     RuntimeVerified,
 
     /// <summary>A runtime load was attempted and failed.</summary>
@@ -33,10 +33,9 @@ public enum ModelVerificationLevel
 }
 
 /// <summary>
-/// The single result of resolving a model name to a concrete location (R7B.1). When
-/// <see cref="IsManagedInstall"/> is true, <see cref="ModelName"/> is the ABSOLUTE managed directory
-/// that must be passed to the Python worker (so faster-whisper loads that exact folder rather than
-/// re-deriving "small" + a download root). When false, it is the legacy model name.
+/// The single result of resolving a model name to a concrete location (R7B.1).
+/// <see cref="ModelName"/> is what is sent to the worker; when <see cref="IsManagedInstall"/> is true
+/// it is the ABSOLUTE path of the installed GGML file, so the worker loads exactly that file.
 /// </summary>
 public sealed record WhisperModelResolution(
     string ModelId,

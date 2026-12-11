@@ -6,7 +6,7 @@ namespace KikuCaption.Speech.Tests;
 
 /// <summary>
 /// In-memory fake worker: reacts to sent messages by emitting protocol responses, without any
-/// Python process or model. Lets the recognizer be tested deterministically and fast.
+/// worker process or model. Lets the recognizer be tested deterministically and fast.
 /// </summary>
 internal sealed class FakeWhisperWorker : IWhisperWorker
 {

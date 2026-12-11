@@ -7,8 +7,8 @@ namespace KikuCaption.Speech.Worker;
 
 /// <summary>
 /// A Windows Job Object configured to kill its assigned processes when the job handle closes.
-/// Assigning the worker process to it guarantees the Python child is terminated when the parent
-/// (KikuCaption) exits — even on a crash — so no orphan Python processes are left behind.
+/// Assigning the worker process to it guarantees the worker child is terminated when the parent
+/// (KikuCaption) exits — even on a crash — so no orphan worker processes are left behind.
 /// </summary>
 [SupportedOSPlatform("windows")]
 internal sealed class WindowsJobObject : IDisposable

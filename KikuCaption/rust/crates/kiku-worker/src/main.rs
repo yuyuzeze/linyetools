@@ -149,6 +149,12 @@ fn parse_args() -> Args {
                 println!("kiku-worker {}", env!("CARGO_PKG_VERSION"));
                 std::process::exit(0);
             }
+            // Load-only self check used by the host after a model download: exit 0 when whisper.cpp
+            // can load the file, 2 when it cannot (bad/corrupt/unsupported model), 64 on bad usage.
+            "--check-model" => std::process::exit(match args.next() {
+                Some(path) => check_model(Path::new(&path)),
+                None => 64,
+            }),
             _ => {}
         }
     }
@@ -334,6 +340,28 @@ fn run(input: impl BufRead, output: impl Write, args: &Args) {
 
         if let Err(e) = result {
             out.error(&sid, seq, e.code, &e.message);
+        }
+    }
+}
+
+fn check_model(path: &Path) -> i32 {
+    kiku_asr::install_logging_hooks();
+    let config = RecognizerConfig {
+        model_path: path.to_path_buf(),
+        beam_size: 1,
+        threads: 0,
+        use_gpu: false,
+        initial_prompt: None,
+        hotwords: Vec::new(),
+    };
+    match Recognizer::load(&config) {
+        Ok(_) => {
+            println!("ok");
+            0
+        }
+        Err(e) => {
+            eprintln!("model check failed: {e}");
+            2
         }
     }
 }

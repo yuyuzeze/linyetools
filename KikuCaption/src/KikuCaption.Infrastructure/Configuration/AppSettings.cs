@@ -58,12 +58,11 @@ public sealed class SpeechSettings
     /// </summary>
     public Dictionary<string, SpeechContextSettings> Contexts { get; set; } = new();
 
-    // Worker location (Milestone 2). Empty = auto-detect the repo's python/whisper_worker.
-    public string? PythonExecutable { get; set; }
-    public string? WorkerScript { get; set; }
+    /// <summary>Path to kiku-worker.exe. Empty = auto-detect tools/kiku-worker next to the app.</summary>
+    public string? WorkerExecutable { get; set; }
 
-    /// <summary>Explicit, discoverable model cache directory. Empty = &lt;repo&gt;/models/whisper.</summary>
-    public string? ModelCacheDirectory { get; set; }
+    /// <summary>GGML model directory. Empty = &lt;app&gt;/models/whisper-cpp (also the download target).</summary>
+    public string? ModelDirectory { get; set; }
 }
 
 public sealed class TranslationSettings

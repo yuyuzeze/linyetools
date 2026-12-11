@@ -51,17 +51,13 @@ public sealed class PreflightService
     public async Task<PreflightReport> RunAsync(bool recordingRequested, bool speechRecognitionRequested, string captureType, string? captureTarget, CancellationToken cancellationToken)
     {
         var root = _storage.ResolveOutputRoot();
-        var nativeOk = _whisper.CanUseNative(RealtimeModel);
 
         var inputs = new PreflightInputs
         {
             SpeechRecognitionRequested = speechRecognitionRequested,
             DotNetOk = true,
-            // The Rust worker with its GGML small model needs neither Python, faster-whisper nor the
-            // CT2 model, so it satisfies all three speech checks on its own.
-            PythonOk = nativeOk || (!string.IsNullOrWhiteSpace(_whisper.PythonExecutable) && File.Exists(_whisper.PythonExecutable)),
-            WhisperDepsOk = nativeOk || (!string.IsNullOrWhiteSpace(_whisper.WorkerScript) && File.Exists(_whisper.WorkerScript)),
-            ModelOk = nativeOk || ModelPresent(),
+            SpeechWorkerOk = _whisper.HasExecutable,
+            ModelOk = _whisper.ResolveModel(RealtimeModel) is not null,
             SqliteOk = await SqliteOkAsync(cancellationToken).ConfigureAwait(false),
             WasapiDeviceOk = true, // validated at capture start; rollback handles a real failure
             OutputWritable = DirectoryWritable(root),
@@ -87,17 +83,6 @@ public sealed class PreflightService
 
     /// <summary>The real-time model the preflight row reports on ("Whisper small 模型").</summary>
     private const string RealtimeModel = "small";
-
-    private bool ModelPresent()
-    {
-        var dir = _whisper.ModelCacheDirectory;
-        try
-        {
-            return !string.IsNullOrWhiteSpace(dir) && Directory.Exists(dir)
-                   && Directory.EnumerateFileSystemEntries(dir).Any();
-        }
-        catch { return false; }
-    }
 
     private async Task<bool> SqliteOkAsync(CancellationToken ct)
     {

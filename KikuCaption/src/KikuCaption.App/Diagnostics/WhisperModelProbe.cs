@@ -1,5 +1,3 @@
-using System.IO;
-using System.Linq;
 using KikuCaption.Core.Enums;
 using KikuCaption.Core.Models;
 using KikuCaption.Infrastructure.Configuration;
@@ -9,10 +7,9 @@ using KikuCaption.Speech.Worker;
 namespace KikuCaption.App.Diagnostics;
 
 /// <summary>
-/// Verifies the Whisper model cache directory exists and is non-empty. Required for captioning
-/// (red when absent) — UNLESS local speech recognition is off (UI-R6A), when it is a skipped/
-/// informational row. The first real load may still download; this only checks that a cache is in
-/// place so the user is warned before starting a caption meeting.
+/// Verifies the real-time GGML model (<c>models/whisper-cpp/ggml-small*.bin</c>) is installed.
+/// Required for captioning (red when absent) — UNLESS local speech recognition is off (UI-R6A), when
+/// it is a skipped/informational row. The model section on the same page offers the download.
 /// </summary>
 public sealed class WhisperModelProbe : IEnvironmentProbe
 {
@@ -26,7 +23,7 @@ public sealed class WhisperModelProbe : IEnvironmentProbe
     }
 
     public DependencyKind Kind => DependencyKind.WhisperModel;
-    public string DisplayName => "Whisper 模型";
+    public string DisplayName => "Whisper small 模型";
 
     public Task<DependencyCheckResult> ProbeAsync(CancellationToken cancellationToken)
     {
@@ -44,18 +41,9 @@ public sealed class WhisperModelProbe : IEnvironmentProbe
             });
         }
 
-        var dir = _worker.ModelCacheDirectory;
-        bool present;
-        try
-        {
-            present = !string.IsNullOrWhiteSpace(dir)
-                && Directory.Exists(dir)
-                && Directory.EnumerateFileSystemEntries(dir!).Any();
-        }
-        catch
-        {
-            present = false;
-        }
+        var file = _worker.ResolveModel("small");
+        bool present = file is not null;
+        var dir = file ?? _worker.ModelDirectory;
 
         var result = present
             ? new DependencyCheckResult

@@ -4,9 +4,8 @@ namespace KikuCaption.Speech.Worker;
 
 /// <summary>
 /// Locates the Rust speech worker (<c>tools/kiku-worker/kiku-worker.exe</c>, built from
-/// <c>rust/crates/kiku-worker</c>) and its whisper.cpp GGML models (<c>models/whisper-cpp</c>). The
-/// Rust worker speaks the same JSON Lines protocol as the Python worker, so it is a drop-in
-/// replacement that needs no Python install. Model resolution mirrors
+/// <c>rust/crates/kiku-worker</c>) and its whisper.cpp GGML models (<c>models/whisper-cpp</c>).
+/// Model resolution mirrors
 /// <c>kiku_asr::resolve_model</c> so both sides agree on whether a model is usable.
 /// </summary>
 public static class NativeWhisperWorker
@@ -30,6 +29,15 @@ public static class NativeWhisperWorker
     /// <summary>The GGML model directory (<c>models/whisper-cpp</c>) next to the app or in a dev checkout.</summary>
     public static string? LocateModelDirectory(string? baseDirectory = null)
         => WalkUp(baseDirectory, Path.Combine("models", ModelDirectoryName), Directory.Exists);
+
+    /// <summary>
+    /// Where models live (and are downloaded to): an existing <c>models/whisper-cpp</c> found by
+    /// <see cref="LocateModelDirectory"/>, otherwise <c>&lt;baseDir&gt;/models/whisper-cpp</c>.
+    /// </summary>
+    public static string DefaultModelDirectory(string? baseDirectory = null)
+        => LocateModelDirectory(baseDirectory)
+           ?? Path.Combine(string.IsNullOrWhiteSpace(baseDirectory) ? AppContext.BaseDirectory : baseDirectory,
+               "models", ModelDirectoryName);
 
     /// <summary>
     /// Resolves a model identifier (<c>small</c>, <c>Systran/faster-whisper-small</c> or a managed

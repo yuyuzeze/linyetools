@@ -9,7 +9,7 @@ public class EnvironmentHealthTests
 {
     private static DependencyCheckResult R(EnvironmentCheckStatus status, bool required) => new()
     {
-        Kind = DependencyKind.Python,
+        Kind = DependencyKind.WhisperWorker,
         Name = "test",
         Status = status,
         IsRequired = required

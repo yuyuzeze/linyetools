@@ -1,22 +1,20 @@
 <#
 .SYNOPSIS
-  Builds a KikuCaption portable release (Milestone 7, delivery approach A: self-contained .NET +
-  scripted Python). Produces a portable folder + zip + SHA-256, excluding all user/secret/dev data.
+  Builds a KikuCaption portable release (self-contained .NET + the bundled Rust speech worker).
+  Produces a portable folder + zip + SHA-256, excluding all user/secret/dev data.
 
 .PARAMETER Edition
   Full          — the complete app. Speech recognition defaults ON at first launch.
   RecordingOnly — first-launch default is recording only (screen + system audio + optional mic).
-                  It EXCLUDES only the large runtime assets that neither edition bundles anyway — the
-                  Python venv, the Whisper small/medium models, and any Hugging Face cache — but KEEPS
-                  the small, upgrade-enabling payload: the python/whisper_worker source,
-                  requirements*.txt, setup-python.ps1, and the speech-enable instructions. A user can
-                  later run setup-python.ps1, install the model, and turn recognition on in Settings.
+                  The package is otherwise identical (kiku-worker is ~6 MB, so both editions ship it);
+                  it adds ENABLE-SPEECH.md. A user downloads the model on the Environment page and
+                  turns recognition on in Settings.
 
 .NOTES
-  Approach A never bundles the Python runtime or the Whisper model itself — both editions ship a
-  root-level setup-python.ps1 that creates a local venv after extraction. Neither edition ships
-  secrets, user settings, meetings, logs, caches, a venv, models, or DPAPI ciphertext. The only
-  packaged difference is the first-launch speech default (edition.txt).
+  Neither edition bundles the Whisper GGML models (264 MB / 823 MB): the Environment page downloads
+  them on demand (pinned SHA-256). Neither edition ships secrets, user settings, meetings, logs,
+  caches, models, or DPAPI ciphertext. The only packaged difference is the first-launch speech
+  default (edition.txt).
 #>
 param(
   [ValidateSet("Full", "RecordingOnly")]
@@ -58,7 +56,7 @@ if (Test-Path (Join-Path $ffmpeg "ffmpeg.exe")) {
 }
 
 # Rust speech worker (kiku-worker.exe + MinGW runtime DLLs) is copied by the App csproj; warn if the
-# build output was missing so the package silently falls back to the Python worker.
+# build output was missing, because captions cannot run without it.
 if (-not (Test-Path (Join-Path $stage "tools/kiku-worker/kiku-worker.exe"))) {
   Write-Warning "tools/kiku-worker not bundled — run scripts/build-kiku-worker.sh (MSYS2 UCRT64) first."
 }
@@ -71,37 +69,25 @@ Copy-Item (Join-Path $repo "docs/UserGuide.md") (Join-Path $stage "docs") -Force
 Copy-Item (Join-Path $repo "docs/Delivery.md")  (Join-Path $stage "docs") -Force -ErrorAction SilentlyContinue
 if (Test-Path (Join-Path $repo "licenses")) { Copy-Item (Join-Path $repo "licenses") $stage -Recurse -Force }
 
-# Upgrade-enabling speech payload (BOTH editions): the small Whisper worker source + requirements +
-# the venv bootstrap script. These are tiny and let a RecordingOnly user enable recognition later.
-# The heavy assets (venv, model.bin, HF cache) are never copied here and are also scrubbed below.
-Copy-Item (Join-Path $repo "scripts/setup-python.ps1") (Join-Path $stage "setup-python.ps1") -Force
-if (Test-Path (Join-Path $repo "python/whisper_worker")) {
-  New-Item -ItemType Directory -Force -Path (Join-Path $stage "python/whisper_worker") | Out-Null
-  Get-ChildItem (Join-Path $repo "python/whisper_worker") -File | Where-Object { $_.Extension -in ".py",".txt" } |
-    Copy-Item -Destination (Join-Path $stage "python/whisper_worker") -Force
-}
-
 if ($recordingOnly) {
   # A short, packaged note so a RecordingOnly user knows how to turn on speech recognition later.
   $note = @"
 # 启用本地语音识别 / Enable local speech recognition / ローカル音声認識を有効にする
 
-本安装包默认只录屏录音（不含 Python venv 与 Whisper 模型）。要启用实时字幕：
-1. 运行 setup-python.ps1 创建本地 Python 环境（安装 python/whisper_worker/requirements.txt）。
-2. 按 docs 中的说明下载并放置 Whisper 模型（small；如需会后校正再放 medium）。
-3. 在“设置 → 常规”中勾选“启用本地语音识别”。依赖不完整时字幕会议不会启动，环境页会指出缺少的组件。
+本安装包默认只录屏录音（语音识别程序已内置，但不含 Whisper 模型）。要启用实时字幕：
+1. 打开“环境”页，在“语音识别模型”中下载 Whisper small（约 264 MB；如需会后校正再下载 medium）。
+2. 在“设置 → 常规”中勾选“启用本地语音识别”。依赖不完整时字幕会议不会启动，环境页会指出缺少的组件。
 
-This RecordingOnly build ships recording only. Run setup-python.ps1, install the Whisper model,
-then enable local speech recognition in Settings → General. Captioned meetings will not start until
-the dependencies are complete; the Environment page shows exactly what is missing.
+This RecordingOnly build ships recording only (the speech worker is included, the Whisper model is
+not). Download Whisper small on the Environment page, then enable local speech recognition in
+Settings → General. The Environment page shows exactly what is missing.
 "@
   Set-Content -Path (Join-Path $stage "ENABLE-SPEECH.md") -Value $note -Encoding utf8
-  Write-Host "RecordingOnly: kept worker source + setup-python.ps1; added ENABLE-SPEECH.md."
+  Write-Host "RecordingOnly: added ENABLE-SPEECH.md."
 }
 
-# Hard exclusions: never ship secrets, user data, logs, caches, venv, models, symbols. The model /
-# venv / python globs are also what a RecordingOnly package must not contain.
-$excludeGlobs = @("*.pdb","secrets","settings.json","Meetings","logs",".venv","venv","models","*.key",".huggingface","huggingface","__pycache__","*.corrupt-*.bak")
+# Hard exclusions: never ship secrets, user data, logs, caches, models, symbols.
+$excludeGlobs = @("*.pdb","secrets","settings.json","Meetings","logs","models","*.key","*.corrupt-*.bak")
 foreach ($g in $excludeGlobs) {
   Get-ChildItem $stage -Recurse -Force -Filter $g -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 }
@@ -134,9 +120,7 @@ $coreclrMb = Measure-FileMb (Join-Path $stage "coreclr.dll")
 $dllCount  = (Get-ChildItem $stage -Recurse -File -Filter *.dll -ErrorAction SilentlyContinue | Measure-Object).Count
 $dllTotMb  = [math]::Round(((Get-ChildItem $stage -Recurse -File -Filter *.dll -ErrorAction SilentlyContinue |
   Measure-Object Length -Sum).Sum / 1MB), 1)
-$workerMb  = Measure-DirMb (Join-Path $stage "python/whisper_worker")
 $rustMb    = Measure-DirMb (Join-Path $stage "tools/kiku-worker")
-$venvMb    = Measure-DirMb (Join-Path $stage ".venv")
 $modelMb   = Measure-DirMb (Join-Path $stage "models")
 
 Write-Host ""
@@ -149,8 +133,6 @@ Write-Host ("All DLLs (.NET+WPF+deps runtime): {0} files, {1} MB" -f $dllCount, 
 Write-Host ("ffmpeg.exe        : {0} MB" -f $ffmpegMb)
 Write-Host ("ffprobe.exe       : {0} MB" -f $ffprobeMb)
 Write-Host ("Rust worker       : {0} MB" -f $rustMb)
-Write-Host ("Python worker src : {0} MB" -f $workerMb)
-Write-Host ("Python venv       : {0} MB (must be 0)" -f $venvMb)
 Write-Host ("Whisper models    : {0} MB (must be 0)" -f $modelMb)
 if ($publishMb -gt 10240) {
   Write-Warning "Publish folder exceeds 10 GB — investigate before distributing."
@@ -162,14 +144,9 @@ if ($publishMb -gt 10240) {
 function HasAny([string]$pattern) {
   [bool](Get-ChildItem $stage -Recurse -File -Force -Filter $pattern -ErrorAction SilentlyContinue | Select-Object -First 1)
 }
-$hasVenv    = (Test-Path (Join-Path $stage ".venv")) -or (Test-Path (Join-Path $stage "venv"))
-$hasModelBin= HasAny "model.bin"
-$hasHf      = (Test-Path (Join-Path $stage "huggingface")) -or (Test-Path (Join-Path $stage ".huggingface")) -or (HasAny "*.hf")
 $hasLogs    = (Test-Path (Join-Path $stage "logs")) -or (HasAny "*.log")
 $hasMeetings= (Test-Path (Join-Path $stage "Meetings"))
 $hasKeys    = (HasAny "*.key") -or (HasAny "secrets*") -or (HasAny "settings.json")
-$hasWorker  = Test-Path (Join-Path $stage "python/whisper_worker/main.py")
-$hasSetup   = Test-Path (Join-Path $stage "setup-python.ps1")
 $hasFfmpeg  = Test-Path (Join-Path $stage "tools/ffmpeg/ffmpeg.exe")
 $hasFfprobe = Test-Path (Join-Path $stage "tools/ffmpeg/ffprobe.exe")
 $hasRust    = Test-Path (Join-Path $stage "tools/kiku-worker/kiku-worker.exe")
@@ -177,15 +154,10 @@ $hasGgml    = HasAny "ggml-*.bin"
 
 Write-Host ""
 Write-Host "==== $Edition edition — content scan ===="
-Write-Host ("EXCLUDED  venv           : {0}" -f (@{$true='PRESENT (FAIL)';$false='absent OK'}[$hasVenv]))
-Write-Host ("EXCLUDED  model.bin      : {0}" -f (@{$true='PRESENT (FAIL)';$false='absent OK'}[$hasModelBin]))
-Write-Host ("EXCLUDED  HF cache       : {0}" -f (@{$true='PRESENT (FAIL)';$false='absent OK'}[$hasHf]))
 Write-Host ("EXCLUDED  logs           : {0}" -f (@{$true='PRESENT (FAIL)';$false='absent OK'}[$hasLogs]))
 Write-Host ("EXCLUDED  meetings       : {0}" -f (@{$true='PRESENT (FAIL)';$false='absent OK'}[$hasMeetings]))
 Write-Host ("EXCLUDED  keys/DPAPI     : {0}" -f (@{$true='PRESENT (FAIL)';$false='absent OK'}[$hasKeys]))
 Write-Host ("EXCLUDED  ggml models    : {0}" -f (@{$true='PRESENT (FAIL)';$false='absent OK'}[$hasGgml]))
 Write-Host ("INCLUDED  kiku-worker    : {0}" -f (@{$true='present OK';$false='MISSING (FAIL)'}[$hasRust]))
-Write-Host ("INCLUDED  worker source  : {0}" -f (@{$true='present OK';$false='MISSING (FAIL)'}[$hasWorker]))
-Write-Host ("INCLUDED  setup-python   : {0}" -f (@{$true='present OK';$false='MISSING (FAIL)'}[$hasSetup]))
 Write-Host ("INCLUDED  ffmpeg.exe     : {0}" -f (@{$true='present OK';$false='MISSING (FAIL)'}[$hasFfmpeg]))
 Write-Host ("INCLUDED  ffprobe.exe    : {0}" -f (@{$true='present OK';$false='MISSING (FAIL)'}[$hasFfprobe]))

@@ -52,8 +52,8 @@ public class RealtimeStabilityTests
 
         var main = Process.GetCurrentProcess();
         long startMain = main.WorkingSet64;
-        long startPy = PythonWorkingSet();
-        var pyCpuStart = PythonCpuTime();
+        long startWorker = WorkerWorkingSet();
+        var workerCpuStart = WorkerCpuTime();
         var sw = Stopwatch.StartNew();
 
         using var cts = new CancellationTokenSource();
@@ -64,13 +64,13 @@ public class RealtimeStabilityTests
         waveOut.Init(tone);
         waveOut.Play();
 
-        Log($"START main={Mb(startMain)}MB python={Mb(startPy)}MB minutes={minutes}");
+        Log($"START main={Mb(startMain)}MB worker={Mb(startWorker)}MB minutes={minutes}");
         var total = TimeSpan.FromMinutes(minutes);
         while (sw.Elapsed < total)
         {
             await Task.Delay(TimeSpan.FromSeconds(30));
             var m = pipeline.CurrentMetrics;
-            Log($"t={sw.Elapsed:mm\\:ss} main={Mb(main.WorkingSet64)}MB python={Mb(PythonWorkingSet())}MB " +
+            Log($"t={sw.Elapsed:mm\\:ss} main={Mb(main.WorkingSet64)}MB worker={Mb(WorkerWorkingSet())}MB " +
                 $"RTF={m.Rtf:0.00} infer={m.LastInferenceMs}ms partial={m.PartialCount} final={m.FinalCount} " +
                 $"queue={m.QueueDepthMs}ms skipped={m.SkippedCycles}");
         }
@@ -80,13 +80,13 @@ public class RealtimeStabilityTests
         await pipeline.StopAsync();
         await capture.DisposeAsync();
 
-        var pyCpuEnd = PythonCpuTime();
+        var workerCpuEnd = WorkerCpuTime();
         double cpuPct = sw.Elapsed.TotalSeconds > 0
-            ? (pyCpuEnd - pyCpuStart).TotalSeconds / (sw.Elapsed.TotalSeconds * Environment.ProcessorCount) * 100
+            ? (workerCpuEnd - workerCpuStart).TotalSeconds / (sw.Elapsed.TotalSeconds * Environment.ProcessorCount) * 100
             : 0;
 
         long endMain = Process.GetCurrentProcess().WorkingSet64;
-        Log($"END main={Mb(endMain)}MB python-cpu%≈{cpuPct:0.0} runtime={sw.Elapsed:mm\\:ss}");
+        Log($"END main={Mb(endMain)}MB worker-cpu%≈{cpuPct:0.0} runtime={sw.Elapsed:mm\\:ss}");
 
         var logPath = Path.Combine(Path.GetTempPath(), "kiku_rt_stability.txt");
         await File.WriteAllLinesAsync(logPath, lines);
@@ -98,10 +98,10 @@ public class RealtimeStabilityTests
     private static int Read(string name) =>
         int.TryParse(Environment.GetEnvironmentVariable(name), NumberStyles.Integer, CultureInfo.InvariantCulture, out var v) ? v : 0;
 
-    private static long PythonWorkingSet()
+    private static long WorkerWorkingSet()
     {
         long total = 0;
-        foreach (var p in Process.GetProcessesByName("python"))
+        foreach (var p in Process.GetProcessesByName("kiku-worker"))
         {
             try { total += p.WorkingSet64; } catch { }
             finally { p.Dispose(); }
@@ -110,10 +110,10 @@ public class RealtimeStabilityTests
         return total;
     }
 
-    private static TimeSpan PythonCpuTime()
+    private static TimeSpan WorkerCpuTime()
     {
         var total = TimeSpan.Zero;
-        foreach (var p in Process.GetProcessesByName("python"))
+        foreach (var p in Process.GetProcessesByName("kiku-worker"))
         {
             try { total += p.TotalProcessorTime; } catch { }
             finally { p.Dispose(); }

@@ -1,11 +1,12 @@
-# C# ↔ Python Whisper Worker 协议
+# C# ↔ 语音识别程序（kiku-worker）协议
 
-> 状态：**已在 Milestone 2 实现**。C# 端 `KikuCaption.Speech.Protocol`，Python 端
-> `python/whisper_worker/protocol.py`，协议版本 **v=1**（依据 PROJECT.md 8.3、13）。
+> 状态：**已实现**。C# 端 `KikuCaption.Speech.Protocol`，Worker 端为 Rust
+> `rust/crates/kiku-worker/src/main.rs`（whisper.cpp），协议版本 **v=1**（依据 PROJECT.md 8.3、13）。
+> 最初的 Python/faster-whisper 实现已移除，Rust 版沿用同一协议与错误码。
 
 ## 传输
 
-- C# 以长期驻留子进程方式启动 Python Worker（`ProcessWhisperWorker`）。
+- C# 以长期驻留子进程方式启动 `kiku-worker.exe --model-dir <models/whisper-cpp>`（`ProcessWhisperWorker`）。
 - V1 使用 **stdin/stdout 上的 JSON Lines**（每行一个紧凑 JSON 对象）。
 - `stdout` 只输出协议消息；一切诊断/日志写入 `stderr`（C# 端由独立循环读取，见并发约束）。
 - 单条音频消息上限 **`MAX_AUDIO_BYTES = 16000×2×10`（10 s）**，两端都校验。

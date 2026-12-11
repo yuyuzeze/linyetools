@@ -1,8 +1,8 @@
 namespace KikuCaption.Speech.Protocol;
 
 /// <summary>
-/// Constants for the C# ↔ Python worker JSON Lines protocol (PROJECT.md 8.3).
-/// Must stay in sync with <c>python/whisper_worker/protocol.py</c>.
+/// Constants for the C# ↔ Rust worker JSON Lines protocol (PROJECT.md 8.3).
+/// Must stay in sync with <c>rust/crates/kiku-worker/src/main.rs</c>.
 /// </summary>
 public static class ProtocolConstants
 {

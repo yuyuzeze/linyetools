@@ -2,18 +2,18 @@
 
 KikuCaption 是一款面向 Windows 11 的本地会议录制与实时字幕工具，主要用于 Microsoft Teams、线上培训、技术说明会和本地媒体回放。
 
-它可以同时录制屏幕、系统声音和麦克风，在本机使用 faster-whisper 生成日语或中文字幕，并可通过公司提供的 OpenAI 兼容 API 翻译字幕、整理会议要点。
+它可以同时录制屏幕、系统声音和麦克风，在本机使用 Whisper（whisper.cpp）生成日语或中文字幕，并可通过公司提供的 OpenAI 兼容 API 翻译字幕、整理会议要点。
 
 ## 主要功能
 
 - 录制整个屏幕或指定窗口，保存为 MP4。
 - 同时采集系统声音和麦克风；自己的发言也可进入录音与实时字幕。
-- 使用本地 faster-whisper 进行日语、中文实时识别，音频不会发送到语音识别云服务。
+- 使用本地 Whisper（whisper.cpp，Rust 语音识别程序）进行日语、中文实时识别，音频不会发送到语音识别云服务。
 - 显示渐进式字幕、置顶字幕浮窗和从第一条到最后一条的完整会议时间线。
 - 将最终字幕实时保存到 SQLite，并导出 JSON、TXT 和 SRT；程序异常退出后可恢复。
 - 可选调用公司 OpenAI 兼容 API，将最终字幕翻译为中文、日文或英文。
 - 支持专业术语词典，为不同识别语言保存和切换 Initial Prompt 与 Hotwords。
-- 会议结束后可使用本地 `medium/int8` 模型生成校正版字幕。
+- 会议结束后可使用本地 `medium` 模型生成校正版字幕。
 - 可根据最终原文字幕生成会议要点 Markdown；不会发送录音或视频。
 - 内置会议回放，点击字幕可跳转到对应时间，并可调整字幕时间偏移。
 - 支持字幕搜索、历史会议浏览及删除整个会议记录。
@@ -24,58 +24,38 @@ KikuCaption 是一款面向 Windows 11 的本地会议录制与实时字幕工�
 
 - Windows 11 x64
 - 建议 16 GB 内存
-- 64 位 Python 3.12 或 3.13
-- 无独立显卡也可以运行；默认使用 CPU `int8`
-- 实时模型：faster-whisper `small`
-- 可选校正模型：faster-whisper `medium`
+- 不需要安装 Python：语音识别程序 `kiku-worker.exe`（whisper.cpp）已内置在 `tools\kiku-worker`
+- 无独立显卡也可以运行；默认使用 CPU（AVX2）
+- 实时模型：Whisper `small`（`ggml-small-q8_0.bin`，约 264 MB）
+- 可选校正模型：Whisper `medium`（`ggml-medium-q8_0.bin`，约 823 MB）
 
-模型加载后，Python Worker 通常会占用数百 MB 内存。启用“后台预热”可以缩短第一次开始识别的等待时间，但会提前占用约 350–600 MB；取消设置或退出程序时会释放。
+模型加载后，语音识别程序通常会占用数百 MB 内存。启用“后台预热”可以缩短第一次开始识别的等待时间，但会提前占用约 300–500 MB；取消设置或退出程序时会释放。
 
 ## 安装发布版
 
 1. 解压 `KikuCaption-<版本>-win-x64.zip` 到桌面、文档等当前用户可写目录。
-2. 安装 64 位 Python 3.12 或 3.13，并确保可以在 PowerShell 中执行 `python --version`。
-3. 在解压后的 KikuCaption 根目录打开 PowerShell，执行一次：
-
-   ```powershell
-   .\setup-python.ps1
-   ```
-
-4. 脚本将在发布目录中创建：
-
-   ```text
-   python\whisper_worker\.venv
-   ```
-
-   并安装 faster-whisper、CTranslate2 等锁定依赖。
-5. 启动 `KikuCaption.exe`，等待自动环境检查完成。
-
-如果 PowerShell 阻止本地脚本，可仅对本次进程执行：
-
-```powershell
-Set-ExecutionPolicy -Scope Process Bypass
-.\setup-python.ps1
-```
+2. 启动 `KikuCaption.exe`，等待自动环境检查完成。
+3. 打开“环境”页，在“语音识别模型”中点击下载 Whisper small（如需会后校正，再下载 medium）。下载后会校验 SHA-256 并试加载一次。
 
 `.NET` 已包含在自包含发布版内，不需要另外安装 SDK。FFmpeg 随正式发布包放在 `tools\ffmpeg`；若使用自行构建的包，则需要在设置中指定 FFmpeg。
 
 ## 模型目录
 
-默认模型缓存根目录为：
+默认模型目录为：
 
 ```text
-models\whisper
+models\whisper-cpp
 ```
 
-实时识别需要可用的 `small` CTranslate2/faster-whisper 模型。启用“停止后自动校正”前，还需要完整的 `medium` CTranslate2 模型；程序会在设置中检查模型是否存在，模型缺失时不会启用自动校正。
+实时识别需要 `ggml-small*.bin`；启用“停止后自动校正”前，还需要 `ggml-medium*.bin`。程序优先使用 `q8_0`，也接受 `q5_1`、`q5_0` 和未量化的文件。模型缺失时不会启用自动校正。
 
-仅放入模型文件不能替代 Python Worker 环境；环境检查中“Whisper 模型”和“faster-whisper Worker”是两个独立项目。
+无法访问 Hugging Face 时，可在 `appsettings.json` 的 `ModelDownload:BaseUrl` 指向内部镜像（文件仍需通过固定的 SHA-256 校验），或从 [ggerganov/whisper.cpp](https://huggingface.co/ggerganov/whisper.cpp) 手动下载后放入上述目录。
 
 ## 第一次使用
 
 1. 打开右上角的环境状态，确认以下关键项目正常：
-   - faster-whisper Worker
-   - Whisper 模型
+   - 语音识别程序
+   - Whisper small 模型
    - 音频输出设备
    - FFmpeg / FFprobe
    - 输出目录和可用磁盘空间
@@ -146,23 +126,17 @@ Meetings\<日期时间_会话ID>\
 
 ## 常见问题
 
-### 环境检查提示 faster-whisper Worker 缺失
+### 环境检查提示语音识别程序缺失
 
-模型存在并不代表 Worker 环境存在。请在发布包根目录执行：
-
-```powershell
-.\setup-python.ps1
-```
-
-执行完成后重新启动程序并再次检查环境。
+`tools\kiku-worker` 文件夹不完整。请重新解压完整的发布包（需要 `kiku-worker.exe` 以及同目录的 3 个 DLL）。
 
 ### 首次开始识别较慢
 
-首次需要启动 Python Worker 并加载模型。可在“设置 → 常用”启用后台预热，以内存换取更快的首次开始速度。
+首次需要启动语音识别程序并加载模型（small 约 0.2 秒）。可在“设置 → 常用”启用后台预热，以内存换取更快的首次开始速度。
 
 ### 校正版字幕生成失败
 
-确认 `medium` 模型完整存在。若日志包含证书或联网错误，通常是模型路径没有被正确识别，程序尝试访问远程模型仓库；请检查配置的模型缓存路径及模型文件结构。
+确认“环境”页中 Whisper medium 模型显示为已安装。校正过程只使用本地模型文件，不会联网。
 
 ### 翻译或会议要点失败
 
@@ -174,19 +148,23 @@ Meetings\<日期时间_会话ID>\
 
 ## 隐私说明
 
-- faster-whisper 识别和专业术语词典均在本机运行。
+- 语音识别和专业术语词典均在本机运行；只有点击“下载”时才会联网下载模型。
 - 翻译和会议要点只向配置的公司 API 发送必要的最终文字。
 - 普通日志不记录完整字幕、翻译正文、原始 PCM 或 API Key。
 - 请遵守所在公司的会议录制、转录和数据处理政策。
 
 ## 从源码构建
 
-开发环境需要 .NET 10 SDK、Windows 11 和 Python 3.12/3.13：
+开发环境需要 .NET 10 SDK、Windows 11，以及 MSYS2 UCRT64（编译 Rust 语音识别程序，需要 `mingw-w64-ucrt-x86_64-rust`、`cmake`、`ninja`、`clang`）：
+
+```bash
+# MSYS2 UCRT64 终端
+./scripts/build-kiku-worker.sh   # 输出到 tools/kiku-worker
+```
 
 ```powershell
 dotnet restore KikuCaption.sln
 dotnet build KikuCaption.sln -c Debug
-.\scripts\setup-python.ps1
 dotnet run --project src\KikuCaption.App\KikuCaption.App.csproj -c Debug
 ```
 
@@ -194,7 +172,8 @@ dotnet run --project src\KikuCaption.App\KikuCaption.App.csproj -c Debug
 
 ```powershell
 dotnet test KikuCaption.sln
-.\python\whisper_worker\.venv\Scripts\python.exe -m pytest -q python\whisper_worker\tests
+# 真实模型测试（需要 tools\kiku-worker 与 models\whisper-cpp\ggml-small*.bin）
+$env:KIKU_REALMODEL = "1"; $env:KIKU_REAL_MODEL_TESTS = "1"; dotnet test KikuCaption.sln
 ```
 
 生成发布包：
@@ -203,14 +182,14 @@ dotnet test KikuCaption.sln
 .\scripts\publish.ps1
 ```
 
-发布目录和 ZIP 会包含根目录 `setup-python.ps1`，但不会包含 Python `.venv`、模型、会议数据、日志或密钥。
+发布目录和 ZIP 会包含 `tools\kiku-worker`，但不会包含模型、会议数据、日志或密钥。
 
 ## 文档
 
 - [`docs/UserGuide.md`](docs/UserGuide.md)：详细用户操作说明
 - [`docs/Delivery.md`](docs/Delivery.md)：发布与交付说明
 - [`docs/Architecture.md`](docs/Architecture.md)：技术架构
-- [`docs/Protocol.md`](docs/Protocol.md)：C# 与 Python Worker 协议
+- [`docs/Protocol.md`](docs/Protocol.md)：C# 与语音识别程序（Rust worker）的协议
 - [`docs/Verification.md`](docs/Verification.md)：测试和人工验证记录
 - [`docs/README.development-history.md`](docs/README.development-history.md)：旧版开发记录备份
 - [`PROJECT.md`](PROJECT.md)：项目启动阶段的原始需求和里程碑基线，并非当前成品功能清单

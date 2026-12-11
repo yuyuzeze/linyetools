@@ -22,8 +22,8 @@ public static class SpeechServiceCollectionExtensions
         // Whisper backend (default).
         services.AddSingleton(workerOptions);
         services.AddTransient<IWhisperWorker, ProcessWhisperWorker>();
-        services.AddTransient<PythonSpeechRecognizer>();
-        services.AddTransient<ISpeechRecognizer, PythonSpeechRecognizer>();
+        services.AddTransient<WhisperSpeechRecognizer>();
+        services.AddTransient<ISpeechRecognizer, WhisperSpeechRecognizer>();
         services.AddSingleton<Func<ISpeechRecognizer>>(sp => () => sp.GetRequiredService<ISpeechRecognizer>());
 
         // speech.cpp backend (optional). When configured, the exe-probe environment marks it

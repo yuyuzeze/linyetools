@@ -201,11 +201,7 @@ public class SettingsPersistenceTests : IDisposable
 
     private GeneralSettingsViewModel GeneralVm(LocalizationService loc)
     {
-        var provider = new SpeechOptionsProvider(new SpeechOptions
-        {
-            Model = "small", Language = "ja", ModelCacheDirectory = _dir
-        });
-        var locator = new CorrectionModelLocator(provider, minimumModelBytes: 1);
+        var locator = new CorrectionModelLocator(new KikuCaption.Speech.Worker.WhisperWorkerOptions { ModelDirectory = _dir });
         return new GeneralSettingsViewModel(_store, loc, locator, NullLogger<GeneralSettingsViewModel>.Instance);
     }
 }

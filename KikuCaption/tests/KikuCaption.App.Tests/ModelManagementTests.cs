@@ -1,9 +1,9 @@
 using System.IO;
+using System.Net.Http;
 using KikuCaption.App.Localization;
 using KikuCaption.App.Services;
 using KikuCaption.App.ViewModels;
 using KikuCaption.ComponentManagement.Installing;
-using KikuCaption.ComponentManagement.Manifest;
 using KikuCaption.ComponentManagement.Progress;
 using KikuCaption.Core.Interfaces;
 using KikuCaption.Core.Models;
@@ -82,8 +82,11 @@ public class ModelManagementTests
         var coord = new FakeCoordinator();
         coord.OnInstall = () => { coord.Status = new(true, 5_000, "dir", ModelVerificationLevel.RuntimeVerified, "1"); return Task.CompletedTask; };
         var vm = MakeVm(coord, new SessionModeState());
+        int completed = 0;
+        vm.InstallCompleted += (_, _) => completed++;
         await vm.DownloadCommand.ExecuteAsync(null);
         Assert.True(vm.Installed);
+        Assert.Equal(1, completed); // drives the environment page re-check
         Assert.False(vm.HasError);
 
         var coord2 = new FakeCoordinator { OnInstall = () => throw new ComponentInstallException("sha256", "bad") };
@@ -93,26 +96,22 @@ public class ModelManagementTests
         Assert.True(vm2.CanRetry);
     }
 
-    // ---- reference-counted usage registry + guard ----------------------------------------------
+    // ---- reference-counted usage registry ------------------------------------------------------
 
-    [Fact] // R7B.1: each entry point's lease keeps the model in use; guard blocks only that model
-    public void Registry_Leases_BlockOnlyThatModel()
+    [Fact] // R7B.1: each entry point's lease keeps only that model in use
+    public void Registry_Leases_TrackOnlyThatModel()
     {
         var registry = new ModelUsageRegistry();
-        var guard = new WorkerModelReplacementGuard(registry);
-        var small = Component("whisper-small");
-        var medium = Component("whisper-medium");
-
         using (registry.Acquire("whisper-small", WhisperModelPurpose.Realtime))
         {
-            Assert.Throws<ComponentInUseException>(() => guard.EnsureCanReplace(small)); // small blocked
-            guard.EnsureCanReplace(medium); // medium free (independent)
+            Assert.True(registry.IsInUse("whisper-small"));
+            Assert.False(registry.IsInUse("whisper-medium")); // independent
         }
 
-        guard.EnsureCanReplace(small); // released → allowed
+        Assert.False(registry.IsInUse("whisper-small"));
     }
 
-    [Fact] // R7B.1: two concurrent leases — replacement allowed only after BOTH release
+    [Fact] // R7B.1: two concurrent leases — free only after BOTH release
     public void Registry_RefCount_RequiresAllReleased()
     {
         var registry = new ModelUsageRegistry();
@@ -136,7 +135,7 @@ public class ModelManagementTests
         Assert.False(registry.IsInUse("whisper-small"));
     }
 
-    // ---- canonical model id (case/alias cannot bypass occupancy) -------------------------------
+    // ---- canonical model id --------------------------------------------------------------------
 
     [Theory] // R7B.2: ids/aliases/case all canonicalize to one stable id
     [InlineData("whisper-small", "whisper-small")]
@@ -155,183 +154,250 @@ public class ModelManagementTests
         Assert.Equal(CanonicalModelId.Medium, ModelCatalog.Medium.ComponentId);
     }
 
-    [Fact] // R7B.2: a case/alias variant of the manifest id cannot bypass the in-use guard
-    public void Guard_AliasIdCannotBypassOccupancy()
-    {
-        var registry = new ModelUsageRegistry();
-        var guard = new WorkerModelReplacementGuard(registry);
-        using (registry.Acquire(CanonicalModelId.Small, WhisperModelPurpose.Realtime))
-        {
-            Assert.Throws<ComponentInUseException>(() => guard.EnsureCanReplace(ComponentWithId("small")));
-            Assert.Throws<ComponentInUseException>(() => guard.EnsureCanReplace(ComponentWithId("Whisper-Small")));
-            guard.EnsureCanReplace(ComponentWithId("whisper-medium")); // different model still free
-        }
-    }
+    [Theory]
+    [InlineData("small", "whisper-small")]
+    [InlineData("whisper-medium", "whisper-medium")]
+    [InlineData(@"C:\m\ggml-small-q8_0.bin", "whisper-small")]
+    [InlineData("large-v3", null)]
+    public void Catalog_Find_MapsNamesAndPaths(string model, string? expectedId)
+        => Assert.Equal(expectedId, ModelCatalog.Find(model)?.ComponentId);
 
-    // ---- unified locator -----------------------------------------------------------------------
+    // ---- unified locator (GGML files) ----------------------------------------------------------
 
-    [Fact] // R7B.1: a managed small install resolves to its ABSOLUTE directory for realtime/WAV/prewarm
-    public void Locator_ManagedSmall_ResolvesAbsoluteDir_AllPurposes()
+    [Fact] // R7B.1: an installed small resolves to its ABSOLUTE file for realtime/WAV/prewarm
+    public void Locator_InstalledSmall_ResolvesAbsoluteFile_AllPurposes()
     {
-        var (cacheRoot, smallDir) = SeedManagedModel("faster-whisper-small", ModelVerificationLevel.RuntimeVerified, "1");
-        var locator = new WhisperModelLocator(new ModelCatalog(cacheRoot), NullLogger<WhisperModelLocator>.Instance, minModelBytes: 1000);
+        using var dir = new TempModelDir();
+        var file = dir.Add("ggml-small-q8_0.bin");
+        var locator = new WhisperModelLocator(new ModelCatalog(dir.Path), NullLogger<WhisperModelLocator>.Instance);
 
         foreach (var purpose in new[] { WhisperModelPurpose.Realtime, WhisperModelPurpose.WavRecognition, WhisperModelPurpose.Prewarm })
         {
             var res = locator.Resolve("small", purpose);
             Assert.True(res.IsManagedInstall);
-            Assert.Equal(smallDir, res.ModelName);   // absolute managed dir handed to the worker
+            Assert.Equal(file, res.ModelName);   // absolute file handed to the worker
             Assert.Equal("whisper-small", res.ModelId);
             Assert.Equal(ModelVerificationLevel.RuntimeVerified, res.VerificationLevel);
         }
-
-        Directory.Delete(cacheRoot, true);
     }
 
-    [Fact] // R7B.1: SpeechOptionsProvider hands the managed small dir to the worker as Model
-    public void Provider_UsesManagedSmall_ForWorker()
+    [Fact] // R7B.1: SpeechOptionsProvider hands the installed small file to the worker as Model
+    public void Provider_UsesInstalledSmall_ForWorker()
     {
-        var (cacheRoot, smallDir) = SeedManagedModel("faster-whisper-small", ModelVerificationLevel.StructureVerified, "1");
-        var locator = new WhisperModelLocator(new ModelCatalog(cacheRoot), NullLogger<WhisperModelLocator>.Instance, minModelBytes: 1000);
+        using var dir = new TempModelDir();
+        var file = dir.Add("ggml-small-q8_0.bin");
+        var locator = new WhisperModelLocator(new ModelCatalog(dir.Path), NullLogger<WhisperModelLocator>.Instance);
         var provider = new SpeechOptionsProvider(new SpeechOptions { Model = "small", Language = "ja" }, contexts: null, locator);
 
-        Assert.Equal(smallDir, provider.ForLanguage("ja", WhisperModelPurpose.Realtime).Model);
-        Assert.Equal(smallDir, provider.ForLanguage("ja").Model); // default purpose also managed
-
-        Directory.Delete(cacheRoot, true);
+        Assert.Equal(file, provider.ForLanguage("ja", WhisperModelPurpose.Realtime).Model);
+        Assert.Equal(file, provider.ForLanguage("ja").Model);
     }
 
-    [Fact] // R7B.1: managed medium resolves to its absolute dir; small and medium never cross
-    public void Locator_ManagedMedium_ResolvesAbsoluteDir_NoCrossover()
+    [Fact] // R7B.1: medium resolves to its own file; small and medium never cross
+    public void Locator_Medium_NoCrossover()
     {
-        var (cacheRoot, mediumDir) = SeedManagedModel("faster-whisper-medium", ModelVerificationLevel.RuntimeVerified, "1");
-        var locator = new WhisperModelLocator(new ModelCatalog(cacheRoot), NullLogger<WhisperModelLocator>.Instance, minModelBytes: 1000);
+        using var dir = new TempModelDir();
+        var medium = dir.Add("ggml-medium-q8_0.bin");
+        var locator = new WhisperModelLocator(new ModelCatalog(dir.Path), NullLogger<WhisperModelLocator>.Instance);
 
-        var medium = locator.Resolve("medium", WhisperModelPurpose.PostMeetingCorrection);
-        Assert.True(medium.IsManagedInstall);
-        Assert.Equal(mediumDir, medium.ModelName);
-        Assert.Equal("whisper-medium", medium.ModelId);
+        var m = locator.Resolve("medium", WhisperModelPurpose.PostMeetingCorrection);
+        Assert.True(m.IsManagedInstall);
+        Assert.Equal(medium, m.ModelName);
+        Assert.Equal("whisper-medium", m.ModelId);
 
-        var small = locator.Resolve("small", WhisperModelPurpose.Realtime);
-        Assert.False(small.IsManagedInstall); // small not installed → legacy name, not the medium dir
-        Assert.Equal("small", small.ModelName);
-
-        Directory.Delete(cacheRoot, true);
+        var s = locator.Resolve("small", WhisperModelPurpose.Realtime);
+        Assert.False(s.IsManagedInstall); // small not installed → name passthrough, never the medium file
+        Assert.Equal("small", s.ModelName);
+        Assert.False(s.Exists);
     }
 
-    [Fact] // R7B.2: an incomplete medium (no model.bin) is NOT a managed install (dir existing ≠ available)
-    public void Locator_IncompleteMedium_NoModelBin_NotManaged()
+    [Fact] // a non-pinned GGML file (other quantization, manual copy) is usable but only StructureVerified
+    public void Locator_OtherQuantization_IsStructureVerified()
     {
-        var cacheRoot = Path.Combine(Path.GetTempPath(), "kiku_incmed_" + Guid.NewGuid().ToString("N"));
-        var dir = Path.Combine(cacheRoot, "faster-whisper-medium");
-        Directory.CreateDirectory(dir);
-        foreach (var f in new[] { "config.json", "tokenizer.json", "vocabulary.txt" })
-            File.WriteAllText(Path.Combine(dir, f), "{}");
-        // No model.bin.
-        var locator = new WhisperModelLocator(new ModelCatalog(cacheRoot), NullLogger<WhisperModelLocator>.Instance, minModelBytes: 1000);
+        using var dir = new TempModelDir();
+        var file = dir.Add("ggml-small.bin");
+        var res = new WhisperModelLocator(new ModelCatalog(dir.Path), NullLogger<WhisperModelLocator>.Instance)
+            .Resolve("small", WhisperModelPurpose.Realtime);
 
-        var res = locator.Resolve("medium", WhisperModelPurpose.PostMeetingCorrection);
-        Assert.False(res.IsManagedInstall); // falls back to legacy, not treated as installed
-        Assert.False(res.Exists);
-        Assert.Equal("medium", res.ModelName);
-
-        Directory.Delete(cacheRoot, true);
+        Assert.Equal(file, res.ModelName);
+        Assert.Equal(ModelVerificationLevel.StructureVerified, res.VerificationLevel);
     }
 
-    [Fact] // R7B.1: no managed install → legacy model NAME is preserved
-    public void Locator_NoManaged_FallsBackToLegacyName()
-    {
-        var cacheRoot = Path.Combine(Path.GetTempPath(), "kiku_loc_" + Guid.NewGuid().ToString("N"));
-        var locator = new WhisperModelLocator(new ModelCatalog(cacheRoot), NullLogger<WhisperModelLocator>.Instance);
+    // ---- download coordinator (fake HTTP + fake runtime) ---------------------------------------
 
-        var res = locator.Resolve("small", WhisperModelPurpose.Realtime);
-        Assert.False(res.IsManagedInstall);
-        Assert.Equal("small", res.ModelName);
-        Assert.False(res.Exists);
+    private sealed class FakeRuntimeLoader(ModelRuntimeLoadResult result) : IModelRuntimeLoader
+    {
+        public int Calls;
+        public Task<ModelRuntimeLoadResult> TryLoadAsync(string path, CancellationToken ct)
+        {
+            Calls++;
+            return Task.FromResult(result);
+        }
     }
 
-    [Fact] // R7B.1: resolution is stable across "restarts" (a fresh locator resolves the same dir)
-    public void Locator_StableAcrossRestart()
+    private sealed class FakeTransport(byte[] payload) : KikuCaption.ComponentManagement.Http.IRawHttpTransport
     {
-        var (cacheRoot, smallDir) = SeedManagedModel("faster-whisper-small", ModelVerificationLevel.StructureVerified, "1");
-        var l1 = new WhisperModelLocator(new ModelCatalog(cacheRoot), NullLogger<WhisperModelLocator>.Instance, minModelBytes: 1000);
-        var l2 = new WhisperModelLocator(new ModelCatalog(cacheRoot), NullLogger<WhisperModelLocator>.Instance, minModelBytes: 1000);
-
-        Assert.Equal(l1.Resolve("small", WhisperModelPurpose.Realtime).ModelName,
-                     l2.Resolve("small", WhisperModelPurpose.Realtime).ModelName);
-        Assert.Equal(smallDir, l2.Resolve("small", WhisperModelPurpose.Realtime).ModelName);
-
-        Directory.Delete(cacheRoot, true);
+        public Uri? LastUri;
+        public Task<HttpResponseMessage> SendGetAsync(Uri uri, CancellationToken cancellationToken)
+        {
+            LastUri = uri;
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new ByteArrayContent(payload) });
+        }
     }
 
-    // ---- verifier levels (fake runtime loader) -------------------------------------------------
-
-    private sealed class FakeRuntimeLoader : IModelRuntimeLoader
+    private static (ModelDownloadCoordinator Coordinator, ModelCatalogEntry Entry, FakeTransport Http, FakeRuntimeLoader Runtime, ModelUsageRegistry Usage)
+        MakeCoordinator(string modelDir, ModelRuntimeLoadResult load, byte[]? payload = null, ModelDownloadOptions? options = null)
     {
-        private readonly ModelRuntimeLoadResult _result;
-        public FakeRuntimeLoader(ModelRuntimeLoadResult result) => _result = result;
-        public Task<ModelRuntimeLoadResult> TryLoadAsync(string dir, CancellationToken ct) => Task.FromResult(_result);
+        payload ??= Enumerable.Range(0, 4096).Select(i => (byte)i).ToArray();
+        var sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(payload)).ToLowerInvariant();
+        var entry = ModelCatalog.Small with { Sha256 = sha, SizeBytes = payload.Length };
+        var http = new FakeTransport(payload);
+        var runtime = new FakeRuntimeLoader(load);
+        var usage = new ModelUsageRegistry();
+        var coordinator = new ModelDownloadCoordinator(new ModelCatalog(modelDir),
+            new KikuCaption.ComponentManagement.Downloading.SecureDownloader(http), runtime, usage,
+            options ?? new ModelDownloadOptions { BaseUrl = "https://mirror.example/whisper/" },
+            NullLogger<ModelDownloadCoordinator>.Instance, minModelBytes: 100);
+        return (coordinator, entry, http, runtime, usage);
     }
 
-    private static (string dir, RemoteComponent component) SeedStagingModel()
+    [Fact] // download → SHA/size verified → whisper.cpp load → installed + RuntimeVerified
+    public async Task Coordinator_Download_Verifies_AndInstalls()
     {
-        var dir = Path.Combine(Path.GetTempPath(), "kiku_verify_" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(dir);
-        File.WriteAllBytes(Path.Combine(dir, "model.bin"), new byte[20_000_000]);
-        var component = new RemoteComponent("whisper-small", RemoteComponentType.WhisperModel, "1",
-            "https://x/y.zip", new string('0', 64), 10, "faster-whisper-small", Array.Empty<string>());
-        return (dir, component);
+        using var dir = new TempModelDir();
+        var (coordinator, entry, http, runtime, _) = MakeCoordinator(dir.Path, ModelRuntimeLoadResult.Loaded);
+        Assert.False(coordinator.GetStatus(entry).Installed);
+
+        await coordinator.InstallAsync(entry, null, CancellationToken.None);
+
+        Assert.Equal(new Uri("https://mirror.example/whisper/ggml-small-q8_0.bin"), http.LastUri);
+        Assert.Equal(1, runtime.Calls);
+        var status = coordinator.GetStatus(entry);
+        Assert.True(status.Installed);
+        Assert.Equal(ModelVerificationLevel.RuntimeVerified, status.VerificationLevel);
+        Assert.Equal(Path.Combine(dir.Path, "ggml-small-q8_0.bin"), status.Path);
     }
 
-    [Fact] // R7B.1: no healthy venv → StructureVerified (never claimed as runtime-verified)
-    public async Task Verifier_NoVenv_StructureVerified()
+    [Fact] // a payload whose SHA-256 does not match is rejected and nothing is left behind
+    public async Task Coordinator_ShaMismatch_Rejected_NoFile()
     {
-        var (dir, component) = SeedStagingModel();
-        var verifier = new WhisperModelVerifier(new FakeRuntimeLoader(ModelRuntimeLoadResult.VenvUnavailable));
-        Assert.Equal(ModelVerificationLevel.StructureVerified, await verifier.VerifyAsync(component, dir, CancellationToken.None));
-        Directory.Delete(dir, true);
+        using var dir = new TempModelDir();
+        var (coordinator, entry, _, runtime, _) = MakeCoordinator(dir.Path, ModelRuntimeLoadResult.Loaded);
+        var tampered = entry with { Sha256 = new string('a', 64) };
+
+        var ex = await Assert.ThrowsAsync<ComponentInstallException>(() => coordinator.InstallAsync(tampered, null, CancellationToken.None));
+        Assert.Equal("sha256", ex.Code);
+        Assert.Equal(0, runtime.Calls);
+        Assert.Empty(Directory.GetFiles(dir.Path));
     }
 
-    [Fact] // R7B.1: fake worker loads → RuntimeVerified
-    public async Task Verifier_FakeWorkerLoads_RuntimeVerified()
+    [Fact] // whisper.cpp cannot load the file → it is deleted (a bad model never stays installed)
+    public async Task Coordinator_RuntimeFailure_DeletesFile()
     {
-        var (dir, component) = SeedStagingModel();
-        var verifier = new WhisperModelVerifier(new FakeRuntimeLoader(ModelRuntimeLoadResult.Loaded));
-        Assert.Equal(ModelVerificationLevel.RuntimeVerified, await verifier.VerifyAsync(component, dir, CancellationToken.None));
-        Directory.Delete(dir, true);
+        using var dir = new TempModelDir();
+        var (coordinator, entry, _, _, _) = MakeCoordinator(dir.Path, ModelRuntimeLoadResult.Failed);
+
+        var ex = await Assert.ThrowsAsync<ComponentInstallException>(() => coordinator.InstallAsync(entry, null, CancellationToken.None));
+        Assert.Equal("runtime-load", ex.Code);
+        Assert.False(coordinator.GetStatus(entry).Installed);
+        Assert.Empty(Directory.GetFiles(dir.Path));
     }
 
-    [Fact] // R7B.1: runtime load failure → throws (so a bad model cannot replace a good one)
-    public async Task Verifier_RuntimeFailure_Throws()
+    [Fact] // a model in use is never replaced
+    public async Task Coordinator_InUse_Refused()
     {
-        var (dir, component) = SeedStagingModel();
-        var verifier = new WhisperModelVerifier(new FakeRuntimeLoader(ModelRuntimeLoadResult.Failed));
-        var ex = await Assert.ThrowsAsync<ComponentInstallException>(() => verifier.VerifyAsync(component, dir, CancellationToken.None));
-        Assert.Equal("runtime-verify", ex.Code);
-        Directory.Delete(dir, true);
+        using var dir = new TempModelDir();
+        var (coordinator, entry, http, _, usage) = MakeCoordinator(dir.Path, ModelRuntimeLoadResult.Loaded);
+        using var lease = usage.Acquire(entry.ComponentId, WhisperModelPurpose.Realtime);
+
+        var ex = await Assert.ThrowsAsync<ComponentInstallException>(() => coordinator.InstallAsync(entry, null, CancellationToken.None));
+        Assert.Equal("in-use", ex.Code);
+        Assert.Null(http.LastUri); // no network request was made
+    }
+
+    [Theory] // disabled or non-HTTPS source → no source, no request
+    [InlineData(false, "https://mirror.example/")]
+    [InlineData(true, "http://mirror.example/")]
+    [InlineData(true, "")]
+    public async Task Coordinator_NoValidSource_NoRequest(bool enabled, string baseUrl)
+    {
+        using var dir = new TempModelDir();
+        var (coordinator, entry, http, _, _) = MakeCoordinator(dir.Path, ModelRuntimeLoadResult.Loaded,
+            options: new ModelDownloadOptions { Enabled = enabled, BaseUrl = baseUrl });
+
+        Assert.False(coordinator.RemoteConfigured);
+        var ex = await Assert.ThrowsAsync<ComponentInstallException>(() => coordinator.InstallAsync(entry, null, CancellationToken.None));
+        Assert.Equal("no-source", ex.Code);
+        Assert.Null(http.LastUri);
+    }
+
+    [Fact] // REAL network (opt-in KIKU_REAL_DOWNLOAD=1): HTTPS + per-hop redirects + pinned SHA via the app's DI
+    public async Task Real_Download_SmallFromHuggingFace_VerifiesAndLoads()
+    {
+        if (Environment.GetEnvironmentVariable("KIKU_REAL_DOWNLOAD") != "1") return;
+
+        var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection();
+        Microsoft.Extensions.DependencyInjection.LoggingServiceCollectionExtensions.AddLogging(services);
+        KikuCaption.ComponentManagement.DependencyInjection.ComponentManagementServiceCollectionExtensions
+            .AddComponentManagement(services, new KikuCaption.ComponentManagement.Configuration.RemoteResourceOptions());
+        using var sp = Microsoft.Extensions.DependencyInjection.ServiceCollectionContainerBuilderExtensions.BuildServiceProvider(services);
+        var downloader = Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions
+            .GetRequiredService<KikuCaption.ComponentManagement.Downloading.SecureDownloader>(sp);
+
+        var exe = KikuCaption.Speech.Worker.NativeWhisperWorker.LocateExecutable(AppContext.BaseDirectory);
+        var runtime = exe is null
+            ? (IModelRuntimeLoader)new FakeRuntimeLoader(ModelRuntimeLoadResult.RuntimeUnavailable)
+            : new NativeModelRuntimeLoader(new KikuCaption.Speech.Worker.WhisperWorkerOptions { WorkerExecutable = exe },
+                NullLogger<NativeModelRuntimeLoader>.Instance);
+
+        using var dir = new TempModelDir();
+        var coordinator = new ModelDownloadCoordinator(new ModelCatalog(dir.Path), downloader, runtime,
+            new ModelUsageRegistry(), new ModelDownloadOptions(), NullLogger<ModelDownloadCoordinator>.Instance);
+        var phases = new List<string>();
+        await coordinator.InstallAsync(ModelCatalog.Small, new SyncProgress(p => { if (!phases.Contains(p.PhaseKey)) phases.Add(p.PhaseKey); }),
+            CancellationToken.None);
+
+        var status = coordinator.GetStatus(ModelCatalog.Small);
+        Assert.True(status.Installed);
+        Assert.Equal(ModelCatalog.Small.SizeBytes, status.SizeBytes);
+        Assert.Equal(ModelVerificationLevel.RuntimeVerified, status.VerificationLevel);
+        Assert.Equal(new[] { ComponentInstallPhases.Downloading, ComponentInstallPhases.Verifying }, phases);
+    }
+
+    private sealed class SyncProgress(Action<ComponentInstallProgress> report) : IProgress<ComponentInstallProgress>
+    {
+        public void Report(ComponentInstallProgress value) => report(value);
+    }
+
+    [Fact] // the pinned catalog matches the official whisper.cpp files
+    public void Catalog_PinsOfficialHashes()
+    {
+        Assert.Equal("ggml-small-q8_0.bin", ModelCatalog.Small.FileName);
+        Assert.Equal(264_464_607L, ModelCatalog.Small.SizeBytes);
+        Assert.Equal("ggml-medium-q8_0.bin", ModelCatalog.Medium.FileName);
+        Assert.Equal(823_369_779L, ModelCatalog.Medium.SizeBytes);
+        Assert.All(new[] { ModelCatalog.Small, ModelCatalog.Medium },
+            e => Assert.True(KikuCaption.ComponentManagement.Security.ResourceSecurity.IsValidSha256(e.Sha256)));
     }
 
     // ---- helpers -------------------------------------------------------------------------------
 
-    private static RemoteComponent Component(string id) => new(
-        id, RemoteComponentType.WhisperModel, "1", "https://x/y.zip", new string('0', 64), 10,
-        id == "whisper-small" ? "faster-whisper-small" : "faster-whisper-medium", Array.Empty<string>());
-
-    private static RemoteComponent ComponentWithId(string id) => new(
-        id, RemoteComponentType.WhisperModel, "1", "https://x/y.zip", new string('0', 64), 10,
-        "faster-whisper-x", Array.Empty<string>());
-
-    private static (string cacheRoot, string modelDir) SeedManagedModel(string subdir, ModelVerificationLevel level, string version)
+    private sealed class TempModelDir : IDisposable
     {
-        var cacheRoot = Path.Combine(Path.GetTempPath(), "kiku_managed_" + Guid.NewGuid().ToString("N"));
-        var dir = Path.Combine(cacheRoot, subdir);
-        Directory.CreateDirectory(dir);
-        foreach (var f in new[] { "config.json", "tokenizer.json", "vocabulary.txt" })
-            File.WriteAllText(Path.Combine(dir, f), "{}");
-        File.WriteAllBytes(Path.Combine(dir, "model.bin"), new byte[5000]);
-        InstallReceiptStore.Write(dir, new InstallReceipt(
-            InstallReceiptStore.CurrentSchemaVersion, subdir.Contains("small") ? "whisper-small" : "whisper-medium",
-            version, new string('0', 64), DateTime.UtcNow.ToString("O"), level));
-        return (cacheRoot, dir);
+        public string Path { get; } = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "kiku_ggml_" + Guid.NewGuid().ToString("N"));
+
+        public TempModelDir() => Directory.CreateDirectory(Path);
+
+        public string Add(string fileName)
+        {
+            var file = System.IO.Path.Combine(Path, fileName);
+            File.WriteAllBytes(file, new byte[1000]);
+            return file;
+        }
+
+        public void Dispose()
+        {
+            try { Directory.Delete(Path, true); } catch { /* best effort */ }
+        }
     }
 }

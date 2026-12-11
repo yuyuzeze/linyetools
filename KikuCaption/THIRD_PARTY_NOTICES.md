@@ -17,25 +17,19 @@ KikuCaption 使用以下第三方组件。各组件版权归其作者所有，�
 | System.Security.Cryptography.ProtectedData | 10.0.0 | MIT |
 | xUnit / xunit.runner.visualstudio / Microsoft.NET.Test.Sdk | 2.9.2 / 2.8.2 / 17.12.0 | Apache-2.0 / MIT（仅测试，不随用户包发布） |
 
-## Python 运行时与依赖（Whisper Worker，approach A 由用户本机安装）
+## 语音识别程序（`tools/kiku-worker`，Rust + whisper.cpp，随包发布）
 
 | 组件 | 版本 | 许可证 |
 |---|---|---|
-| CPython | 3.13.x | PSF License |
-| faster-whisper | 1.2.1 | MIT |
-| CTranslate2 | 4.8.1 | MIT |
-| onnxruntime | 1.28.0 | MIT |
-| av (PyAV) | 18.0.0 | BSD-3-Clause（内部封装 FFmpeg 库，见下） |
-| huggingface_hub | 1.27.0 | Apache-2.0 |
-| tokenizers | 0.23.1 | Apache-2.0 |
-| numpy | 2.5.1 | BSD-3-Clause |
-| httpx / httpcore / h11 / idna / certifi 等 | 见 `requirements-lock.txt` | 各自 MIT/BSD/MPL 等 |
+| whisper.cpp / ggml（静态链接进 `kiku-worker.exe`） | 1.8.3（随 whisper-rs-sys 0.15.0） | MIT |
+| whisper-rs / whisper-rs-sys | 0.16.0 / 0.15.0 | Unlicense |
+| serde / serde_json | 1.0.230 / 1.0.157 | MIT OR Apache-2.0 |
+| base64 | 0.22.1 | MIT OR Apache-2.0 |
+| thiserror | 2.0.21 | MIT OR Apache-2.0 |
+| `libstdc++-6.dll`、`libgcc_s_seh-1.dll`（MSYS2 UCRT64 GCC 运行库） | 随构建环境 | GPL v3 + **GCC Runtime Library Exception**（允许随任意许可证的程序分发） |
+| `libwinpthread-1.dll`（mingw-w64 winpthreads） | 随构建环境 | MIT / BSD-3-Clause |
 
-完整锁定版本见 [`python/whisper_worker/requirements-lock.txt`](python/whisper_worker/requirements-lock.txt)。
-
-> 注：PyAV 会加载 FFmpeg 家族的原生库。faster-whisper 的默认解码路径通常经 CTranslate2/onnxruntime，
-> 不必然使用 PyAV；但如启用了经 PyAV 的音频解码，其 FFmpeg 库的许可证义务同样适用（多数 PyAV wheel 采用
-> LGPL 构建的 FFmpeg；请以你实际安装的 wheel 为准）。
+完整依赖与版本见 [`rust/Cargo.lock`](rust/Cargo.lock)；构建方式见 `scripts/build-kiku-worker.sh`。
 
 ## 录屏用 FFmpeg（独立可执行文件）
 
@@ -51,9 +45,9 @@ KikuCaption 使用以下第三方组件。各组件版权归其作者所有，�
 
 | 组件 | 许可证 |
 |---|---|
-| faster-whisper `small`（CTranslate2 转换权重，源自 OpenAI Whisper） | MIT（OpenAI Whisper 模型权重与代码） |
+| Whisper `small` / `medium` GGML 权重（`ggml-*-q8_0.bin`，源自 OpenAI Whisper，来自 huggingface.co/ggerganov/whisper.cpp） | MIT（OpenAI Whisper 模型权重与代码） |
 
-模型不随包发布（approach A），首次运行按需下载并做完整性校验（见 [`docs/UserGuide.md`](docs/UserGuide.md)）。
+模型不随包发布，用户在「环境」页按需下载；下载后按固定的 SHA-256 与文件大小校验（见 [`docs/UserGuide.md`](docs/UserGuide.md)）。
 
 ## FFmpeg 与分发义务（务必阅读）
 

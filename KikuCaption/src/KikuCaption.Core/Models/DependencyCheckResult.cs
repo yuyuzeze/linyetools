@@ -3,7 +3,7 @@ using KikuCaption.Core.Enums;
 namespace KikuCaption.Core.Models;
 
 /// <summary>
-/// Outcome of checking a single external dependency (.NET, Python, FFmpeg, disk space).
+/// Outcome of checking a single external dependency (.NET, speech worker, FFmpeg, disk space).
 /// Messages are user-facing and must never contain secrets.
 /// </summary>
 public sealed record DependencyCheckResult

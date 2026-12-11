@@ -94,7 +94,7 @@ public partial class App : Application
                         ComputeType = speechSettings.ComputeType,
                         BeamSize = speechSettings.BeamSize,
                         Language = speechSettings.Language,
-                        ModelCacheDirectory = whisperOptions.ModelCacheDirectory
+                        ModelCacheDirectory = whisperOptions.ModelDirectory
                     };
                     var contexts = new Dictionary<string, SpeechContext>(StringComparer.OrdinalIgnoreCase);
                     foreach (var (lang, ctx) in speechSettings.Contexts)
@@ -179,90 +179,30 @@ public partial class App : Application
                     // UI-R6A: the single live "recording only vs captions" mode state for the UI.
                     services.AddSingleton<KikuCaption.App.Services.SessionModeState>();
 
-                    // R7B: remote component management (one-click model download + safe install). The
-                    // model cache root is both the component install root and where status is checked;
-                    // downloads are cached under %LOCALAPPDATA%. Registering our path resolver BEFORE
-                    // AddComponentManagement keeps its TryAdd default from winning.
+                    // R7B: one-click GGML model download. Files go straight into the model directory
+                    // (models/whisper-cpp) via the secure downloader (HTTPS, per-hop redirect checks,
+                    // pinned size + SHA-256, atomic rename); whisper.cpp then loads each one once.
                     var remoteResourceOptions = context.Configuration.GetSection("RemoteResources")
                         .Get<KikuCaption.ComponentManagement.Configuration.RemoteResourceOptions>()
                         ?? new KikuCaption.ComponentManagement.Configuration.RemoteResourceOptions();
-                    var modelCacheRoot = whisperOptions.ModelCacheDirectory ?? AppContext.BaseDirectory;
+                    var modelDirectory = whisperOptions.ModelDirectory ?? NativeWhisperWorker.DefaultModelDirectory(AppContext.BaseDirectory);
                     var downloadsCache = Path.Combine(
                         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KikuCaption", "downloads");
-                    services.AddSingleton(new KikuCaption.ComponentManagement.Paths.ComponentPathResolver(modelCacheRoot, downloadsCache));
+                    services.AddSingleton(new KikuCaption.ComponentManagement.Paths.ComponentPathResolver(modelDirectory, downloadsCache));
                     services.AddComponentManagement(remoteResourceOptions);
-                    // R7B.1: per-model usage registry (leases) + worker-in-use guard override.
+                    var modelDownloadOptions = context.Configuration.GetSection("ModelDownload")
+                        .Get<KikuCaption.App.Services.ModelDownloadOptions>() ?? new KikuCaption.App.Services.ModelDownloadOptions();
+                    services.AddSingleton(modelDownloadOptions);
+                    // R7B.1: per-model usage registry (leases): a model in use is never replaced.
                     services.AddSingleton<KikuCaption.App.Services.ModelUsageRegistry>();
                     services.AddSingleton<KikuCaption.Core.Interfaces.IModelUsageRegistry>(
                         sp => sp.GetRequiredService<KikuCaption.App.Services.ModelUsageRegistry>());
-                    services.AddSingleton<KikuCaption.ComponentManagement.Installing.IComponentReplacementGuard,
-                        KikuCaption.App.Services.WorkerModelReplacementGuard>();
-                    // R7B.1: real runtime-load verifier (structure + faster-whisper load when a venv exists).
-                    services.AddSingleton<KikuCaption.App.Services.IModelRuntimeLoader>(sp =>
-                        new KikuCaption.App.Services.PythonModelRuntimeLoader(sp.GetRequiredService<WhisperWorkerOptions>(),
-                            sp.GetRequiredService<ILogger<KikuCaption.App.Services.PythonModelRuntimeLoader>>()));
-                    services.AddSingleton<KikuCaption.ComponentManagement.Installing.IComponentVerifier>(sp =>
-                        new KikuCaption.App.Services.WhisperModelVerifier(sp.GetRequiredService<KikuCaption.App.Services.IModelRuntimeLoader>()));
-                    services.AddSingleton(new KikuCaption.App.Services.ModelCatalog(modelCacheRoot));
+                    services.AddSingleton<KikuCaption.App.Services.IModelRuntimeLoader, KikuCaption.App.Services.NativeModelRuntimeLoader>();
+                    services.AddSingleton(new KikuCaption.App.Services.ModelCatalog(modelDirectory));
                     // R7B.1: the single model locator shared by realtime/WAV/prewarm/correction + status.
                     services.AddSingleton<KikuCaption.Core.Interfaces.IWhisperModelLocator, KikuCaption.App.Services.WhisperModelLocator>();
                     services.AddSingleton<KikuCaption.App.Services.IModelDownloadCoordinator, KikuCaption.App.Services.ModelDownloadCoordinator>();
                     services.AddSingleton<ModelManagementViewModel>();
-
-                    // R7C: managed Python environment (one-click install/repair). One locator is the
-                    // single source of the worker Python; override WhisperWorkerOptions so worker,
-                    // probes and model verifier all use the locator-resolved venv.
-                    var devVenvPython = KikuCaption.Speech.Worker.WhisperWorkerLocator.TryLocate(AppContext.BaseDirectory)?.PythonExecutable;
-                    var requirementsLock = string.IsNullOrWhiteSpace(whisperOptions.WorkerScript)
-                        ? string.Empty
-                        : Path.Combine(Path.GetDirectoryName(whisperOptions.WorkerScript)!, "requirements-lock.txt");
-                    services.AddSingleton<KikuCaption.App.Services.Python.IPythonProcessRunner, KikuCaption.App.Services.Python.PythonProcessRunner>();
-                    // R7C.1: cross-process install lock (a second KikuCaption instance can't install at once).
-                    services.AddSingleton<KikuCaption.App.Services.Python.IInstallLock>(_ => new KikuCaption.App.Services.Python.CrossProcessInstallLock());
-                    // R7C.1: startup crash-recovery for a half-finished venv switch.
-                    services.AddSingleton(sp => new KikuCaption.App.Services.Python.PythonEnvironmentRecovery(
-                        sp.GetRequiredService<KikuCaption.App.Services.Python.IPythonProcessRunner>(),
-                        sp.GetRequiredService<ILogger<KikuCaption.App.Services.Python.PythonEnvironmentRecovery>>()));
-                    services.AddSingleton<KikuCaption.App.Services.Python.SystemPythonDetector>();
-                    services.AddSingleton<KikuCaption.App.Services.Python.ISystemPythonDetector>(
-                        sp => sp.GetRequiredService<KikuCaption.App.Services.Python.SystemPythonDetector>());
-                    services.AddSingleton<KikuCaption.Core.Interfaces.IPythonEnvironmentLocator>(sp =>
-                        new KikuCaption.App.Services.Python.PythonEnvironmentLocator(
-                            configuredWorkerPython: speechSettings.PythonExecutable,
-                            devVenvPython: devVenvPython,
-                            legacyVenvPython: null,
-                            sp.GetRequiredService<ILogger<KikuCaption.App.Services.Python.PythonEnvironmentLocator>>()));
-                    services.AddSingleton<KikuCaption.Core.Interfaces.IPythonEnvironmentInstaller>(sp =>
-                        new KikuCaption.App.Services.Python.PythonEnvironmentInstaller(
-                            sp.GetRequiredService<KikuCaption.App.Services.Python.SystemPythonDetector>(),
-                            sp.GetRequiredService<KikuCaption.App.Services.Python.IPythonProcessRunner>(),
-                            sp.GetRequiredService<KikuCaption.Core.Interfaces.IPythonEnvironmentLocator>(),
-                            sp.GetRequiredService<KikuCaption.Core.Interfaces.IModelUsageRegistry>(),
-                            sp.GetRequiredService<KikuCaption.Core.Interfaces.IWhisperModelLocator>(),
-                            sp.GetRequiredService<KikuCaption.App.Services.ModelCatalog>(),
-                            configuredPython: speechSettings.PythonExecutable,
-                            workerScript: whisperOptions.WorkerScript,
-                            requirementsLock: requirementsLock,
-                            sp.GetRequiredService<ILogger<KikuCaption.App.Services.Python.PythonEnvironmentInstaller>>(),
-                            pythonRoot: null,
-                            installLock: sp.GetRequiredService<KikuCaption.App.Services.Python.IInstallLock>()));
-                    // Worker/probe/verifier Python now follows the locator (single source of truth).
-                    services.AddSingleton(sp =>
-                    {
-                        var r = sp.GetRequiredService<KikuCaption.Core.Interfaces.IPythonEnvironmentLocator>().Resolve();
-                        if (string.IsNullOrWhiteSpace(r.WorkerPython)) return whisperOptions;
-                        return new WhisperWorkerOptions
-                        {
-                            PythonExecutable = r.WorkerPython!,
-                            WorkerScript = whisperOptions.WorkerScript,
-                            ModelCacheDirectory = whisperOptions.ModelCacheDirectory,
-                            ShutdownTimeout = whisperOptions.ShutdownTimeout,
-                            IncomingCapacity = whisperOptions.IncomingCapacity,
-                            NativeExecutable = whisperOptions.NativeExecutable,
-                            NativeModelDirectory = whisperOptions.NativeModelDirectory
-                        };
-                    });
-                    services.AddSingleton<PythonEnvironmentViewModel>();
 
                     // UI-R1: app-composition environment probes (reuse already-composed options).
                     // These join the Infrastructure probes via IEnumerable<IEnvironmentProbe>.
@@ -342,25 +282,6 @@ public partial class App : Application
                 .Build();
 
             await _host.StartAsync();
-
-            // R7C.1: reconcile any half-finished managed-venv switch left by a crash/power loss BEFORE any
-            // Python probe, prewarm, or the install button becomes available. Best-effort + bounded — a
-            // recovery hiccup must never block app startup.
-            try
-            {
-                using var recoveryCts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-                var recovery = await _host.Services.GetRequiredService<KikuCaption.App.Services.Python.PythonEnvironmentRecovery>()
-                    .RecoverAsync(recoveryCts.Token);
-                if (recovery.Action != KikuCaption.Core.Models.PythonRecoveryAction.None)
-                {
-                    Log.Information("Python environment recovery ran at startup: {Action} (managed usable: {Usable}).",
-                        recovery.Action, recovery.ManagedUsable);
-                }
-            }
-            catch (Exception ex)
-            {
-                Log.Warning(ex, "Python environment recovery failed at startup; continuing.");
-            }
 
             // UI-R3: apply persisted UI preferences (language, subtitle appearance, capture target)
             // before the window is shown.
@@ -541,38 +462,19 @@ public partial class App : Application
 
     private static WhisperWorkerOptions BuildWhisperWorkerOptions(SpeechSettings speech)
     {
-        string? python = speech.PythonExecutable;
-        string? script = speech.WorkerScript;
-
-        if (string.IsNullOrWhiteSpace(python) || string.IsNullOrWhiteSpace(script))
-        {
-            var located = WhisperWorkerLocator.TryLocate(AppContext.BaseDirectory);
-            if (located is not null)
-            {
-                python = string.IsNullOrWhiteSpace(python) ? located.Value.PythonExecutable : python;
-                script = string.IsNullOrWhiteSpace(script) ? located.Value.WorkerScript : script;
-            }
-        }
-
-        string? modelDir = speech.ModelCacheDirectory;
-        if (string.IsNullOrWhiteSpace(modelDir) && !string.IsNullOrWhiteSpace(script))
-        {
-            var repoRoot = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(script)));
-            if (repoRoot is not null)
-            {
-                modelDir = Path.Combine(repoRoot, "models", "whisper");
-            }
-        }
+        // Rust worker (tools/kiku-worker) + whisper.cpp models (models/whisper-cpp). Both default to
+        // the app folder (or a dev checkout found by walking up) unless appsettings overrides them.
+        var exe = string.IsNullOrWhiteSpace(speech.WorkerExecutable)
+            ? NativeWhisperWorker.LocateExecutable(AppContext.BaseDirectory)
+            : speech.WorkerExecutable;
+        var models = string.IsNullOrWhiteSpace(speech.ModelDirectory)
+            ? NativeWhisperWorker.DefaultModelDirectory(AppContext.BaseDirectory)
+            : speech.ModelDirectory;
 
         return new WhisperWorkerOptions
         {
-            PythonExecutable = string.IsNullOrWhiteSpace(python) ? "python" : python!,
-            WorkerScript = script ?? string.Empty,
-            ModelCacheDirectory = modelDir,
-            // Rust worker (tools/kiku-worker) + whisper.cpp models (models/whisper-cpp): preferred
-            // whenever it can serve the requested model; Python stays as the fallback.
-            NativeExecutable = NativeWhisperWorker.LocateExecutable(AppContext.BaseDirectory),
-            NativeModelDirectory = NativeWhisperWorker.LocateModelDirectory(AppContext.BaseDirectory)
+            WorkerExecutable = exe ?? Path.Combine(AppContext.BaseDirectory, "tools", "kiku-worker", NativeWhisperWorker.ExeName),
+            ModelDirectory = models
         };
     }
 }

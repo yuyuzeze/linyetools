@@ -10,7 +10,7 @@ using Xunit;
 namespace KikuCaption.App.Tests;
 
 /// <summary>
-/// UI-R6A: when local speech recognition is off, the Python/worker/model probes report a neutral
+/// UI-R6A: when local speech recognition is off, the worker/model probes report a neutral
 /// "skipped" row (never required, never Missing/Error) so a recording-only setup cannot show the
 /// environment as broken. With recognition on they behave exactly as before (blocking when absent).
 /// </summary>
@@ -19,9 +19,8 @@ public class RecordingOnlyEnvironmentTests
     private static WhisperWorkerOptions BogusWorker() => new()
     {
         // Deliberately non-existent so that, WHEN required, the probe would report Missing.
-        PythonExecutable = Path.Combine(Path.GetTempPath(), "no_such_python_" + Guid.NewGuid().ToString("N"), "python.exe"),
-        WorkerScript = Path.Combine(Path.GetTempPath(), "no_such_worker_" + Guid.NewGuid().ToString("N"), "main.py"),
-        ModelCacheDirectory = Path.Combine(Path.GetTempPath(), "no_such_models_" + Guid.NewGuid().ToString("N"))
+        WorkerExecutable = Path.Combine(Path.GetTempPath(), "no_such_worker_" + Guid.NewGuid().ToString("N"), "kiku-worker.exe"),
+        ModelDirectory = Path.Combine(Path.GetTempPath(), "no_such_models_" + Guid.NewGuid().ToString("N"))
     };
 
     private static UserSettingsStore StoreWithSpeech(bool enabled)

@@ -10,19 +10,19 @@ using Microsoft.Extensions.Logging;
 namespace KikuCaption.Speech.Worker;
 
 /// <summary>
-/// <see cref="ISpeechRecognizer"/> backed by the resident Python worker. One background loop is
+/// <see cref="ISpeechRecognizer"/> backed by the resident Rust worker (kiku-worker). One background loop is
 /// the single consumer of the worker's stdout; it routes <c>ready</c>/<c>partial</c>/
 /// <c>final_candidate</c>/<c>flushed</c>/<c>error</c> messages. Audio is streamed as it arrives
 /// (bounded by the OS pipe, so Base64 never accumulates without bound); the model is loaded once.
 /// </summary>
-public sealed class PythonSpeechRecognizer : ISpeechRecognizer
+public sealed class WhisperSpeechRecognizer : ISpeechRecognizer
 {
     private const int StateIdle = 0;
     private const int StateInitialized = 1;
     private const int StateDisposed = 2;
 
     private readonly IWhisperWorker _worker;
-    private readonly ILogger<PythonSpeechRecognizer> _logger;
+    private readonly ILogger<WhisperSpeechRecognizer> _logger;
     private readonly CancellationTokenSource _cts = new();
 
     private int _state = StateIdle;
@@ -33,7 +33,7 @@ public sealed class PythonSpeechRecognizer : ISpeechRecognizer
     private Channel<TranscriptUpdate>? _active;
     private volatile Exception? _fault;
 
-    public PythonSpeechRecognizer(IWhisperWorker worker, ILogger<PythonSpeechRecognizer> logger)
+    public WhisperSpeechRecognizer(IWhisperWorker worker, ILogger<WhisperSpeechRecognizer> logger)
     {
         _worker = worker;
         _logger = logger;
@@ -46,7 +46,7 @@ public sealed class PythonSpeechRecognizer : ISpeechRecognizer
         var previous = Interlocked.CompareExchange(ref _state, StateInitialized, StateIdle);
         if (previous == StateDisposed)
         {
-            throw new ObjectDisposedException(nameof(PythonSpeechRecognizer));
+            throw new ObjectDisposedException(nameof(WhisperSpeechRecognizer));
         }
 
         if (previous != StateIdle)
@@ -61,7 +61,7 @@ public sealed class PythonSpeechRecognizer : ISpeechRecognizer
 
         _sessionId = Guid.NewGuid();
         // Pass the model so the transport can choose the Rust worker when it can serve it.
-        await _worker.StartAsync(options.Model, cancellationToken).ConfigureAwait(false);
+        await _worker.StartAsync(cancellationToken).ConfigureAwait(false);
 
         _readyTcs = new TaskCompletionSource<double>(TaskCreationOptions.RunContinuationsAsynchronously);
         _readLoop = Task.Run(() => ReadLoopAsync(_cts.Token));
@@ -279,7 +279,7 @@ public sealed class PythonSpeechRecognizer : ISpeechRecognizer
         var state = Volatile.Read(ref _state);
         if (state == StateDisposed)
         {
-            throw new ObjectDisposedException(nameof(PythonSpeechRecognizer));
+            throw new ObjectDisposedException(nameof(WhisperSpeechRecognizer));
         }
 
         if (state != StateInitialized)

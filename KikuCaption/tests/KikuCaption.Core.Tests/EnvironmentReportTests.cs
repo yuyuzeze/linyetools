@@ -8,7 +8,7 @@ public class EnvironmentReportTests
 {
     private static DependencyCheckResult Result(EnvironmentCheckStatus status, bool required) => new()
     {
-        Kind = DependencyKind.Python,
+        Kind = DependencyKind.WhisperWorker,
         Name = "test",
         Status = status,
         IsRequired = required

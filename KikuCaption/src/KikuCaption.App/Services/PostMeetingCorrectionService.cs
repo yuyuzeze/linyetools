@@ -138,9 +138,9 @@ public sealed class PostMeetingCorrectionService : IAsyncDisposable
         var tempWav = Path.Combine(request.OutputDirectory, $".correction-{request.SessionId:N}.wav");
         try
         {
-            // R7B.1: resolve medium through the SHARED locator first (managed install → absolute dir);
-            // otherwise fall back to the legacy CorrectionModelLocator. Both point at the same
-            // <cache>/faster-whisper-medium directory, so status page and worker never diverge.
+            // R7B.1: resolve medium through the SHARED locator first (installed GGML → absolute file);
+            // otherwise fall back to CorrectionModelLocator. Both look in the same models/whisper-cpp
+            // directory, so status page and worker never diverge.
             string? mediumPath = null;
             var managed = _whisperLocator?.Resolve("medium", KikuCaption.Core.Models.WhisperModelPurpose.PostMeetingCorrection);
             if (managed is { IsManagedInstall: true })
@@ -155,7 +155,7 @@ public sealed class PostMeetingCorrectionService : IAsyncDisposable
             }
 
             if (string.IsNullOrWhiteSpace(mediumPath))
-                throw new InvalidOperationException("The local faster-whisper medium model is not installed or is incomplete.");
+                throw new InvalidOperationException("The local whisper.cpp medium model (ggml-medium*.bin) is not installed.");
 
             Directory.CreateDirectory(request.OutputDirectory);
             await _extractor.ExtractAsync(request.MediaPath, tempWav, linked.Token).ConfigureAwait(false);
@@ -164,8 +164,7 @@ public sealed class PostMeetingCorrectionService : IAsyncDisposable
             var baseOptions = _speechOptionsProvider.ForLanguage(request.Language);
             var options = baseOptions with
             {
-                // Pass the complete local snapshot/directory itself. faster-whisper then loads it
-                // directly and never attempts a Hugging Face download through the company proxy.
+                // Pass the GGML file itself so the worker loads exactly that file (never downloads).
                 Model = mediumPath,
                 Device = "cpu",
                 ComputeType = "int8",

@@ -49,6 +49,9 @@ public sealed partial class ModelDownloadViewModel : ObservableObject
     [ObservableProperty] private string? _errorCode;
 
     public string ComponentId => _entry.ComponentId;
+
+    /// <summary>Raised after a download finished and the model verified successfully.</summary>
+    public event EventHandler? InstallCompleted;
     public bool SpeechEnabled => _mode.SpeechRecognitionEnabled;
 
     /// <summary>R7B.1: a real download source must be configured before Download is offered.</summary>
@@ -116,7 +119,8 @@ public sealed partial class ModelDownloadViewModel : ObservableObject
     {
         var status = _coordinator.GetStatus(_entry);
         Installed = status.Installed;
-        SizeBytes = status.SizeBytes;
+        // Not installed yet: show the download size so the user knows what to expect.
+        SizeBytes = status.Installed ? status.SizeBytes : _entry.SizeBytes;
         VerificationLevel = status.VerificationLevel;
         OnPropertyChanged(nameof(HasSize));
         OnPropertyChanged(nameof(SizeText));
@@ -158,11 +162,13 @@ public sealed partial class ModelDownloadViewModel : ObservableObject
         RaiseState();
 
         _cts = new CancellationTokenSource();
+        bool completed = false;
         var progress = new Progress<ComponentInstallProgress>(OnProgress);
         try
         {
             await _coordinator.InstallAsync(_entry, progress, _cts.Token);
             PhaseKey = ComponentInstallPhases.Completed;
+            completed = true;
         }
         catch (OperationCanceledException)
         {
@@ -188,6 +194,11 @@ public sealed partial class ModelDownloadViewModel : ObservableObject
             OnPropertyChanged(nameof(PhaseText));
             OnPropertyChanged(nameof(HasError));
             OnPropertyChanged(nameof(ErrorText));
+        }
+
+        if (completed)
+        {
+            InstallCompleted?.Invoke(this, EventArgs.Empty);
         }
     }
 

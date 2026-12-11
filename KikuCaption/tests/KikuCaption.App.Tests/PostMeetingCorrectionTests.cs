@@ -62,11 +62,9 @@ public sealed class PostMeetingCorrectionTests
             Language = "ja", Model = "small", Device = "cpu", ComputeType = "int8", BeamSize = 2,
             ModelCacheDirectory = root
         });
-        var localMedium = Path.Combine(root, "faster-whisper-medium");
-        Directory.CreateDirectory(localMedium);
-        foreach (var file in new[] { "config.json", "model.bin", "tokenizer.json", "vocabulary.txt" })
-            await File.WriteAllTextAsync(Path.Combine(localMedium, file), "x");
-        var locator = new CorrectionModelLocator(provider, minimumModelBytes: 1);
+        var localMedium = Path.Combine(root, "ggml-medium-q8_0.bin");
+        await File.WriteAllBytesAsync(localMedium, new byte[] { 1 });
+        var locator = new CorrectionModelLocator(new KikuCaption.Speech.Worker.WhisperWorkerOptions { ModelDirectory = root });
         await using var service = new PostMeetingCorrectionService(
             () => recognizer, provider, new Extractor(), locator, NullLogger<PostMeetingCorrectionService>.Instance);
 

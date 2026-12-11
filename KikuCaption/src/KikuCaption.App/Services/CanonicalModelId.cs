@@ -4,7 +4,7 @@ namespace KikuCaption.App.Services;
 /// Maps any model identifier (a manifest component id, an install-directory name, or a raw model name)
 /// to ONE stable canonical id — "whisper-small" or "whisper-medium" (R7B.1/R7B.2). Both the usage
 /// leases and the replacement guard canonicalize before touching the registry, so a case difference
-/// ("Whisper-Small") or an alias ("small", "faster-whisper-small") can never bypass the per-model
+/// ("Whisper-Small") or an alias ("small", "ggml-small-q8_0") can never bypass the per-model
 /// occupancy protection.
 /// </summary>
 public static class CanonicalModelId

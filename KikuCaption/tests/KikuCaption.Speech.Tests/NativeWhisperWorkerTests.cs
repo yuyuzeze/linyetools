@@ -10,8 +10,8 @@ using Xunit.Abstractions;
 namespace KikuCaption.Speech.Tests;
 
 /// <summary>
-/// Rust worker (<c>kiku-worker.exe</c>) selection and model resolution. The real-process tests are
-/// gated by <c>KIKU_REALMODEL=1</c> (like the Python worker tests) and need
+/// Rust worker (<c>kiku-worker.exe</c>) options and model resolution. The real-process test is
+/// gated by <c>KIKU_REALMODEL=1</c> and needs
 /// <c>scripts/build-kiku-worker.sh</c> output plus a GGML model in <c>models/whisper-cpp</c>.
 /// Set <c>KIKU_JA_PCM</c> to a raw 16 kHz mono s16le Japanese clip to also check recognised text.
 /// </summary>
@@ -66,37 +66,33 @@ public sealed class NativeWhisperWorkerTests : IDisposable
     }
 
     [Fact]
-    public void CanUseNative_NeedsExe_AndAModelForTheRequestedSize()
+    public void CanServe_NeedsExe_AndAModelForTheRequestedSize()
     {
         Touch("ggml-small-q8_0.bin");
-        var noExe = Options(nativeExe: Path.Combine(_dir, "kiku-worker.exe"));
-        Assert.False(noExe.CanUseNative("small"));
+        var noExe = Options(exe: Path.Combine(_dir, "kiku-worker.exe"));
+        Assert.False(noExe.HasExecutable);
+        Assert.False(noExe.CanServe("small"));
 
-        var withExe = Options(nativeExe: Touch("kiku-worker.exe"));
-        Assert.True(withExe.CanUseNative("small"));
-        Assert.True(withExe.CanUseNative(null)); // model not known yet: the exe alone is enough
-        Assert.False(withExe.CanUseNative("medium")); // e.g. correction before ggml-medium exists
+        var withExe = Options(exe: Touch("kiku-worker.exe"));
+        Assert.True(withExe.CanServe("small"));
+        Assert.False(withExe.CanServe("medium")); // e.g. correction before ggml-medium is downloaded
+        Assert.Equal(Path.Combine(_dir, "ggml-small-q8_0.bin"), withExe.ResolveModel("small"));
     }
 
     [Fact]
-    public async Task StartAsync_FallsBackToPython_WhenRustWorkerLacksTheModel()
+    public async Task StartAsync_WithoutExe_FailsWithWorkerMissing()
     {
-        // The Rust exe "exists" but has no medium model, so the Python path must be taken; its
-        // python.exe is missing here, which proves the fallback without launching anything.
-        var options = Options(nativeExe: Touch("kiku-worker.exe"));
+        var options = Options(exe: Path.Combine(_dir, "kiku-worker.exe"));
         await using var worker = new ProcessWhisperWorker(options, NullLogger<ProcessWhisperWorker>.Instance);
 
-        var ex = await Assert.ThrowsAsync<SpeechRecognitionException>(() => worker.StartAsync("medium", CancellationToken.None));
-        Assert.Equal("python_missing", ex.Code);
-        Assert.False(worker.IsNative);
+        var ex = await Assert.ThrowsAsync<SpeechRecognitionException>(() => worker.StartAsync(CancellationToken.None));
+        Assert.Equal("worker_missing", ex.Code);
     }
 
-    private WhisperWorkerOptions Options(string nativeExe) => new()
+    private WhisperWorkerOptions Options(string exe) => new()
     {
-        PythonExecutable = Path.Combine(_dir, "no-python.exe"),
-        WorkerScript = Path.Combine(_dir, "main.py"),
-        NativeExecutable = nativeExe,
-        NativeModelDirectory = _dir
+        WorkerExecutable = exe,
+        ModelDirectory = _dir
     };
 
     // --- real process (gated) ------------------------------------------------------------------
@@ -112,13 +108,7 @@ public sealed class NativeWhisperWorkerTests : IDisposable
             return null;
         }
 
-        return new WhisperWorkerOptions
-        {
-            PythonExecutable = "python-not-needed",
-            WorkerScript = string.Empty,
-            NativeExecutable = exe,
-            NativeModelDirectory = models
-        };
+        return new WhisperWorkerOptions { WorkerExecutable = exe, ModelDirectory = models };
     }
 
     [Fact]
@@ -131,7 +121,7 @@ public sealed class NativeWhisperWorkerTests : IDisposable
         }
 
         var worker = new ProcessWhisperWorker(options, NullLogger<ProcessWhisperWorker>.Instance);
-        var recognizer = new PythonSpeechRecognizer(worker, NullLogger<PythonSpeechRecognizer>.Instance);
+        var recognizer = new WhisperSpeechRecognizer(worker, NullLogger<WhisperSpeechRecognizer>.Instance);
         await recognizer.InitializeAsync(new SpeechOptions
         {
             Language = "ja",
@@ -141,7 +131,6 @@ public sealed class NativeWhisperWorkerTests : IDisposable
             Hotwords = ["施策", "DMO"],
             InitializeTimeout = TimeSpan.FromMinutes(1)
         }, CancellationToken.None);
-        Assert.True(worker.IsNative);
 
         var pcmPath = Environment.GetEnvironmentVariable("KIKU_JA_PCM");
         var audio = !string.IsNullOrWhiteSpace(pcmPath) && File.Exists(pcmPath)

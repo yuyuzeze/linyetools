@@ -35,7 +35,7 @@ public sealed partial class DictionaryListItem : ObservableObject
 
 /// <summary>
 /// Dictionary page (UI-R4B): manage per-language speech-recognition dictionaries (initial prompt +
-/// hotwords) for the local faster-whisper worker. Create / copy / rename / edit / delete user
+/// hotwords) for the local Whisper worker. Create / copy / rename / edit / delete user
 /// dictionaries and mark one active per language; built-ins are read-only and never deleted.
 ///
 /// Switching the active dictionary takes effect at the NEXT meeting (a running session keeps the

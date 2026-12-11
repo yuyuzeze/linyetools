@@ -6,7 +6,6 @@ namespace KikuCaption.Core.Enums;
 public enum DependencyKind
 {
     DotNetRuntime,
-    Python,
     FFmpeg,
     DiskSpace,
 

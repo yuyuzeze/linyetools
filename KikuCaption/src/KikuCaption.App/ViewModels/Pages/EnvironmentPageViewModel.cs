@@ -23,7 +23,6 @@ public partial class EnvironmentPageViewModel : ObservableObject
     private static readonly IReadOnlyDictionary<DependencyKind, int> DisplayOrder = new Dictionary<DependencyKind, int>
     {
         [DependencyKind.DotNetRuntime] = 0,
-        [DependencyKind.Python] = 1,
         [DependencyKind.WhisperWorker] = 2,
         [DependencyKind.WhisperModel] = 3,
         [DependencyKind.AudioOutputDevice] = 4,
@@ -41,24 +40,18 @@ public partial class EnvironmentPageViewModel : ObservableObject
     /// <summary>R7B: the "speech recognition models" section (small/medium download + status).</summary>
     public KikuCaption.App.ViewModels.ModelManagementViewModel? Models { get; }
 
-    /// <summary>R7C: the managed Python environment section (install/repair).</summary>
-    public KikuCaption.App.ViewModels.PythonEnvironmentViewModel? Python { get; }
-
     public EnvironmentPageViewModel(IEnvironmentChecker environmentChecker, LocalizationService localization,
-        ILogger<EnvironmentPageViewModel> logger, KikuCaption.App.ViewModels.ModelManagementViewModel? models = null,
-        KikuCaption.App.ViewModels.PythonEnvironmentViewModel? python = null)
+        ILogger<EnvironmentPageViewModel> logger, KikuCaption.App.ViewModels.ModelManagementViewModel? models = null)
     {
         _environmentChecker = environmentChecker;
         _localization = localization;
         Models = models;
-        Python = python;
-        if (Python is not null)
+        if (Models is not null)
         {
-            // R7C: after a successful install, re-run the probes + refresh model runtime status.
-            Python.EnvironmentChanged += (_, _) =>
+            // After a model download, re-run the probes so the worker/model rows turn green.
+            Models.ModelInstalled += (_, _) =>
             {
                 if (!IsChecking) { CheckCommand.Execute(null); }
-                Models?.RefreshStatus();
             };
         }
         _logger = logger;
@@ -172,7 +165,6 @@ public partial class EnvironmentPageViewModel : ObservableObject
             });
             HasChecked = true;
             Models?.RefreshStatus(); // R7B: re-check the model rows' on-disk presence too
-            if (Python is not null) { await Python.RefreshAsync().ConfigureAwait(true); } // R7C: refresh env status
             LastCheckedText = string.Format(_localization["Env.LastChecked"], DateTime.Now.ToString("HH:mm:ss"));
         }
         catch (OperationCanceledException)

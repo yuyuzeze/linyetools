@@ -41,7 +41,7 @@ public class EnvironmentCheckerTests
             new IEnvironmentProbe[]
             {
                 new FakeProbe(DependencyKind.DotNetRuntime, EnvironmentCheckStatus.Ok, required: true),
-                new FakeProbe(DependencyKind.Python, EnvironmentCheckStatus.Missing, required: true)
+                new FakeProbe(DependencyKind.WhisperWorker, EnvironmentCheckStatus.Missing, required: true)
             },
             NullLogger<EnvironmentChecker>.Instance);
 

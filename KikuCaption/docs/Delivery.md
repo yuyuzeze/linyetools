@@ -4,22 +4,21 @@
 
 | 方案 | 说明 | 取舍 |
 |---|---|---|
-| **A（本项目采用）** | 自包含 .NET 应用 + 发布包根目录的 `setup-python.ps1`，模型首次运行下载 | 包体小、可靠、许可清晰；需用户解压后执行一次脚本创建 venv |
-| B | 项目自带完整 Python 运行时与依赖的便携版 | 更接近开箱即用；包体大；需处理 Python/CTranslate2/onnxruntime/PyAV 的原生加载与许可；**须在干净机验证** |
+| **A（本项目采用）** | 自包含 .NET 应用 + 内置 Rust 语音识别程序（`tools/kiku-worker`，约 6 MB），模型在「环境」页按需下载 | 包体小、开箱即用，无需安装 Python |
+| B | 同时随包发布 Whisper 模型 | 完全离线开箱即用；包体增加 264 MB（small）/ 823 MB（medium） |
 
-**采用 A 的理由**：在本开发环境无法可靠验证 B 的「自带 Python 运行时 + CTranslate2/onnxruntime/PyAV 原生库离线加载」
-（须干净机验证）。A 的每一步（自包含 .NET 构建、启动、占用）均可实测，许可义务清晰。B 标记为**未验证**：若未来在
-干净机验证通过其原生加载与离线运行，可再切换为便携版。
+**采用 A 的理由**：语音识别程序只有约 6 MB，可直接随包发布；模型较大且只有启用字幕的用户才需要，因此按需下载。
+（早期版本需要用户安装 Python 并运行 `setup-python.ps1` 创建 303 MB 的 venv，已由 Rust 版取代。）
 
 ## 静态硬盘占用（实测，approach A）
 
 | 组成 | 实测 | PROJECT.md §14.1 预算 |
 |---|---:|---:|
-| .NET 自包含应用（win-x64，Release，无 pdb） | **177 MB** | ≤ 0.5 GB |
-| Python 运行环境 + 锁定依赖（`.venv`） | **303 MB** | ≤ 2.5 GB |
-| faster-whisper `small` 模型（首次下载） | **464 MB** | ≤ 1.5 GB |
-| FFmpeg + ffprobe（BtbN GPL v3） | **278 MB** | ≤ 0.3 GB |
-| **合计（含模型）** | **≈ 1.22 GB** | **< 10 GB ✓** |
+| .NET 自包含应用（win-x64，Release，无 pdb） | **≈ 177 MB** | ≤ 0.5 GB |
+| 语音识别程序 `tools/kiku-worker`（exe + 3 个 MinGW 运行库 DLL） | **5.5 MB** | — |
+| Whisper `small` 模型 `ggml-small-q8_0.bin`（按需下载） | **252 MB** | ≤ 1.5 GB |
+| FFmpeg + ffprobe（精简静态构建，GPL） | **19.2 MB** | ≤ 0.3 GB |
+| **合计（含 small 模型）** | **≈ 455 MB** | **< 10 GB ✓** |
 
 会议 MP4/字幕/日志属**用户数据**，不计入静态占用（PROJECT.md §12）。
 
@@ -32,28 +31,26 @@
 
 ### 发布包**排除**（实测确认不含）
 
-`*.pdb`、`secrets/`、`settings.json`、`Meetings/`、`logs/`、`.venv`、`models/`、`*.key`、Hugging Face 重复缓存、
-`__pycache__`、`*.corrupt-*.bak`。发布包机扫无明文密钥、无 `ApiKey`、无用户数据（见 [Verification.md](Verification.md)）。
+`*.pdb`、`secrets/`、`settings.json`、`Meetings/`、`logs/`、`models/`、`*.key`、`*.corrupt-*.bak`。发布包机扫无明文密钥、无 `ApiKey`、无用户数据（见 [Verification.md](Verification.md)）。
 
 ### 发布包**包含/可定位**
 
 自包含 .NET 应用与必需程序集、`appsettings.json` 默认配置、`tools/ffmpeg`（若本机存在则打包，否则文档指引配置
-`Recording:FFmpegPath`）、Python 脚本与**锁定依赖清单** `requirements-lock.txt`、模型**首次下载**说明、
+`Recording:FFmpegPath`）、`tools/kiku-worker`（语音识别程序）、模型**按需下载**说明、
 `README.md` + `docs/` + `THIRD_PARTY_NOTICES.md` + `licenses/`、版本信息。
 
 ## 依赖版本清单
 
 - .NET/NuGet：见 [`Directory.Packages.props`](../Directory.Packages.props) 与 [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md)。
-- Python：见 [`python/whisper_worker/requirements-lock.txt`](../python/whisper_worker/requirements-lock.txt)（faster-whisper 1.2.1、
-  ctranslate2 4.8.1、onnxruntime 1.28.0、av 18.0.0、numpy 2.5.1、huggingface_hub 1.27.0、tokenizers 0.23.1 等）。
-- FFmpeg：BtbN GPL v3，版本/SHA/来源见 [`docs/FFmpeg.md`](FFmpeg.md)。
+- 语音识别程序（Rust）：见 [`rust/Cargo.lock`](../rust/Cargo.lock)（whisper-rs 0.16.0 / whisper.cpp 1.8.3 等）。
+- FFmpeg：精简静态构建（GPL），版本/SHA/来源见 [`docs/FFmpeg.md`](FFmpeg.md)。
 
 ## 离线运行
 
-- **模型不随包发布**（A）：首次运行需联网下载 `small` 模型（约 464 MB），UI/日志给出下载与磁盘提示，并做完整性校验，
-  下载完成后**可离线使用、不重复下载**。文档明确「首次运行需要网络」。
+- **模型不随包发布**（A）：在「环境」页点击下载 `small` 模型（约 264 MB），有进度显示，并按固定 SHA-256 + 文件大小校验、
+  由 whisper.cpp 试加载一次；之后**可离线使用、不重复下载**。也可手动把 `ggml-*.bin` 放入 `models/whisper-cpp`。
 - 翻译**关闭**时完全本地，不进行任何联网。
-- 若未来改为随包发布模型 + Python（方案 B），需在**断网/隔离**环境执行真正的离线验证（启动→加载模型→识别本地
+- 若未来改为随包发布模型（方案 B），需在**断网/隔离**环境执行真正的离线验证（启动→加载模型→识别本地
   中文 WAV→保存 SQLite/JSON/TXT/SRT→录制本地桌面与测试音→MP4→正常停止→无孤儿）。本环境**未执行**该断网验证 →
   标记**未验证**，步骤见 [Verification.md](Verification.md)。
 

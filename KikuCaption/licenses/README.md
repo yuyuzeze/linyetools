@@ -6,17 +6,17 @@
 
 | 许可证 | 适用组件（示例） | 全文来源 |
 |---|---|---|
-| MIT | .NET、CommunityToolkit.Mvvm、NAudio、Microsoft.Data.Sqlite、Microsoft.Extensions.*、ProtectedData、faster-whisper、CTranslate2、onnxruntime、Whisper 模型 | https://opensource.org/license/mit |
-| Apache-2.0 | Serilog、SQLitePCLRaw、huggingface_hub、tokenizers | https://www.apache.org/licenses/LICENSE-2.0 |
-| BSD-3-Clause | numpy、PyAV | https://opensource.org/license/bsd-3-clause |
-| PSF License | CPython | https://docs.python.org/3/license.html |
-| GPL v3 | **FFmpeg（BtbN 构建）** | https://www.gnu.org/licenses/gpl-3.0.txt |
+| MIT | .NET、CommunityToolkit.Mvvm、NAudio、Microsoft.Data.Sqlite、Microsoft.Extensions.*、ProtectedData、whisper.cpp / ggml、serde、base64、thiserror、winpthreads、Whisper 模型 | https://opensource.org/license/mit |
+| Apache-2.0 | Serilog、SQLitePCLRaw（Rust crate 亦可选 Apache-2.0） | https://www.apache.org/licenses/LICENSE-2.0 |
+| Unlicense | whisper-rs、whisper-rs-sys | https://unlicense.org/ |
+| GPL v3 + GCC Runtime Library Exception | libstdc++-6.dll、libgcc_s_seh-1.dll | https://www.gnu.org/licenses/gcc-exception-3.1.html |
+| GPL v3 | **FFmpeg（精简静态构建）** | https://www.gnu.org/licenses/gpl-3.0.txt |
 | GPL v2+ | **libx264** | https://www.gnu.org/licenses/old-licenses/gpl-2.0.txt |
 | Public Domain | SQLite 本体 | https://www.sqlite.org/copyright.html |
 
 ## 分发前检查清单
 
 1. 若发布包**捆绑了 GPL 的 FFmpeg**：随附本目录 + 上述 GPL v3 / GPL v2 全文，并履行源码提供义务（见 THIRD_PARTY_NOTICES.md）。
-2. 附上锁定的 Python 依赖清单 [`python/whisper_worker/requirements-lock.txt`](../python/whisper_worker/requirements-lock.txt)。
+2. 附上 Rust 依赖锁定清单 [`rust/Cargo.lock`](../rust/Cargo.lock)。
 3. 附上 [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) 与本 README。
 4. 不在包中包含任何 API Key、DPAPI 密文、用户设置、会议文件或日志。
