@@ -14,11 +14,24 @@ path = "src/main.rs"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+kiku-ai = { path = "../kiku-ai" }
+kiku-audio = { path = "../kiku-audio" }
+kiku-components = { path = "../kiku-components" }
+kiku-config = { path = "../kiku-config" }
+kiku-core = { path = "../kiku-core" }
+kiku-recording = { path = "../kiku-recording" }
+kiku-speech = { path = "../kiku-speech" }
+kiku-storage = { path = "../kiku-storage" }
+tauri = { version = "2", features = ["tray-icon", "protocol-asset"] }
 serde.workspace = true
 serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter"] }
+tokio = { workspace = true, features = ["rt", "sync", "macros", "time", "fs"] }
+tokio-util.workspace = true
+uuid.workspace = true
 
 [features]
-# `cargo build` without the Tauri CLI must opt into serving dist/ from the binary.
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]

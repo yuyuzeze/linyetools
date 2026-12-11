@@ -8,9 +8,11 @@
   },
   "app": {
     "windows": [
-      { "label": "main", "title": "KikuCaption", "width": 1200, "height": 780, "minWidth": 900, "minHeight": 600 }
+      { "label": "main", "title": "KikuCaption", "width": 1200, "height": 780, "minWidth": 900, "minHeight": 600 },
+      { "label": "overlay", "url": "index.html?view=overlay", "title": "KikuCaption", "width": 920, "height": 180, "transparent": true, "decorations": false, "alwaysOnTop": true, "skipTaskbar": true, "visible": false, "shadow": false, "resizable": true },
+      { "label": "playback", "url": "index.html?view=playback", "title": "回放", "width": 960, "height": 640, "visible": false }
     ],
-    "security": { "csp": null }
+    "security": { "csp": null, "assetProtocol": { "enable": true, "scope": ["**"] } }
   },
   "bundle": { "active": false, "icon": ["icons/icon.ico"] }
 }

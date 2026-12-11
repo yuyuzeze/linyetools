@@ -1,0 +1,18 @@
+//! Tray and a few shell strings. The pages themselves live in `ui/src/i18n.ts` and use the same keys.
+
+pub fn tray(lang: &str, key: &str) -> String {
+    let table: &[(&str, &str, &str, &str)] = &[
+        ("Tray.Show", "打开主窗口", "Open main window", "メインウィンドウを開く"),
+        ("Tray.Overlay", "显示字幕浮窗", "Show captions", "字幕を表示"),
+        ("Tray.HideOverlay", "隐藏字幕浮窗", "Hide captions", "字幕を隠す"),
+        ("Tray.Start", "开始会话", "Start session", "セッション開始"),
+        ("Tray.Stop", "停止会话", "Stop session", "セッション停止"),
+        ("Tray.Exit", "退出", "Exit", "終了"),
+    ];
+    let index = match lang {
+        "en-US" => 2,
+        "ja-JP" => 3,
+        _ => 1,
+    };
+    table.iter().find(|row| row.0 == key).map(|row| [row.1, row.2, row.3][index - 1].to_string()).unwrap_or_else(|| key.to_string())
+}
