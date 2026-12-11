@@ -5,18 +5,21 @@ using System.Windows.Input;
 using System.Windows.Threading;
 using KikuCaption.App.Localization;
 using KikuCaption.App.Playback;
-using LibVLCSharp.Shared;
 
 namespace KikuCaption.App.Views;
 
+/// <summary>
+/// Meeting replay window. Playback uses WPF's built-in <see cref="MediaElement"/> (Windows Media
+/// Foundation decoders), so no third-party player runtime is bundled. Recordings are our own
+/// H.264/AAC MP4 files, which every non-N Windows edition decodes out of the box.
+/// </summary>
 public partial class MeetingPlaybackWindow : Window
 {
     private readonly MeetingPlaybackViewModel _viewModel;
-    private readonly LibVLC _libVlc;
-    private readonly MediaPlayer _player;
-    private readonly Media _media;
     private readonly DispatcherTimer _timer;
-    private bool _playbackStarted;
+    private bool _isPlaying;
+    private bool _ended;
+    private bool _failed;
     private bool _disposed;
 
     public MeetingPlaybackWindow(MeetingPlaybackSession session)
@@ -25,57 +28,91 @@ public partial class MeetingPlaybackWindow : Window
         _viewModel = new MeetingPlaybackViewModel(session);
         DataContext = _viewModel;
 
-        LibVlcRuntimeLocator.Initialize();
-        _libVlc = new LibVLC("--no-video-title-show");
-        _player = new MediaPlayer(_libVlc);
-        _media = new Media(_libVlc, new Uri(session.MediaPath));
-        VideoView.MediaPlayer = _player;
-
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
         _timer.Tick += Timer_Tick;
-        _player.LengthChanged += (_, e) => Dispatcher.Invoke(() => _viewModel.DurationMilliseconds = e.Length);
-        _player.Playing += (_, _) => Dispatcher.Invoke(() => SetPlaying(true));
-        _player.Paused += (_, _) => Dispatcher.Invoke(() => SetPlaying(false));
-        _player.Stopped += (_, _) => Dispatcher.Invoke(() => SetPlaying(false));
-        _player.EndReached += (_, _) => Dispatcher.Invoke(() => SetPlaying(false));
+        Player.Source = new Uri(session.MediaPath, UriKind.Absolute);
         ContentRendered += PlaybackWindow_ContentRendered;
         Closed += (_, _) => DisposePlayer();
     }
 
     private void PlaybackWindow_ContentRendered(object? sender, EventArgs e)
     {
-        if (_playbackStarted || _disposed) return;
-
-        // LibVLC needs VideoView's native window handle before playback starts.
-        // Starting in the constructor can produce audio without a visible video surface.
-        _playbackStarted = true;
-        _player.Play(_media);
+        if (_disposed || _failed) return;
+        Play();
         _timer.Start();
+    }
+
+    private void Player_MediaOpened(object sender, RoutedEventArgs e)
+    {
+        if (Player.NaturalDuration.HasTimeSpan)
+            _viewModel.DurationMilliseconds = (long)Player.NaturalDuration.TimeSpan.TotalMilliseconds;
+    }
+
+    private void Player_MediaEnded(object sender, RoutedEventArgs e)
+    {
+        _ended = true;
+        Player.Pause();
+        SetPlaying(false);
+    }
+
+    private void Player_MediaFailed(object? sender, ExceptionRoutedEventArgs e)
+    {
+        // Typically a missing system media component (Windows N edition, or Windows Media Player
+        // removed). Never show the media path or the raw exception text.
+        if (_failed || _disposed) return;
+        _failed = true;
+        _timer.Stop();
+        SetPlaying(false);
+        MessageBox.Show(this, LocalizationService.Instance["Playback.EngineMissing"],
+            LocalizationService.Instance["Playback.Title"], MessageBoxButton.OK, MessageBoxImage.Warning);
+        Close();
     }
 
     private void Timer_Tick(object? sender, EventArgs e)
     {
-        _viewModel.PositionMilliseconds = Math.Max(0, _player.Time);
-        if (_player.Length > 0) _viewModel.DurationMilliseconds = _player.Length;
+        _viewModel.PositionMilliseconds = Math.Max(0, (long)Player.Position.TotalMilliseconds);
+        if (Player.NaturalDuration.HasTimeSpan)
+            _viewModel.DurationMilliseconds = (long)Player.NaturalDuration.TimeSpan.TotalMilliseconds;
         if (_viewModel.ActiveCaption is { } active)
             CaptionList.ScrollIntoView(active);
     }
 
+    private void Play()
+    {
+        if (_failed) return;
+        if (_ended)
+        {
+            Player.Position = TimeSpan.Zero;
+            _ended = false;
+        }
+        Player.Play();
+        SetPlaying(true);
+    }
+
+    private void Pause()
+    {
+        Player.Pause();
+        SetPlaying(false);
+    }
+
     private void SetPlaying(bool playing)
     {
+        _isPlaying = playing;
         _viewModel.IsPlaying = playing;
         PlayPauseButton.Content = LocalizationService.Instance[playing ? "Playback.Pause" : "Playback.Play"];
     }
 
     private void PlayPause_Click(object sender, RoutedEventArgs e)
     {
-        if (_player.IsPlaying) _player.Pause();
-        else _player.Play();
+        if (_isPlaying) Pause();
+        else Play();
     }
 
     private void Stop_Click(object sender, RoutedEventArgs e)
     {
-        _player.Stop();
+        Player.Stop();
+        _ended = false;
+        SetPlaying(false);
         _viewModel.PositionMilliseconds = 0;
     }
 
@@ -100,16 +137,21 @@ public partial class MeetingPlaybackWindow : Window
 
     private void SeekToCaption(PlaybackCaptionViewModel caption)
     {
-        var target = _viewModel.SeekTarget(caption);
-        _player.Time = (long)target.TotalMilliseconds;
-        _viewModel.PositionMilliseconds = _player.Time;
-        if (!_player.IsPlaying) _player.Play();
+        SeekTo(_viewModel.SeekTarget(caption));
+        if (!_isPlaying) Play();
     }
 
     private void PositionSlider_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
-        _player.Time = (long)PositionSlider.Value;
-        _viewModel.PositionMilliseconds = _player.Time;
+        SeekTo(TimeSpan.FromMilliseconds(PositionSlider.Value));
+    }
+
+    private void SeekTo(TimeSpan target)
+    {
+        if (target < TimeSpan.Zero) target = TimeSpan.Zero;
+        _ended = false;
+        Player.Position = target;
+        _viewModel.PositionMilliseconds = (long)target.TotalMilliseconds;
     }
 
     private void CaptionEarlier_Click(object sender, RoutedEventArgs e) => _viewModel.AdjustCaptionOffset(-0.5);
@@ -120,11 +162,12 @@ public partial class MeetingPlaybackWindow : Window
 
     private void RateBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_player is null || RateBox.SelectedItem is not ComboBoxItem item) return;
-        if (float.TryParse(item.Tag?.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var rate))
+        // Fires during InitializeComponent (SelectedIndex="1") before Player/_viewModel exist.
+        if (Player is null || _viewModel is null || RateBox.SelectedItem is not ComboBoxItem item) return;
+        if (double.TryParse(item.Tag?.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var rate))
         {
-            _player.SetRate(rate);
-            _viewModel.PlaybackRate = rate;
+            Player.SpeedRatio = rate;
+            _viewModel.PlaybackRate = (float)rate;
         }
     }
 
@@ -133,10 +176,8 @@ public partial class MeetingPlaybackWindow : Window
         if (_disposed) return;
         _disposed = true;
         _timer.Stop();
-        VideoView.MediaPlayer = null;
-        _player.Stop();
-        _media.Dispose();
-        _player.Dispose();
-        _libVlc.Dispose();
+        Player.Stop();
+        Player.Close();
+        Player.Source = null;
     }
 }

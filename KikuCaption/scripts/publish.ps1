@@ -125,11 +125,6 @@ $ffprobeMb = Measure-FileMb (Join-Path $stage "tools/ffmpeg/ffprobe.exe")
 # .NET self-contained runtime footprint: coreclr + the host/framework/WPF native+managed set. Report
 # the aggregate of every DLL (this is dominated by the .NET + WPF runtime) plus coreclr on its own.
 $coreclrMb = Measure-FileMb (Join-Path $stage "coreclr.dll")
-$libvlcMb  = Measure-DirMb  (Join-Path $stage "libvlc")
-if ($libvlcMb -eq 0.0) { $libvlcMb = Measure-FileMb (Join-Path $stage "libvlc.dll") }
-# LibVLC also ships plugins + libvlccore next to the exe; include any libvlc*.dll in the aggregate.
-$libvlcMb += [math]::Round(((Get-ChildItem $stage -Recurse -File -Filter "libvlc*.dll" -ErrorAction SilentlyContinue |
-  Measure-Object Length -Sum).Sum / 1MB), 1)
 $dllCount  = (Get-ChildItem $stage -Recurse -File -Filter *.dll -ErrorAction SilentlyContinue | Measure-Object).Count
 $dllTotMb  = [math]::Round(((Get-ChildItem $stage -Recurse -File -Filter *.dll -ErrorAction SilentlyContinue |
   Measure-Object Length -Sum).Sum / 1MB), 1)
@@ -146,7 +141,6 @@ Write-Host ("coreclr.dll       : {0} MB" -f $coreclrMb)
 Write-Host ("All DLLs (.NET+WPF+deps runtime): {0} files, {1} MB" -f $dllCount, $dllTotMb)
 Write-Host ("ffmpeg.exe        : {0} MB" -f $ffmpegMb)
 Write-Host ("ffprobe.exe       : {0} MB" -f $ffprobeMb)
-Write-Host ("LibVLC            : {0} MB" -f $libvlcMb)
 Write-Host ("Python worker src : {0} MB" -f $workerMb)
 Write-Host ("Python venv       : {0} MB (must be 0)" -f $venvMb)
 Write-Host ("Whisper models    : {0} MB (must be 0)" -f $modelMb)
@@ -170,7 +164,6 @@ $hasWorker  = Test-Path (Join-Path $stage "python/whisper_worker/main.py")
 $hasSetup   = Test-Path (Join-Path $stage "setup-python.ps1")
 $hasFfmpeg  = Test-Path (Join-Path $stage "tools/ffmpeg/ffmpeg.exe")
 $hasFfprobe = Test-Path (Join-Path $stage "tools/ffmpeg/ffprobe.exe")
-$hasLibvlc  = ($libvlcMb -gt 0)
 
 Write-Host ""
 Write-Host "==== $Edition edition — content scan ===="
@@ -184,4 +177,3 @@ Write-Host ("INCLUDED  worker source  : {0}" -f (@{$true='present OK';$false='MI
 Write-Host ("INCLUDED  setup-python   : {0}" -f (@{$true='present OK';$false='MISSING (FAIL)'}[$hasSetup]))
 Write-Host ("INCLUDED  ffmpeg.exe     : {0}" -f (@{$true='present OK';$false='MISSING (FAIL)'}[$hasFfmpeg]))
 Write-Host ("INCLUDED  ffprobe.exe    : {0}" -f (@{$true='present OK';$false='MISSING (FAIL)'}[$hasFfprobe]))
-Write-Host ("INCLUDED  LibVLC         : {0}" -f (@{$true='present OK';$false='MISSING (FAIL)'}[$hasLibvlc]))

@@ -5,7 +5,6 @@ using KikuCaption.Core.Enums;
 using KikuCaption.Core.Models;
 using KikuCaption.Storage;
 using KikuCaption.Storage.Sqlite;
-using LibVLCSharp.Shared;
 using Xunit;
 
 namespace KikuCaption.App.Tests.Playback;
@@ -29,12 +28,15 @@ public sealed class MeetingPlaybackTests
     }
 
     [Fact]
-    public void LibVlcNativeRuntime_LoadsWithoutInstalledVlc()
+    public void PlaybackWindow_UsesBuiltInMediaElement_WithManualControl()
     {
-        LibVlcRuntimeLocator.Initialize();
-        LibVlcRuntimeLocator.Initialize();
-        using var engine = new LibVLC("--no-video-title-show");
-        Assert.NotNull(engine);
+        var projectDirectory = FindProjectDirectory();
+        var xaml = XDocument.Load(Path.Combine(projectDirectory, "Views", "MeetingPlaybackWindow.xaml"));
+        var player = Assert.Single(xaml.Descendants(), e => e.Name.LocalName == "MediaElement");
+        // Manual behaviors are required so Play/Pause/Stop/Position/SpeedRatio can be driven from code.
+        Assert.Equal("Manual", (string?)player.Attribute("LoadedBehavior"));
+        Assert.Equal("Manual", (string?)player.Attribute("UnloadedBehavior"));
+        Assert.DoesNotContain(xaml.Root!.Attributes(), a => a.Value.Contains("LibVLC", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]

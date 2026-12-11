@@ -56,7 +56,7 @@ public sealed class MeetingPlaybackWindowManager
                 sessionId, session.Captions.Count, new FileInfo(session.MediaPath).Length);
             // Keep playback independent from the main window. If the main window is
             // minimized/hidden to the tray, an owned window would disappear while
-            // LibVLC continued playing audio in the background.
+            // the player continued playing audio in the background.
             stage = "create_window";
             var window = new MeetingPlaybackWindow(session);
             window.Closed += (_, _) =>
@@ -74,11 +74,6 @@ public sealed class MeetingPlaybackWindowManager
         {
             _logger.LogWarning("Playback recording is missing for session {SessionId}.", sessionId);
             return _localization["Playback.FileMissing"];
-        }
-        catch (PlaybackEngineUnavailableException ex)
-        {
-            _logger.LogWarning("Bundled playback engine is unavailable ({ErrorType}).", ex.InnerException?.GetType().Name ?? ex.GetType().Name);
-            return _localization["Playback.EngineMissing"];
         }
         catch (Exception ex)
         {
