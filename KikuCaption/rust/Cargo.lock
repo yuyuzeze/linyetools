@@ -1831,6 +1831,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "kiku-config"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "kiku-core",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "uuid",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "kiku-core"
 version = "0.1.0"
 dependencies = [

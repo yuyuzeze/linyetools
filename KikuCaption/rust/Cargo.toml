@@ -5,6 +5,7 @@ members = [
   "crates/kiku-worker",
   "crates/kiku-core",
   "crates/kiku-storage",
+  "crates/kiku-config",
   "crates/kiku-app",
 ]
 
