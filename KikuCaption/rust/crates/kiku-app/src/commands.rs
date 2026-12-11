@@ -1,20 +1,59 @@
 //! Tauri commands. They call the crates; they do not reimplement recognition, download or storage.
 
-use crate::host;
+use crate::host::{self, StartOptions};
 use crate::state::AppState;
+use crate::views::{timeline_segments, MeetingView, SegmentView};
 use kiku_ai::summary::{self, MeetingType, SummaryOptions};
-use kiku_ai::{can_generate, SummaryContext};
+use kiku_ai::{can_generate, SummaryContext, TranslationRequest, Translator};
 use kiku_audio::devices::{capture_devices, default_output};
 use kiku_components::{check_environment, EnvironmentFacts, InstallProgress, ModelCatalogEntry};
 use kiku_config::{DictionaryProfile, UserSettings};
 use kiku_core::diagnostics::overall_status;
-use kiku_core::time::now_local;
+use kiku_core::{parse_id, SessionState};
 use kiku_recording::windows::enumerate_windows;
 use kiku_speech::whisper;
-use serde::Serialize;
-use std::path::PathBuf;
-use tauri::{AppHandle, Emitter, Manager, State};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
+
+type Res<T> = Result<T, String>;
+
+fn id(value: &str) -> Res<Uuid> {
+    parse_id(value).ok_or_else(|| format!("无效的会议 ID：{value}"))
+}
+
+// ---- startup / settings -------------------------------------------------------------------------
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Bootstrap {
+    version: &'static str,
+    settings: UserSettings,
+    session: String,
+    live: Option<MeetingView>,
+    key_set: bool,
+    output_root: String,
+    recovery: String,
+}
+
+/// Everything the main window needs on load, in one round trip.
+#[tauri::command]
+pub(crate) fn bootstrap(state: State<AppState>) -> Bootstrap {
+    let live = host::live_session_id(&state)
+        .and_then(|id| state.store.get_session(id).ok().flatten())
+        .map(|s| MeetingView::from_stored(&s, true));
+    Bootstrap {
+        version: env!("CARGO_PKG_VERSION"),
+        settings: state.settings(),
+        session: state.machine.state().as_str().into(),
+        live,
+        key_set: state.secrets.has_api_key(),
+        output_root: state.storage_options.resolve_output_root().display().to_string(),
+        recovery: state.recovery.lock().unwrap_or_else(|p| p.into_inner()).clone(),
+    }
+}
 
 #[tauri::command]
 pub(crate) fn app_version() -> &'static str {
@@ -28,15 +67,15 @@ pub(crate) fn session_state(state: State<AppState>) -> String {
 
 #[tauri::command]
 pub(crate) fn get_settings(state: State<AppState>) -> UserSettings {
-    state.settings.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    state.settings()
 }
 
 #[tauri::command]
-pub(crate) fn save_settings(state: State<AppState>, settings: UserSettings) -> Result<(), String> {
-    state.settings_store.save(&settings).map_err(|e| e.to_string())?;
-    *state.settings.lock().unwrap_or_else(|p| p.into_inner()) = settings;
-    Ok(())
+pub(crate) fn save_settings(state: State<AppState>, settings: UserSettings) -> Res<()> {
+    state.store_settings(settings)
 }
+
+// ---- dictionaries ------------------------------------------------------------------------------
 
 #[tauri::command]
 pub(crate) fn list_dictionaries(state: State<AppState>, language: String) -> Vec<DictionaryProfile> {
@@ -44,18 +83,110 @@ pub(crate) fn list_dictionaries(state: State<AppState>, language: String) -> Vec
 }
 
 #[tauri::command]
-pub(crate) fn save_dictionary(state: State<AppState>, profile: DictionaryProfile) -> Result<DictionaryProfile, String> {
+pub(crate) fn active_dictionary(state: State<AppState>, language: String) -> DictionaryProfile {
+    state.dictionaries.active_profile(&language)
+}
+
+#[tauri::command]
+pub(crate) fn save_dictionary(state: State<AppState>, profile: DictionaryProfile) -> Res<DictionaryProfile> {
     state.dictionaries.upsert(&profile)
 }
 
 #[tauri::command]
-pub(crate) fn activate_dictionary(state: State<AppState>, language: String, id: uuid::Uuid) -> Result<(), String> {
+pub(crate) fn activate_dictionary(state: State<AppState>, language: String, id: Uuid) -> Res<()> {
     state.dictionaries.set_active(&language, id)
 }
 
 #[tauri::command]
-pub(crate) fn delete_dictionary(state: State<AppState>, id: uuid::Uuid) -> Result<(), String> {
+pub(crate) fn delete_dictionary(state: State<AppState>, id: Uuid) -> Res<()> {
     state.dictionaries.delete(id)
+}
+
+#[tauri::command]
+pub(crate) fn restore_dictionaries(state: State<AppState>) -> Res<()> {
+    state.dictionaries.restore_built_in_defaults().map_err(|e| e.to_string())
+}
+
+// ---- translation configuration -----------------------------------------------------------------
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TranslationConfig {
+    endpoint: String,
+    model: String,
+    api_version: String,
+    auth_mode: String,
+    header_name: String,
+    proxy: String,
+    timeout_seconds: i32,
+    max_retries: i32,
+    target_language: String,
+    #[serde(default)]
+    key_set: bool,
+}
+
+#[tauri::command]
+pub(crate) fn translation_config(state: State<AppState>) -> TranslationConfig {
+    let s = state.settings();
+    let api = state.api.read().unwrap_or_else(|p| p.into_inner());
+    TranslationConfig {
+        endpoint: api.endpoint.clone(),
+        model: api.model.clone(),
+        api_version: api.api_version.clone(),
+        auth_mode: s.translation_auth_mode.clone(),
+        header_name: s.translation_header_name.clone(),
+        proxy: s.translation_proxy.clone(),
+        timeout_seconds: s.translation_timeout_seconds,
+        max_retries: s.translation_max_retries,
+        target_language: api.target_language.clone(),
+        key_set: state.secrets.has_api_key(),
+    }
+}
+
+/// The endpoint is stored DPAPI-encrypted beside the key; the rest goes to settings.json.
+#[tauri::command]
+pub(crate) fn save_translation_config(state: State<AppState>, config: TranslationConfig) -> Res<()> {
+    let endpoint = config.endpoint.trim().to_string();
+    if endpoint.is_empty() {
+        state.secrets.delete_endpoint().map_err(|e| e.to_string())?;
+    } else {
+        if !endpoint.starts_with("https://") {
+            return Err("Endpoint 必须是 https:// 地址。".into());
+        }
+        state.secrets.save_endpoint(&endpoint).map_err(|e| e.to_string())?;
+    }
+    let mut s = state.settings();
+    s.translation_model = config.model.trim().to_string();
+    s.translation_api_version = config.api_version.trim().to_string();
+    s.translation_auth_mode = config.auth_mode;
+    s.translation_header_name = config.header_name.trim().to_string();
+    s.translation_proxy = config.proxy.trim().to_string();
+    s.translation_timeout_seconds = config.timeout_seconds.clamp(5, 300);
+    s.translation_max_retries = config.max_retries.clamp(0, 10);
+    s.translation_target_language = config.target_language;
+    state.store_settings(s)?;
+    state.api.write().unwrap_or_else(|p| p.into_inner()).endpoint = endpoint;
+    Ok(())
+}
+
+/// Translates one sample sentence. The error is the stable code (`Auth`, `Timeout`, …) so the UI
+/// can show a localized message.
+#[tauri::command]
+pub(crate) async fn test_translation(state: State<'_, AppState>) -> Res<String> {
+    let s = state.settings();
+    let (model, target) = {
+        let api = state.api.read().unwrap_or_else(|p| p.into_inner());
+        (api.model.clone(), api.target_language.clone())
+    };
+    let source = s.recognition_language.clone();
+    if source.eq_ignore_ascii_case(&target) {
+        return Err("SameLanguage".into());
+    }
+    let text = if source == "ja" { "本日の会議を始めます。" } else { "今天的会议现在开始。" };
+    let keys: std::sync::Arc<dyn kiku_ai::KeySource> = state.secrets.clone();
+    let client = kiku_ai::ChatClient::new(state.api.clone(), keys);
+    let request = TranslationRequest { text: text.into(), source_language: source, target_language: target, model, prompt_version: 1 };
+    client.translate(&request).await.map_err(|e| e.code.as_str().to_string())
 }
 
 #[tauri::command]
@@ -64,14 +195,19 @@ pub(crate) fn key_status(state: State<AppState>) -> bool {
 }
 
 #[tauri::command]
-pub(crate) fn save_api_key(state: State<AppState>, key: String) -> Result<(), String> {
-    state.secrets.save_api_key(&key).map_err(|e| e.to_string())
+pub(crate) fn save_api_key(state: State<AppState>, key: String) -> Res<()> {
+    if key.trim().is_empty() {
+        return Err("未输入 API Key。".into());
+    }
+    state.secrets.save_api_key(key.trim()).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub(crate) fn clear_api_key(state: State<AppState>) -> Result<(), String> {
+pub(crate) fn clear_api_key(state: State<AppState>) -> Res<()> {
     state.secrets.delete_api_key().map_err(|e| e.to_string())
 }
+
+// ---- environment and models ------------------------------------------------------------------
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -80,9 +216,10 @@ pub(crate) struct EnvironmentView {
     overall: String,
 }
 
+/// Runs probes (FFmpeg `-version`, worker checks), so it runs off the UI thread.
 #[tauri::command]
-pub(crate) fn environment(state: State<AppState>) -> EnvironmentView {
-    let settings = state.settings.lock().unwrap_or_else(|p| p.into_inner()).clone();
+pub(crate) async fn environment(state: State<'_, AppState>) -> Res<EnvironmentView> {
+    let settings = state.settings();
     let facts = EnvironmentFacts {
         base_dir: state.base.clone(),
         ffmpeg_configured: settings.ffmpeg_path.clone(),
@@ -95,9 +232,13 @@ pub(crate) fn environment(state: State<AppState>) -> EnvironmentView {
         has_output_device: default_output().is_some(),
         translation_ready: settings.translation_enabled && state.secrets.has_api_key(),
     };
-    let checks = check_environment(&facts, true);
-    let overall = format!("{:?}", overall_status(&checks));
-    EnvironmentView { checks, overall }
+    tokio::task::spawn_blocking(move || {
+        let checks = check_environment(&facts, true);
+        let overall = format!("{:?}", overall_status(&checks));
+        EnvironmentView { checks, overall }
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -106,7 +247,7 @@ pub(crate) fn model_status(state: State<AppState>) -> Vec<kiku_components::Model
 }
 
 #[tauri::command]
-pub(crate) async fn download_model(app: AppHandle, state: State<'_, AppState>, which: String) -> Result<(), String> {
+pub(crate) async fn download_model(app: AppHandle, state: State<'_, AppState>, which: String) -> Res<()> {
     let entry = match which.as_str() {
         "medium" => ModelCatalogEntry::medium(),
         _ => ModelCatalogEntry::small(),
@@ -114,8 +255,9 @@ pub(crate) async fn download_model(app: AppHandle, state: State<'_, AppState>, w
     let cancel = CancellationToken::new();
     *state.download_cancel.lock().unwrap_or_else(|p| p.into_inner()) = cancel.clone();
     let app2 = app.clone();
+    let which2 = which.clone();
     let progress = move |p: InstallProgress| {
-        let _ = app2.emit("model-progress", &p);
+        let _ = app2.emit("model-progress", serde_json::json!({ "which": which2, "progress": p }));
     };
     state.coordinator.install(&entry, &progress, &cancel).await.map_err(|e| format!("{}: {e}", e.code()))
 }
@@ -124,6 +266,8 @@ pub(crate) async fn download_model(app: AppHandle, state: State<'_, AppState>, w
 pub(crate) fn cancel_download(state: State<AppState>) {
     state.download_cancel.lock().unwrap_or_else(|p| p.into_inner()).cancel();
 }
+
+// ---- audio and capture targets -----------------------------------------------------------------
 
 #[tauri::command]
 pub(crate) fn audio_devices() -> serde_json::Value {
@@ -149,45 +293,191 @@ pub(crate) fn meter_stop(state: State<AppState>) {
     state.meter.stop();
 }
 
+// ---- meetings ----------------------------------------------------------------------------------
+
 #[tauri::command]
-pub(crate) async fn meeting_start(app: AppHandle, state: State<'_, AppState>) -> Result<kiku_core::session::PreflightReport, String> {
-    host::start(&state, &app).await
+pub(crate) async fn meeting_start(app: AppHandle, state: State<'_, AppState>, options: Option<StartOptions>) -> Res<kiku_core::session::PreflightReport> {
+    host::start(&state, &app, options).await
 }
 
 #[tauri::command]
-pub(crate) async fn meeting_stop(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+pub(crate) async fn meeting_stop(app: AppHandle, state: State<'_, AppState>) -> Res<()> {
     host::stop(&state, &app).await
 }
 
 #[tauri::command]
 pub(crate) fn preflight(state: State<AppState>) -> kiku_core::session::PreflightReport {
-    let settings = state.settings.lock().unwrap_or_else(|p| p.into_inner()).clone();
-    host::preflight(&state, &settings)
+    host::preflight(&state, &state.settings())
 }
 
 #[tauri::command]
-pub(crate) fn show_overlay(app: AppHandle, click_through: bool) -> Result<(), String> {
-    let window = app.get_webview_window("overlay").ok_or("字幕浮窗未创建。")?;
-    let _ = window.set_ignore_cursor_events(click_through);
+pub(crate) fn set_live_translation(state: State<AppState>, enabled: bool) -> Res<()> {
+    host::set_live_translation(&state, enabled)
+}
+
+#[tauri::command]
+pub(crate) fn recent_meetings(state: State<AppState>, limit: Option<i64>) -> Res<Vec<MeetingView>> {
+    let live = host::live_session_id(&state);
+    let sessions = state.store.get_recent_sessions(limit.unwrap_or(20).clamp(1, 200)).map_err(|e| e.to_string())?;
+    Ok(sessions.iter().map(|s| MeetingView::from_stored(s, Some(s.session.id) == live)).collect())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MeetingDetail {
+    meeting: MeetingView,
+    segments: Vec<SegmentView>,
+}
+
+#[tauri::command]
+pub(crate) fn meeting_detail(state: State<AppState>, session_id: String) -> Res<MeetingDetail> {
+    let session_id = id(&session_id)?;
+    let stored = state.store.get_session(session_id).map_err(|e| e.to_string())?.ok_or("会议不存在。")?;
+    let segments = state.store.get_segments(session_id).map_err(|e| e.to_string())?;
+    let live = host::live_session_id(&state) == Some(session_id);
+    Ok(MeetingDetail { meeting: MeetingView::from_stored(&stored, live), segments: timeline_segments(&segments) })
+}
+
+/// Deletes the database rows and moves the meeting folder out of the way (quarantine first, so a
+/// crash mid-delete never leaves a half-deleted folder that looks valid).
+#[tauri::command]
+pub(crate) fn delete_meeting(app: AppHandle, state: State<AppState>, session_id: String) -> Res<()> {
+    let session_id = id(&session_id)?;
+    if host::live_session_id(&state) == Some(session_id) {
+        return Err("会议进行中，不能删除。".into());
+    }
+    kiku_storage::delete_session(&state.store, &state.storage_options, session_id).map_err(|e| e.to_string())?;
+    let _ = app.emit("meeting-deleted", kiku_core::id_n(&session_id));
+    Ok(())
+}
+
+/// Opens a meeting file or folder in Explorer. Only paths inside the output root are allowed.
+#[tauri::command]
+pub(crate) fn open_path(state: State<AppState>, path: String, select: Option<bool>) -> Res<()> {
+    let target = PathBuf::from(&path);
+    let root = state.storage_options.resolve_output_root();
+    kiku_storage::ensure_within_root(&root, &target).map_err(|e| e.to_string())?;
+    if !target.exists() {
+        return Err("文件或文件夹不存在。".into());
+    }
+    let mut command = std::process::Command::new("explorer.exe");
+    if select.unwrap_or(false) {
+        command.arg(format!("/select,{}", target.display()));
+    } else {
+        command.arg(&target);
+    }
+    command.spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+// ---- overlay and playback windows (created on demand, closed when hidden) ---------------------
+
+const OVERLAY: &str = "overlay";
+const PLAYBACK: &str = "playback";
+
+#[tauri::command]
+pub(crate) fn show_overlay(app: AppHandle, state: State<AppState>) -> Res<()> {
+    let settings = state.settings();
+    let window = match app.get_webview_window(OVERLAY) {
+        Some(window) => window,
+        None => WebviewWindowBuilder::new(&app, OVERLAY, WebviewUrl::App("index.html?view=overlay".into()))
+            .title("KikuCaption")
+            .inner_size(920.0, 180.0)
+            .min_inner_size(320.0, 80.0)
+            .transparent(true)
+            .decorations(false)
+            .shadow(false)
+            .skip_taskbar(true)
+            .always_on_top(settings.subtitle_topmost)
+            .resizable(true)
+            .build()
+            .map_err(|e| e.to_string())?,
+    };
+    let _ = window.set_ignore_cursor_events(settings.click_through);
+    let _ = window.set_always_on_top(settings.subtitle_topmost);
     window.show().map_err(|e| e.to_string())?;
-    window.set_always_on_top(true).map_err(|e| e.to_string())
+    let _ = app.emit("overlay-visible", true);
+    Ok(())
+}
+
+/// Closing (not hiding) frees the overlay's WebView2 process.
+#[tauri::command]
+pub(crate) fn hide_overlay(app: AppHandle) -> Res<()> {
+    if let Some(window) = app.get_webview_window(OVERLAY) {
+        window.close().map_err(|e| e.to_string())?;
+    }
+    let _ = app.emit("overlay-visible", false);
+    Ok(())
 }
 
 #[tauri::command]
-pub(crate) fn hide_overlay(app: AppHandle) -> Result<(), String> {
-    app.get_webview_window("overlay").ok_or("字幕浮窗未创建。")?.hide().map_err(|e| e.to_string())
+pub(crate) fn overlay_visible(app: AppHandle) -> bool {
+    app.get_webview_window(OVERLAY).is_some_and(|w| w.is_visible().unwrap_or(false))
 }
 
 #[tauri::command]
-pub(crate) fn set_click_through(app: AppHandle, enabled: bool) -> Result<(), String> {
-    app.get_webview_window("overlay").ok_or("字幕浮窗未创建。")?.set_ignore_cursor_events(enabled).map_err(|e| e.to_string())
+pub(crate) fn set_click_through(app: AppHandle, state: State<AppState>, enabled: bool) -> Res<()> {
+    let mut settings = state.settings();
+    settings.click_through = enabled;
+    state.store_settings(settings)?;
+    if let Some(window) = app.get_webview_window(OVERLAY) {
+        window.set_ignore_cursor_events(enabled).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Starts dragging the overlay (it has no title bar).
+#[tauri::command]
+pub(crate) fn overlay_drag(app: AppHandle) -> Res<()> {
+    app.get_webview_window(OVERLAY).ok_or("字幕浮窗未打开。")?.start_dragging().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub(crate) fn open_playback(app: AppHandle, path: String) -> Result<(), String> {
-    let window = app.get_webview_window("playback").ok_or("回放窗口未创建。")?;
-    window.show().map_err(|e| e.to_string())?;
-    app.emit("playback", path).map_err(|e| e.to_string())
+pub(crate) fn open_playback(app: AppHandle, state: State<AppState>, session_id: String) -> Res<()> {
+    let sid = id(&session_id)?;
+    let stored = state.store.get_session(sid).map_err(|e| e.to_string())?.ok_or("会议不存在。")?;
+    if !stored.session.recording_path.as_deref().is_some_and(|p| Path::new(p).is_file()) {
+        return Err("这次会议没有录屏文件。".into());
+    }
+    let key = kiku_core::id_n(&sid);
+    if let Some(window) = app.get_webview_window(PLAYBACK) {
+        app.emit_to(PLAYBACK, "playback-open", &key).map_err(|e| e.to_string())?;
+        let _ = window.unminimize();
+        window.show().map_err(|e| e.to_string())?;
+        return window.set_focus().map_err(|e| e.to_string());
+    }
+    WebviewWindowBuilder::new(&app, PLAYBACK, WebviewUrl::App(format!("index.html?view=playback&session={key}").into()))
+        .title("KikuCaption")
+        .inner_size(1100.0, 700.0)
+        .min_inner_size(640.0, 420.0)
+        .build()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+// ---- summary and correction (any finished meeting, not just the live one) --------------------
+
+struct Target {
+    session_id: Uuid,
+    directory: PathBuf,
+    recording: Option<PathBuf>,
+    language: String,
+    date: kiku_core::time::Instant,
+    state: SessionState,
+}
+
+fn target(state: &AppState, session_id: &str) -> Res<Target> {
+    let sid = id(session_id)?;
+    let stored = state.store.get_session(sid).map_err(|e| e.to_string())?.ok_or("会议不存在。")?;
+    let live = host::live_session_id(state) == Some(sid);
+    let m = stored.session;
+    Ok(Target {
+        session_id: sid,
+        directory: PathBuf::from(&m.output_directory),
+        recording: m.recording_path.map(PathBuf::from).filter(|p| p.is_file()),
+        language: m.recognition_language,
+        date: m.started_at,
+        state: if live { state.machine.state() } else { SessionState::Idle },
+    })
 }
 
 #[derive(Serialize)]
@@ -198,58 +488,71 @@ pub(crate) struct SummaryView {
     end_ms: u64,
     can_generate: bool,
     exists: bool,
+    summary_path: String,
 }
 
 #[tauri::command]
-pub(crate) fn summary_stats(state: State<AppState>) -> Result<SummaryView, String> {
-    let live = current(&state)?;
-    let stored = state.store.get_segments(live.session_id).map_err(|e| e.to_string())?;
+pub(crate) fn summary_stats(state: State<AppState>, session_id: String) -> Res<SummaryView> {
+    let t = target(&state, &session_id)?;
+    let stored = state.store.get_segments(t.session_id).map_err(|e| e.to_string())?;
     let (count, start, end) = kiku_ai::coordinator::load_stats(&stored);
-    let session_state = state.machine.state();
     Ok(SummaryView {
         count,
         start_ms: start.as_millis() as u64,
         end_ms: end.as_millis() as u64,
-        can_generate: can_generate(session_state, count),
-        exists: kiku_ai::summary_exists(&live.output_directory),
+        can_generate: can_generate(t.state, count),
+        exists: kiku_ai::summary_exists(&t.directory),
+        summary_path: t.directory.join(summary::DEFAULT_FILE_NAME).display().to_string(),
     })
 }
 
 #[tauri::command]
-pub(crate) async fn summary_generate(state: State<'_, AppState>, meeting_type: String, language: String, versioned: bool) -> Result<String, String> {
-    let (directory, context, stored) = {
-        let live = current(&state)?;
-        let stored = state.store.get_segments(live.session_id).map_err(|e| e.to_string())?;
-        let count = stored.iter().filter(|s| kiku_ai::coordinator::is_confirmed_original(s.segment.status)).count();
-        let context = SummaryContext {
-            session_id: live.session_id,
-            session_directory: live.output_directory.clone(),
-            source_language: "ja".into(),
-            session_date: now_local(),
-            state: state.machine.state(),
-            final_count: count,
-        };
-        (live.output_directory.clone(), context, stored)
+pub(crate) async fn summary_generate(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    session_id: String,
+    meeting_type: String,
+    language: String,
+    versioned: bool,
+) -> Res<String> {
+    let t = target(&state, &session_id)?;
+    let stored = state.store.get_segments(t.session_id).map_err(|e| e.to_string())?;
+    let count = stored.iter().filter(|s| kiku_ai::coordinator::is_confirmed_original(s.segment.status)).count();
+    if !can_generate(t.state, count) {
+        return Err("会议结束且至少有一条字幕后才能生成总结。".into());
+    }
+    let context = SummaryContext {
+        session_id: t.session_id,
+        session_directory: t.directory.clone(),
+        source_language: t.language.clone(),
+        session_date: t.date,
+        state: t.state,
+        final_count: count,
     };
     let kind = if meeting_type == "group" { MeetingType::GroupDiscussion } else { MeetingType::SinglePresenter };
     let model = state.api.read().unwrap_or_else(|p| p.into_inner()).model.clone();
     let request = kiku_ai::build_request(&context, kind, &language, &model, &stored).map_err(|e| e.to_string())?;
-    let file = if versioned { summary::unique_versioned_file_name(&directory, &now_local()) } else { summary::DEFAULT_FILE_NAME.into() };
+    let file = if versioned { summary::unique_versioned_file_name(&t.directory, &kiku_core::time::now_local()) } else { summary::DEFAULT_FILE_NAME.into() };
     let keys: std::sync::Arc<dyn kiku_ai::KeySource> = state.secrets.clone();
     let client = kiku_ai::ChatClient::new(state.api.clone(), keys);
-    let (_doc, path) = summary::generate(&client, &SummaryOptions::default(), &request, &file, |_| {}).await.map_err(|e| e.to_string())?;
+    let progress = |phase| {
+        let _ = app.emit("summary-progress", format!("{phase:?}"));
+    };
+    let (_doc, path) = summary::generate(&client, &SummaryOptions::default(), &request, &file, progress)
+        .await
+        .map_err(|e| format!("{}: {}", e.code.as_str(), e.message))?;
     Ok(path.display().to_string())
 }
 
 #[tauri::command]
-pub(crate) async fn correct_meeting(state: State<'_, AppState>) -> Result<String, String> {
-    let (session_id, directory, media, language) = {
-        let live = current(&state)?;
-        let media = live.recording_path.clone().ok_or("这次会议没有录屏文件。")?;
-        (live.session_id, live.output_directory.clone(), media, state.settings.lock().unwrap_or_else(|p| p.into_inner()).recognition_language.clone())
-    };
+pub(crate) async fn correct_meeting(app: AppHandle, state: State<'_, AppState>, session_id: String) -> Res<String> {
+    let t = target(&state, &session_id)?;
+    if t.state != SessionState::Idle {
+        return Err("会议结束后才能校正。".into());
+    }
+    let media = t.recording.ok_or("这次会议没有录屏文件。")?;
     let model = whisper::resolve_model(Some(&state.model_directory), "medium").ok_or("本地 medium 模型未安装。")?;
-    let ffmpeg = kiku_recording::resolve(None, &state.base).ffmpeg.ok_or("未找到 FFmpeg。")?;
+    let ffmpeg = kiku_recording::resolve(state.settings().ffmpeg_path.as_deref(), &state.base).ffmpeg.ok_or("未找到 FFmpeg。")?;
     let mut recognizer = kiku_speech::whisper::WhisperRecognizer::new(kiku_speech::whisper::WhisperWorkerOptions {
         worker_executable: state.worker_executable.clone(),
         model_directory: Some(state.model_directory.clone()),
@@ -257,26 +560,18 @@ pub(crate) async fn correct_meeting(state: State<'_, AppState>) -> Result<String
     });
     let service = kiku_speech::PostMeetingCorrection::new(kiku_speech::FfmpegMeetingAudioExtractor { ffmpeg });
     let request = kiku_speech::CorrectionRequest {
-        session_id,
+        session_id: t.session_id,
         media_path: media,
-        output_directory: directory,
-        language,
+        output_directory: t.directory,
+        language: t.language,
         model_path: model,
         base: kiku_speech::SpeechOptions::default(),
     };
-    let result = service.run(&mut recognizer, &request, &CancellationToken::new()).await.map_err(|e| e.to_string())?;
-    Ok(result.json_path.display().to_string())
+    let _ = app.emit("correction", serde_json::json!({ "sessionId": session_id, "state": "running" }));
+    let result = service.run(&mut recognizer, &request, &CancellationToken::new()).await;
+    let _ = app.emit(
+        "correction",
+        serde_json::json!({ "sessionId": session_id, "state": if result.is_ok() { "done" } else { "failed" } }),
+    );
+    Ok(result.map_err(|e| e.to_string())?.json_path.display().to_string())
 }
-
-fn current(state: &AppState) -> Result<LiveInfo, String> {
-    let live = state.live.lock().unwrap_or_else(|p| p.into_inner());
-    let live = live.as_ref().ok_or("没有可操作的会议。")?;
-    Ok(LiveInfo { session_id: live.session_id, output_directory: live.output_directory.clone(), recording_path: live.recording_path.clone() })
-}
-
-struct LiveInfo {
-    session_id: uuid::Uuid,
-    output_directory: PathBuf,
-    recording_path: Option<PathBuf>,
-}
-

@@ -1,0 +1,308 @@
+// Typed wrappers over the Tauri commands in crates/kiku-app/src/commands.rs.
+
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+
+/** settings.json (PascalCase, shared with the WPF app). Only the fields the UI edits are typed. */
+export interface Settings {
+  OutputDirectory: string | null;
+  RecognitionLanguage: string;
+  FFmpegPath: string | null;
+  CaptureType: string;
+  CaptureTarget: string | null;
+  FrameRate: number;
+  RecordSystemAudio: boolean;
+  RecordMicrophone: boolean;
+  MicrophoneDeviceId: string | null;
+  MinimizeToTray: boolean;
+  CloseToTray: boolean;
+  EnableSpeechRecognition: boolean;
+  SummaryOutputLanguage: string | null;
+  AutoCorrectAfterMeeting: boolean;
+  PrewarmWhisperInBackground: boolean;
+  TranslationEnabled: boolean;
+  TranslationTargetLanguage: string;
+  SubtitleFontSize: number;
+  SubtitleOpacity: number;
+  ClickThrough: boolean;
+  AutoScroll: boolean;
+  UiLanguage: string;
+  LoadRecentOnStartup: boolean;
+  LogRetentionDays: number;
+  DefaultShowOverlay: boolean;
+  SubtitleFontFamily: string;
+  SubtitleMaxLines: number;
+  SubtitleTopmost: boolean;
+  SubtitleShowOriginal: boolean;
+  SubtitleShowTranslation: boolean;
+  SubtitleOriginalColor: string;
+  SubtitleTranslationColor: string;
+  SubtitlePartialOpacity: number;
+  [key: string]: unknown;
+}
+
+export interface Meeting {
+  id: string;
+  startedAt: string;
+  endedAt: string | null;
+  language: string;
+  directory: string;
+  recordingPath: string | null;
+  hasRecording: boolean;
+  state: string;
+  segmentCount: number;
+  summaryExists: boolean;
+  summaryPath: string;
+  translationEnabled: boolean;
+  translationTarget: string | null;
+  isLive: boolean;
+}
+
+export type TranslationState = "none" | "translating" | "translated" | "failed";
+
+export interface Segment {
+  id: string;
+  sequence: number;
+  startMs: number;
+  endMs: number;
+  createdAt: string;
+  text: string;
+  translation: string | null;
+  translationState: TranslationState;
+}
+
+export interface Caption {
+  kind: "partial" | "final";
+  text: string;
+  segmentId: string | null;
+  startMs: number;
+  endMs: number;
+  createdAt: string | null;
+  translating: boolean;
+}
+
+export interface TranslationEvent {
+  segmentId: string;
+  state: string;
+  translation: string | null;
+  error: string;
+}
+
+export interface Bootstrap {
+  version: string;
+  settings: Settings;
+  session: string;
+  live: Meeting | null;
+  keySet: boolean;
+  outputRoot: string;
+  recovery: string;
+}
+
+export interface DependencyCheck {
+  kind: string;
+  name: string;
+  status: "Ok" | "Warning" | "Missing" | "Error";
+  detectedVersion: string | null;
+  detail: string | null;
+  messageCode: string | null;
+  resolvedPath: string | null;
+  isRequired: boolean;
+  skipped: boolean;
+}
+
+export interface ModelStatus {
+  installed: boolean;
+  sizeBytes: number;
+  path: string | null;
+  verificationLevel: string;
+  version: string | null;
+}
+
+export interface InstallProgress {
+  phaseKey: string;
+  completedBytes: number;
+  totalBytes: number | null;
+}
+
+export interface PreflightReport {
+  checks: Array<{ name: string; severity: "Pass" | "Warn" | "Block" | "Skip"; detail: string }>;
+  recordingAvailable: boolean;
+  translationAvailable: boolean;
+}
+
+export interface CaptureDevice {
+  id: string;
+  name: string;
+  isDefaultCommunications: boolean;
+}
+
+export interface Devices {
+  output: { name: string; isActive: boolean } | null;
+  inputs: CaptureDevice[];
+  windows: Array<{ handle: number; title: string }>;
+}
+
+export interface Dictionary {
+  id: string;
+  name: string;
+  languageCode: string;
+  initialPrompt?: string | null;
+  hotwords: string[];
+  isBuiltIn: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface TranslationConfig {
+  endpoint: string;
+  model: string;
+  apiVersion: string;
+  authMode: string;
+  headerName: string;
+  proxy: string;
+  timeoutSeconds: number;
+  maxRetries: number;
+  targetLanguage: string;
+  keySet: boolean;
+}
+
+export interface SummaryStats {
+  count: number;
+  startMs: number;
+  endMs: number;
+  canGenerate: boolean;
+  exists: boolean;
+  summaryPath: string;
+}
+
+export interface StartOptions {
+  recognitionLanguage?: string;
+  translationEnabled?: boolean;
+  captureType?: string;
+  captureTarget?: string | null;
+  recordSystemAudio?: boolean;
+  recordMicrophone?: boolean;
+  microphoneDeviceId?: string | null;
+}
+
+export const api = {
+  bootstrap: () => invoke<Bootstrap>("bootstrap"),
+  settings: () => invoke<Settings>("get_settings"),
+  saveSettings: (settings: Settings) => invoke<void>("save_settings", { settings }),
+
+  start: (options: StartOptions) => invoke<PreflightReport>("meeting_start", { options }),
+  stop: () => invoke<void>("meeting_stop"),
+  preflight: () => invoke<PreflightReport>("preflight"),
+  setLiveTranslation: (enabled: boolean) => invoke<void>("set_live_translation", { enabled }),
+  recentMeetings: (limit = 30) => invoke<Meeting[]>("recent_meetings", { limit }),
+  meetingDetail: (sessionId: string) => invoke<{ meeting: Meeting; segments: Segment[] }>("meeting_detail", { sessionId }),
+  deleteMeeting: (sessionId: string) => invoke<void>("delete_meeting", { sessionId }),
+  openPath: (path: string, select = false) => invoke<void>("open_path", { path, select }),
+
+  showOverlay: () => invoke<void>("show_overlay"),
+  hideOverlay: () => invoke<void>("hide_overlay"),
+  overlayVisible: () => invoke<boolean>("overlay_visible"),
+  overlayDrag: () => invoke<void>("overlay_drag"),
+  setClickThrough: (enabled: boolean) => invoke<void>("set_click_through", { enabled }),
+  openPlayback: (sessionId: string) => invoke<void>("open_playback", { sessionId }),
+
+  summaryStats: (sessionId: string) => invoke<SummaryStats>("summary_stats", { sessionId }),
+  summaryGenerate: (sessionId: string, meetingType: string, language: string, versioned: boolean) =>
+    invoke<string>("summary_generate", { sessionId, meetingType, language, versioned }),
+  correct: (sessionId: string) => invoke<string>("correct_meeting", { sessionId }),
+
+  environment: () => invoke<{ checks: DependencyCheck[]; overall: string }>("environment"),
+  modelStatus: () => invoke<ModelStatus[]>("model_status"),
+  downloadModel: (which: "small" | "medium") => invoke<void>("download_model", { which }),
+  cancelDownload: () => invoke<void>("cancel_download"),
+
+  devices: () => invoke<Devices>("audio_devices"),
+  meterStart: (deviceId: string | null) => invoke<boolean>("meter_start", { deviceId }),
+  meterLevel: () => invoke<number>("meter_level"),
+  meterStop: () => invoke<void>("meter_stop"),
+
+  dictionaries: (language: string) => invoke<Dictionary[]>("list_dictionaries", { language }),
+  activeDictionary: (language: string) => invoke<Dictionary>("active_dictionary", { language }),
+  saveDictionary: (profile: Dictionary) => invoke<Dictionary>("save_dictionary", { profile }),
+  activateDictionary: (language: string, id: string) => invoke<void>("activate_dictionary", { language, id }),
+  deleteDictionary: (id: string) => invoke<void>("delete_dictionary", { id }),
+  restoreDictionaries: () => invoke<void>("restore_dictionaries"),
+
+  translationConfig: () => invoke<TranslationConfig>("translation_config"),
+  saveTranslationConfig: (config: TranslationConfig) => invoke<void>("save_translation_config", { config }),
+  testTranslation: () => invoke<string>("test_translation"),
+  saveApiKey: (key: string) => invoke<void>("save_api_key", { key }),
+  clearApiKey: () => invoke<void>("clear_api_key"),
+};
+
+export interface Events {
+  caption: Caption;
+  translation: TranslationEvent;
+  session: string;
+  meeting: Meeting;
+  "meeting-deleted": string;
+  "session-fault": string;
+  preflight: PreflightReport;
+  "settings-changed": Settings;
+  "overlay-visible": boolean;
+  "model-progress": { which: string; progress: InstallProgress };
+  "summary-progress": string;
+  correction: { sessionId: string; state: "running" | "done" | "failed" };
+  "playback-open": string;
+}
+
+/** Subscribes to an app event; returns a function that unsubscribes (safe to call before the
+ *  subscription resolves). */
+export function on<K extends keyof Events>(name: K, handler: (payload: Events[K]) => void): () => void {
+  let stop: UnlistenFn | null = null;
+  let cancelled = false;
+  listen<Events[K]>(name, (e) => handler(e.payload)).then((fn) => {
+    if (cancelled) fn();
+    else stop = fn;
+  });
+  return () => {
+    cancelled = true;
+    stop?.();
+  };
+}
+
+/** Error text from a rejected invoke (commands reject with a string). */
+export function errorText(e: unknown): string {
+  return typeof e === "string" ? e : e instanceof Error ? e.message : JSON.stringify(e);
+}
+
+/** Maps a queue job state to what the timeline shows. */
+export function translationState(jobState: string): TranslationState {
+  switch (jobState) {
+    case "Succeeded":
+      return "translated";
+    case "FailedPermanent":
+      return "failed";
+    case "Pending":
+    case "InProgress":
+    case "RetryScheduled":
+      return "translating";
+    default:
+      return "none";
+  }
+}
+
+export function clock(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const two = (n: number) => String(n).padStart(2, "0");
+  return h > 0 ? `${h}:${two(m)}:${two(s)}` : `${two(m)}:${two(s)}`;
+}
+
+export function dateTime(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
+}
+
+export function bytes(n: number): string {
+  if (!n) return "0 MB";
+  return n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(2)} GB` : `${(n / 1024 ** 2).toFixed(0)} MB`;
+}

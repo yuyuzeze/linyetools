@@ -16,11 +16,15 @@ use kiku_speech::{ModelPurpose, ProgressiveCaptionOptions, RealtimeCaptionPipeli
 use kiku_storage::{Exporter, SessionRecorder, StorageOptions, TranscriptStore};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
 use crate::host::Live;
+use tauri::{AppHandle, Emitter};
+
+/// Set once in `setup`, after the state is managed; background services emit through it.
+pub type AppSlot = Arc<OnceLock<AppHandle>>;
 
 pub struct AppState {
     pub base: PathBuf,
@@ -42,6 +46,12 @@ pub struct AppState {
     pub download_cancel: Mutex<CancellationToken>,
     pub meter: kiku_audio::meter::LevelMeter,
     pub minimum_free_gb: f64,
+    pub app: AppSlot,
+    pub exporter: Arc<Exporter>,
+    /// `Translation.Enabled` from appsettings.json (an admin default on top of the user toggle).
+    pub translation_enabled_by_config: bool,
+    /// Startup crash-recovery outcome shown once on the home page (empty when nothing happened).
+    pub recovery: Mutex<String>,
 }
 
 impl AppState {
@@ -135,7 +145,8 @@ impl AppState {
             ..StorageOptions::default()
         };
         let store = Arc::new(TranscriptStore::new(storage_options.resolve_database_path()));
-        let storage = Arc::new(SessionRecorder::new(store.clone(), Arc::new(Exporter::new(env!("CARGO_PKG_VERSION"))), storage_options.clone()));
+        let exporter = Arc::new(Exporter::new(env!("CARGO_PKG_VERSION")));
+        let storage = Arc::new(SessionRecorder::new(store.clone(), exporter.clone(), storage_options.clone()));
 
         let endpoint = secrets.read_endpoint().ok().flatten().filter(|s| !s.is_empty()).unwrap_or_else(|| config.translation.endpoint.clone());
         let api_settings = ApiSettings {
@@ -153,14 +164,23 @@ impl AppState {
             max_concurrency: config.translation.max_concurrency.max(1) as usize,
             ..ApiSettings::default()
         };
+        let mut api_settings = api_settings;
+        apply_user_settings(&mut api_settings, &settings, config.translation.enabled);
         let api: SharedSettings = Arc::new(RwLock::new(api_settings));
         let keys: Arc<dyn KeySource> = secrets.clone();
+        let app: AppSlot = Arc::new(OnceLock::new());
+        let sink_app = app.clone();
         let translation = Some(Arc::new(TranslationQueue::start(
             store.clone(),
             Arc::new(ChatClient::new(api.clone(), keys)),
             api.clone(),
             QueueTiming::default(),
-            Arc::new(|outcome| tracing::info!(state = %outcome.state, "translation job")),
+            Arc::new(move |outcome| {
+                tracing::info!(state = %outcome.state, "translation job");
+                if let Some(app) = sink_app.get() {
+                    let _ = app.emit("translation", &crate::views::TranslationView::from(&outcome));
+                }
+            }),
         )));
 
         let downloader = SecureDownloader::new(Arc::new(ReqwestTransport::new().map_err(|e| e.to_string())?), config.model_download.max_redirects);
@@ -198,6 +218,67 @@ impl AppState {
             download_cancel: Mutex::new(CancellationToken::new()),
             meter: kiku_audio::meter::LevelMeter::default(),
             minimum_free_gb: config.storage.minimum_free_space_gb,
+            app,
+            exporter,
+            translation_enabled_by_config: config.translation.enabled,
+            recovery: Mutex::new(String::new()),
         })
+    }
+}
+
+impl AppState {
+    pub fn settings(&self) -> UserSettings {
+        self.settings.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+
+    /// Persists settings and pushes the translation-related ones into the live API settings, so a
+    /// change takes effect without a restart.
+    pub fn store_settings(&self, settings: UserSettings) -> Result<(), String> {
+        self.settings_store.save(&settings).map_err(|e| e.to_string())?;
+        {
+            let mut api = self.api.write().unwrap_or_else(|p| p.into_inner());
+            apply_user_settings(&mut api, &settings, self.translation_enabled_by_config);
+        }
+        *self.settings.lock().unwrap_or_else(|p| p.into_inner()) = settings.clone();
+        if let Some(app) = self.app.get() {
+            let _ = app.emit("settings-changed", &settings);
+        }
+        Ok(())
+    }
+}
+
+fn apply_user_settings(api: &mut ApiSettings, s: &UserSettings, enabled_by_config: bool) {
+    api.enabled = s.translation_enabled || enabled_by_config;
+    if !s.translation_model.trim().is_empty() {
+        api.model = s.translation_model.trim().to_string();
+    }
+    if !s.translation_api_version.trim().is_empty() {
+        api.api_version = s.translation_api_version.trim().to_string();
+    }
+    api.auth_mode = AuthMode::parse(&s.translation_auth_mode);
+    api.header_name = s.translation_header_name.clone();
+    api.proxy = s.translation_proxy.clone();
+    api.timeout_seconds = s.translation_timeout_seconds;
+    api.max_retries = s.translation_max_retries;
+    if !s.translation_target_language.trim().is_empty() {
+        api.target_language = s.translation_target_language.clone();
+    }
+}
+
+impl AppState {
+    /// Finishes meetings a crash left open (rows, exports), recovers interrupted translation jobs
+    /// and purges quarantined deletes. Runs once at startup.
+    pub fn recover_on_startup(&self) {
+        let message = match kiku_storage::recover(&self.store, &self.exporter) {
+            Ok(r) if r.recovered == 0 && r.failed == 0 => String::new(),
+            Ok(r) if r.failed == 0 => format!("启动恢复：已恢复 {} 个会话。", r.recovered),
+            Ok(r) => format!("启动恢复：已恢复 {} 个会话，{} 个失败（详见日志）。", r.recovered, r.failed),
+            Err(e) => {
+                tracing::error!(error = %e, "startup recovery failed");
+                format!("启动恢复失败（数据库可能损坏）：{e}")
+            }
+        };
+        kiku_storage::purge_quarantine(&self.storage_options);
+        *self.recovery.lock().unwrap_or_else(|p| p.into_inner()) = message;
     }
 }

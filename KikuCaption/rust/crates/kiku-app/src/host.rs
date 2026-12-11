@@ -9,8 +9,12 @@ use kiku_core::{id_n, MeetingSession, SessionTranslationOptions, TranscriptSegme
 use kiku_recording::{CaptureTargetType, RecordingAudio, RecordingOptions, ScreenRecorder};
 use kiku_speech::CaptionEvent;
 use kiku_storage::build_session_directory;
-use serde::Serialize;
+use crate::views::{CaptionView, MeetingView};
+use kiku_core::StoredSession;
+use serde::Deserialize;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 use tokio::sync::mpsc;
@@ -23,25 +27,60 @@ pub struct Live {
     recorder: Option<ScreenRecorder>,
     events: Option<JoinHandle<()>>,
     pub session_id: Uuid,
-    pub output_directory: PathBuf,
-    pub recording_path: Option<PathBuf>,
+    /// Read by the caption task for every final line; the home-page toggle flips it live.
+    pub translate: Arc<AtomicBool>,
 }
 
-#[derive(Serialize)]
+/// Per-meeting choices from the start dialog; persisted so the next meeting starts the same way.
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct CaptionPayload {
-    kind: &'static str,
-    text: String,
-    start_ms: u64,
-    end_ms: u64,
+pub struct StartOptions {
+    pub recognition_language: Option<String>,
+    pub translation_enabled: Option<bool>,
+    pub capture_type: Option<String>,
+    pub capture_target: Option<String>,
+    pub record_system_audio: Option<bool>,
+    pub record_microphone: Option<bool>,
+    pub microphone_device_id: Option<String>,
 }
 
-pub async fn start(state: &AppState, app: &AppHandle) -> Result<PreflightReport, String> {
+impl StartOptions {
+    fn apply(&self, s: &mut kiku_config::UserSettings) {
+        if let Some(v) = self.recognition_language.as_ref().filter(|v| !v.trim().is_empty()) {
+            s.recognition_language = v.clone();
+        }
+        if let Some(v) = self.translation_enabled {
+            s.translation_enabled = v;
+        }
+        if let Some(v) = self.capture_type.as_ref().filter(|v| !v.trim().is_empty()) {
+            s.capture_type = v.clone();
+        }
+        if self.capture_type.is_some() {
+            s.capture_target = self.capture_target.clone().filter(|v| !v.trim().is_empty());
+        }
+        if let Some(v) = self.record_system_audio {
+            s.record_system_audio = v;
+        }
+        if let Some(v) = self.record_microphone {
+            s.record_microphone = v;
+        }
+        if self.record_microphone.is_some() {
+            s.microphone_device_id = self.microphone_device_id.clone().filter(|v| !v.trim().is_empty());
+        }
+    }
+}
+
+pub async fn start(state: &AppState, app: &AppHandle, options: Option<StartOptions>) -> Result<PreflightReport, String> {
     if !state.machine.can_start() {
         return Err("已有会议在进行。".into());
     }
+    if let Some(options) = options {
+        let mut settings = state.settings();
+        options.apply(&mut settings);
+        state.store_settings(settings)?;
+    }
     state.machine.begin_preflight();
-    let settings = state.settings.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    let settings = state.settings();
     let report = preflight(state, &settings);
     if report.has_blocking() {
         state.machine.try_transition(kiku_core::SessionState::Idle);
@@ -84,11 +123,13 @@ pub async fn start(state: &AppState, app: &AppHandle) -> Result<PreflightReport,
     }
 
     let language = settings.recognition_language.clone();
-    let brought_up = bring_up(state, app, caps, &language, session_id, directory.clone(), recording_path.clone()).await;
+    let brought_up = bring_up(state, app, caps, &language, session_id, recording_path.clone()).await;
     match brought_up {
         Ok(live) => {
             *state.live.lock().unwrap_or_else(|p| p.into_inner()) = Some(live);
             state.machine.try_transition(kiku_core::SessionState::Running);
+            let stored = StoredSession { session, state: "Running".into(), segment_count: 0 };
+            let _ = app.emit("meeting", MeetingView::from_stored(&stored, true));
             let _ = app.emit("session", state.machine.state().as_str());
             Ok(report)
         }
@@ -107,14 +148,14 @@ async fn bring_up(
     caps: SessionCapabilities,
     language: &str,
     session_id: Uuid,
-    directory: PathBuf,
     recording_path: Option<PathBuf>,
 ) -> Result<Live, String> {
-    let settings = state.settings.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    let settings = state.settings();
     let mut mixer = None;
     let mut captions = None;
     let mut recorder = None;
     let mut events = None;
+    let translate = Arc::new(AtomicBool::new(caps.translation_enabled));
 
     if caps.speech_recognition_enabled {
         let consumers = if caps.recording_enabled { 2 } else { 1 };
@@ -134,12 +175,19 @@ async fn bring_up(
         let (tx, rx) = mpsc::unbounded_channel();
         let session = state.pipeline.start(speech_rx, language, tx).await.map_err(|e| e.to_string())?;
         captions = Some(session);
-        events = Some(spawn_events(state, app.clone(), rx, session_id, language.to_string(), caps.translation_enabled));
+        events = Some(spawn_events(state, app.clone(), rx, session_id, language.to_string(), translate.clone()));
     } else if let Some(path) = recording_path.clone() {
         recorder = Some(start_recorder(&state.base, &settings, path, RecordingAudio::OwnLoopback).await?);
     }
 
-    Ok(Live { mixer, captions, recorder, events, session_id, output_directory: directory, recording_path })
+    Ok(Live {
+        mixer,
+        captions,
+        recorder,
+        events,
+        session_id,
+        translate,
+    })
 }
 
 fn spawn_events(
@@ -148,9 +196,9 @@ fn spawn_events(
     mut rx: mpsc::UnboundedReceiver<CaptionEvent>,
     session_id: Uuid,
     language: String,
-    translate: bool,
+    translate: Arc<AtomicBool>,
 ) -> JoinHandle<()> {
-    let store_session = translation_options(state, &language, translate);
+    let store_session = translation_options(state, &language, true);
     let storage = state.storage.clone();
     let queue = state.translation.clone();
     tokio::spawn(async move {
@@ -158,7 +206,10 @@ fn spawn_events(
             match event {
                 CaptionEvent::Partial { partial_text, stable_text } => {
                     let text = if stable_text.is_empty() { partial_text } else { format!("{stable_text}{partial_text}") };
-                    let _ = app.emit("caption", &CaptionPayload { kind: "partial", text, start_ms: 0, end_ms: 0 });
+                    let _ = app.emit(
+                        "caption",
+                        &CaptionView { kind: "partial", text, segment_id: None, start_ms: 0, end_ms: 0, created_at: None, translating: false },
+                    );
                 }
                 CaptionEvent::Final { text, start, end, .. } => {
                     let segment = TranscriptSegment {
@@ -173,17 +224,29 @@ fn spawn_events(
                         confidence: None,
                         created_at: now_local(),
                     };
-                    if let Err(e) = storage.record_final(segment.clone()) {
+                    let saved = storage.record_final(segment.clone());
+                    if let Err(e) = &saved {
                         tracing::warn!(error = %e, "caption was not saved");
-                    } else if translate
+                    }
+                    // The line first, so the queue's `Pending` event finds it in the UI.
+                    let _ = app.emit(
+                        "caption",
+                        &CaptionView {
+                            kind: "final",
+                            text,
+                            segment_id: Some(id_n(&segment.id)),
+                            start_ms: millis(start),
+                            end_ms: millis(end),
+                            created_at: Some(kiku_core::time::to_iso(&segment.created_at)),
+                            translating: false,
+                        },
+                    );
+                    if saved.is_ok()
+                        && translate.load(Ordering::Relaxed)
                         && let Some(queue) = &queue
                     {
                         queue.enqueue(&segment, &store_session);
                     }
-                    let _ = app.emit(
-                        "caption",
-                        &CaptionPayload { kind: "final", text, start_ms: millis(start), end_ms: millis(end) },
-                    );
                 }
                 CaptionEvent::Faulted { message } => {
                     let _ = app.emit("session-fault", message);
@@ -233,9 +296,13 @@ pub async fn stop(state: &AppState, app: &AppHandle) -> Result<(), String> {
         if let Some(recorder) = live.recorder.take() {
             let _ = tokio::task::spawn_blocking(move || recorder.stop()).await;
         }
-        let _ = (live.session_id, live.output_directory, live.recording_path);
+        state.storage.stop_session(now_local());
+        if let Ok(Some(stored)) = state.store.get_session(live.session_id) {
+            let _ = app.emit("meeting", MeetingView::from_stored(&stored, false));
+        }
+    } else {
+        state.storage.stop_session(now_local());
     }
-    state.storage.stop_session(now_local());
     state.machine.try_transition(kiku_core::SessionState::Completed);
     state.machine.try_transition(kiku_core::SessionState::Idle);
     let _ = app.emit("session", state.machine.state().as_str());
@@ -284,4 +351,18 @@ pub fn session_label(state: &AppState) -> String {
         Some(live) => format!("{} {}", state.machine.state().as_str(), id_n(&live.session_id)),
         None => state.machine.state().as_str().into(),
     }
+}
+
+/// Turns translation on or off for the running meeting (the queue skips a disabled session).
+pub fn set_live_translation(state: &AppState, enabled: bool) -> Result<(), String> {
+    let mut live = state.live.lock().unwrap_or_else(|p| p.into_inner());
+    let live = live.as_mut().ok_or("没有进行中的会议。")?;
+    let queue = state.translation.as_ref().ok_or("翻译队列不可用。")?;
+    queue.set_session_enabled(live.session_id, enabled);
+    live.translate.store(enabled, Ordering::Relaxed);
+    Ok(())
+}
+
+pub fn live_session_id(state: &AppState) -> Option<Uuid> {
+    state.live.lock().unwrap_or_else(|p| p.into_inner()).as_ref().map(|l| l.session_id)
 }

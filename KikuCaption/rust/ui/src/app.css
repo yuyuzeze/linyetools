@@ -1,0 +1,242 @@
+:root {
+  --bg: #f4f2ee;
+  --surface: #ffffff;
+  --surface-2: #faf9f6;
+  --ink: #1d1b18;
+  --muted: #6b665e;
+  --faint: #9a948a;
+  --line: #e4e0d8;
+  --accent: #2f5d46;
+  --accent-ink: #ffffff;
+  --accent-soft: #e3eee7;
+  --nav: #22302a;
+  --nav-ink: #e9eee9;
+  --nav-on: #35503f;
+  --warn: #9a6410;
+  --warn-soft: #fbf1df;
+  --danger: #a8371d;
+  --danger-soft: #fbe9e4;
+  --ok: #2e7d4f;
+  --radius: 10px;
+  --shadow: 0 1px 2px rgba(29, 27, 24, 0.06), 0 4px 16px rgba(29, 27, 24, 0.06);
+  font: 14px/1.5 "Segoe UI", "Microsoft YaHei UI", "Yu Gothic UI", sans-serif;
+  color: var(--ink);
+  background: var(--bg);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+h1,
+h2,
+h3 {
+  margin: 0;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+h1 {
+  font-size: 20px;
+}
+h2 {
+  font-size: 16px;
+}
+h3 {
+  font-size: 14px;
+}
+
+p {
+  margin: 0;
+}
+
+button {
+  font: inherit;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: 8px;
+  padding: 6px 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+button:hover:not(:disabled) {
+  border-color: #cfc9be;
+  background: var(--surface-2);
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+button.primary:hover:not(:disabled) {
+  background: #284f3c;
+}
+button.danger {
+  color: var(--danger);
+}
+button.danger.solid {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #fff;
+}
+button.ghost {
+  border-color: transparent;
+  background: transparent;
+}
+button.ghost:hover:not(:disabled) {
+  background: rgba(0, 0, 0, 0.05);
+}
+
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px 9px;
+  background: var(--surface);
+}
+input:focus,
+select:focus,
+textarea:focus,
+button:focus-visible {
+  outline: 2px solid rgba(47, 93, 70, 0.35);
+  outline-offset: 1px;
+}
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: var(--accent);
+}
+input[type="range"] {
+  accent-color: var(--accent);
+  padding: 0;
+}
+input[type="color"] {
+  padding: 2px;
+  width: 44px;
+  height: 30px;
+}
+textarea {
+  resize: vertical;
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.muted {
+  color: var(--muted);
+}
+.faint {
+  color: var(--faint);
+}
+.small {
+  font-size: 12px;
+}
+.mono {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: 12px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.spacer {
+  flex: 1;
+}
+
+.field {
+  display: grid;
+  gap: 4px;
+}
+.field > span {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+.chip.ok {
+  background: var(--accent-soft);
+  border-color: #c7dccf;
+  color: var(--ok);
+}
+.chip.warn {
+  background: var(--warn-soft);
+  border-color: #efd9b0;
+  color: var(--warn);
+}
+.chip.bad {
+  background: var(--danger-soft);
+  border-color: #f0c8bd;
+  color: var(--danger);
+}
+.chip.live {
+  background: #fde8e4;
+  border-color: #f3c4ba;
+  color: var(--danger);
+}
+
+.notice {
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+}
+.notice.warn {
+  background: var(--warn-soft);
+  border-color: #efd9b0;
+  color: #6f4a0c;
+}
+.notice.bad {
+  background: var(--danger-soft);
+  border-color: #f0c8bd;
+  color: #7d2914;
+}
+.notice.ok {
+  background: var(--accent-soft);
+  border-color: #c7dccf;
+  color: #23513a;
+}
+
+.page {
+  padding: 22px 26px 28px;
+  display: grid;
+  gap: 16px;
+  align-content: start;
+}
+
+.scroll {
+  overflow: auto;
+}

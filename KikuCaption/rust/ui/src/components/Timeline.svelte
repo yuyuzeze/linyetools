@@ -1,0 +1,157 @@
+<script lang="ts">
+  import { tick } from "svelte";
+  import { clock } from "../api";
+  import { t } from "../i18n.svelte";
+  import type { Entry } from "../store.svelte";
+
+  let {
+    entries,
+    partial = "",
+    showTranslation = true,
+    live = false,
+  }: { entries: Entry[]; partial?: string; showTranslation?: boolean; live?: boolean } = $props();
+
+  let scroller: HTMLDivElement | undefined = $state();
+  let atBottom = $state(true);
+  let unseen = $state(0);
+  let lastCount = 0;
+
+  function onscroll() {
+    if (!scroller) return;
+    atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
+    if (atBottom) unseen = 0;
+  }
+
+  async function toBottom() {
+    await tick();
+    if (scroller) scroller.scrollTop = scroller.scrollHeight;
+    atBottom = true;
+    unseen = 0;
+  }
+
+  // New lines: follow them while the reader is at the bottom, otherwise count them.
+  $effect(() => {
+    const count = entries.length;
+    const added = count - lastCount;
+    lastCount = count;
+    if (added < 0 || (added > 0 && atBottom) || added === count) {
+      toBottom();
+    } else if (added > 0) {
+      unseen += added;
+    }
+  });
+
+  // The partial line grows in place; keep it visible while following.
+  $effect(() => {
+    partial;
+    if (atBottom) toBottom();
+  });
+</script>
+
+<div class="timeline">
+  <div class="scroller" bind:this={scroller} {onscroll}>
+    {#if entries.length === 0 && !partial}
+      <div class="empty">
+        <h3>{t("Timeline.EmptyTitle")}</h3>
+        {#if !live}<p class="muted">{t("Timeline.EmptyHint")}</p>{/if}
+      </div>
+    {/if}
+    {#each entries as entry (entry.id)}
+      <article class="line">
+        <time class="mono faint">{clock(entry.startMs)}</time>
+        <div class="text">
+          <p class="original">{entry.text}</p>
+          {#if showTranslation}
+            {#if entry.translationState === "translated" && entry.translation}
+              <p class="translation">{entry.translation}</p>
+            {:else if entry.translationState === "translating"}
+              <p class="translation pending">{t("Timeline.Translating")}</p>
+            {:else if entry.translationState === "failed"}
+              <p class="translation failed">{t("Timeline.TranslationFailed")}</p>
+            {/if}
+          {/if}
+        </div>
+      </article>
+    {/each}
+    {#if partial}
+      <article class="line partial">
+        <time class="mono faint">…</time>
+        <div class="text">
+          <p class="original"><span class="label">{t("Timeline.Recognizing")}</span>{partial}</p>
+        </div>
+      </article>
+    {/if}
+  </div>
+  {#if unseen > 0}
+    <button class="new primary" onclick={toBottom}>{t("Timeline.NewMessages", unseen)}</button>
+  {/if}
+</div>
+
+<style>
+  .timeline {
+    position: relative;
+    min-height: 0;
+    display: grid;
+  }
+  .scroller {
+    overflow: auto;
+    padding: 6px 4px 12px;
+    scroll-behavior: auto;
+  }
+  .empty {
+    display: grid;
+    gap: 6px;
+    place-content: center;
+    text-align: center;
+    min-height: 220px;
+  }
+  .line {
+    display: grid;
+    grid-template-columns: 64px 1fr;
+    gap: 10px;
+    padding: 8px 10px;
+    border-radius: 8px;
+  }
+  .line:hover {
+    background: var(--surface-2);
+  }
+  time {
+    padding-top: 3px;
+  }
+  .original {
+    font-size: 16px;
+    line-height: 1.55;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .translation {
+    margin-top: 2px;
+    color: #2b5d8a;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .translation.pending {
+    color: var(--faint);
+    font-size: 13px;
+  }
+  .translation.failed {
+    color: var(--warn);
+    font-size: 13px;
+  }
+  .partial .original {
+    color: var(--muted);
+  }
+  .label {
+    font-size: 12px;
+    color: var(--faint);
+    margin-right: 6px;
+  }
+  .new {
+    position: absolute;
+    left: 50%;
+    bottom: 14px;
+    transform: translateX(-50%);
+    box-shadow: var(--shadow);
+    border-radius: 999px;
+  }
+</style>

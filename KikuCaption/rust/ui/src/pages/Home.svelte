@@ -1,0 +1,352 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import { api, clock, dateTime, errorText, on, type StartOptions } from "../api";
+  import { langName, t } from "../i18n.svelte";
+  import { app, history, timeline } from "../store.svelte";
+  import Timeline from "../components/Timeline.svelte";
+  import StartDialog from "../components/StartDialog.svelte";
+  import SummaryDialog from "../components/SummaryDialog.svelte";
+  import Modal from "../components/Modal.svelte";
+
+  let showStart = $state(false);
+  let showSummary = $state(false);
+  let confirmDelete = $state(false);
+  let blocked = $state<string[]>([]);
+  let busy = $state(false);
+  let now = $state(Date.now());
+  let correcting = $state<string | null>(null);
+
+  const s = $derived(app.settings!);
+  const meeting = $derived(timeline.meeting);
+  const running = $derived(app.running);
+  const source = $derived(running && meeting?.isLive ? meeting.language : s.RecognitionLanguage);
+  const target = $derived(running && meeting?.isLive ? (meeting.translationTarget ?? s.TranslationTargetLanguage) : s.TranslationTargetLanguage);
+  const sameLanguage = $derived(source?.toLowerCase() === target?.toLowerCase());
+  const elapsed = $derived(meeting?.isLive && running ? clock(now - new Date(meeting.startedAt).getTime()) : "");
+
+  onMount(() => {
+    const timer = setInterval(() => (now = Date.now()), 1000);
+    const stop = on("correction", (c) => {
+      correcting = c.state === "running" ? c.sessionId : null;
+      if (c.state === "done") app.notify(t("Correction.Completed"));
+      if (c.state === "failed") app.notify(t("Correction.Failed"), "bad");
+    });
+    return () => {
+      clearInterval(timer);
+      stop();
+    };
+  });
+
+  async function setLanguage(value: string) {
+    await app.update({ RecognitionLanguage: value }).catch(app.fail.bind(app));
+  }
+
+  async function setTranslation(enabled: boolean) {
+    try {
+      await app.update({ TranslationEnabled: enabled });
+      if (running) await api.setLiveTranslation(enabled);
+    } catch (e) {
+      app.fail(e);
+    }
+  }
+
+  async function start(options: StartOptions) {
+    showStart = false;
+    busy = true;
+    blocked = [];
+    try {
+      const report = await api.start({
+        ...options,
+        recognitionLanguage: s.RecognitionLanguage,
+        translationEnabled: s.TranslationEnabled,
+      });
+      const blocks = report.checks.filter((c) => c.severity === "Block");
+      if (blocks.length) {
+        blocked = blocks.map((c) => c.detail || c.name);
+        return;
+      }
+      const warns = report.checks.filter((c) => c.severity === "Warn");
+      if (warns.length) app.notify(warns.map((c) => c.detail || c.name).join(" "), "warn");
+      if (s.DefaultShowOverlay && !app.overlayVisible) api.showOverlay().catch(() => {});
+    } catch (e) {
+      app.notify(`${t("Error.StartFailed")} ${errorText(e)}`, "bad");
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function stop() {
+    busy = true;
+    try {
+      await api.stop();
+    } catch (e) {
+      app.fail(e);
+    } finally {
+      busy = false;
+    }
+  }
+
+  function toggleOverlay() {
+    (app.overlayVisible ? api.hideOverlay() : api.showOverlay()).catch(app.fail.bind(app));
+  }
+
+  async function remove() {
+    if (!meeting) return;
+    confirmDelete = false;
+    try {
+      await api.deleteMeeting(meeting.id);
+      timeline.clear();
+      await history.refresh();
+    } catch (e) {
+      app.notify(`${t("History.DeleteFailed")} ${errorText(e)}`, "bad");
+    }
+  }
+
+  async function correct() {
+    if (!meeting) return;
+    try {
+      correcting = meeting.id;
+      app.notify(t("Correction.Running"));
+      await api.correct(meeting.id);
+    } catch (e) {
+      app.notify(`${t("Correction.Failed")} ${errorText(e)}`, "bad");
+    } finally {
+      correcting = null;
+    }
+  }
+
+  function stateLabel(state: string) {
+    return t("Session.State." + state);
+  }
+</script>
+
+<div class="home">
+  <header class="bar">
+    <label class="field">
+      <span>{t("Home.RecognitionLanguage")}</span>
+      <select value={s.RecognitionLanguage} disabled={running} title={t("Home.LanguageTooltip")} onchange={(e) => setLanguage(e.currentTarget.value)}>
+        <option value="ja">{langName("ja")}</option>
+        <option value="zh">{langName("zh")}</option>
+      </select>
+    </label>
+
+    <div class="field">
+      <span>{t("Home.Translation")}</span>
+      <div class="row">
+        <label class="check">
+          <input type="checkbox" checked={s.TranslationEnabled} onchange={(e) => setTranslation(e.currentTarget.checked)} />
+          <span class:dim={!s.TranslationEnabled || sameLanguage}>{langName(source)} → {langName(target)}</span>
+        </label>
+        {#if sameLanguage}
+          <span class="chip">{t("Home.NoTranslationNeeded")}</span>
+        {:else if s.TranslationEnabled && !app.keySet}
+          <span class="chip warn">{t("Home.NotConfiguredConfigure")}</span>
+        {/if}
+      </div>
+    </div>
+
+    <span class="spacer"></span>
+
+    <button onclick={toggleOverlay}>{app.overlayVisible ? t("Home.HideOverlay") : t("Home.ShowOverlay")}</button>
+    {#if running}
+      <button class="danger solid" disabled={busy || app.session === "Stopping"} onclick={stop}>{t("Home.Stop")}</button>
+    {:else}
+      <button class="primary" disabled={busy} onclick={() => (showStart = true)}>{t("Home.StartMeeting")}</button>
+    {/if}
+  </header>
+
+  {#if app.recovery}
+    <div class="notice warn row">
+      <span>{app.recovery}</span>
+      <span class="spacer"></span>
+      <button class="ghost" onclick={() => (app.recovery = "")}>{t("Common.Close")}</button>
+    </div>
+  {/if}
+
+  <div class="body">
+    <section class="main card">
+      <div class="meta">
+        {#if meeting}
+          <div class="row">
+            {#if meeting.isLive && running}
+              <span class="chip live">● {stateLabel(app.session)}</span>
+              <span class="mono">{elapsed}</span>
+            {:else}
+              <strong>{dateTime(meeting.startedAt)}</strong>
+            {/if}
+            <span class="muted small">{langName(meeting.language)}</span>
+            <span class="muted small">{t("Timeline.HeaderPrefix")}{timeline.entries.length}{t("Timeline.HeaderSuffix")}</span>
+            <span class="spacer"></span>
+            {#if !meeting.isLive || !running}
+              {#if meeting.hasRecording}
+                <button onclick={() => api.openPlayback(meeting.id).catch(app.fail.bind(app))}>{t("Home.Playback")}</button>
+              {/if}
+              <button disabled={timeline.entries.length === 0} onclick={() => (showSummary = true)}>{t("Summary.Generate")}</button>
+              {#if meeting.summaryExists}
+                <button onclick={() => api.openPath(meeting.summaryPath).catch(app.fail.bind(app))}>{t("Summary.Open")}</button>
+              {/if}
+              <button onclick={() => api.openPath(meeting.directory).catch(app.fail.bind(app))}>{t("Home.OpenFolder")}</button>
+              {#if meeting.hasRecording}
+                <button disabled={correcting !== null} onclick={correct}>{correcting === meeting.id ? t("Correction.Running") : t("Home.Correct")}</button>
+              {/if}
+              <button class="danger" onclick={() => (confirmDelete = true)}>{t("History.Delete")}</button>
+              <button class="ghost" title={t("Timeline.ClearDisplay")} onclick={() => timeline.clear()}>✕</button>
+            {/if}
+          </div>
+        {:else}
+          <div class="row">
+            <strong>{t("Session.Title")}</strong>
+            <span class="muted small">{stateLabel(app.session)}</span>
+          </div>
+        {/if}
+      </div>
+      <Timeline
+        entries={timeline.entries}
+        partial={timeline.partial}
+        live={meeting?.isLive && running}
+        showTranslation={meeting?.isLive ? s.TranslationEnabled || timeline.entries.some((e) => e.translationState !== "none") : true}
+      />
+    </section>
+
+    <aside class="history card">
+      <div class="row head">
+        <h3>{t("History.Title")}</h3>
+        <span class="spacer"></span>
+        <button class="ghost small" title={t("History.Refresh")} onclick={() => history.refresh()}>⟳</button>
+      </div>
+      {#if history.error}
+        <p class="notice bad small">{t("History.LoadFailed")}</p>
+      {:else if history.meetings.length === 0 && !history.loading}
+        <p class="muted small pad">{t("History.Empty")}</p>
+      {/if}
+      <ul>
+        {#each history.meetings as m (m.id)}
+          <li>
+            <button class="item" class:on={meeting?.id === m.id} disabled={running && !m.isLive} onclick={() => timeline.load(m.id).catch(app.fail.bind(app))}>
+              <span class="row">
+                <strong>{dateTime(m.startedAt)}</strong>
+                {#if m.isLive}<span class="chip live">{t("Home.LiveBadge")}</span>{/if}
+              </span>
+              <span class="row small muted">
+                <span>{langName(m.language)}</span>
+                <span>· {m.segmentCount}</span>
+                {#if m.hasRecording}<span class="chip">{t("History.HasRecording")}</span>{/if}
+                {#if m.summaryExists}<span class="chip ok">{t("History.HasSummary")}</span>{/if}
+              </span>
+            </button>
+          </li>
+        {/each}
+      </ul>
+    </aside>
+  </div>
+</div>
+
+{#if showStart}
+  <StartDialog onstart={start} onclose={() => (showStart = false)} />
+{/if}
+
+{#if showSummary && meeting}
+  <SummaryDialog {meeting} onclose={() => (showSummary = false)} />
+{/if}
+
+{#if confirmDelete && meeting}
+  <Modal title={t("History.DeleteTitle")} width={440} onclose={() => (confirmDelete = false)}>
+    <p>{t("History.DeleteConfirm")}</p>
+    <p class="mono muted">{meeting.directory}</p>
+    {#snippet actions()}
+      <button onclick={() => (confirmDelete = false)}>{t("Common.Cancel")}</button>
+      <button class="danger solid" onclick={remove}>{t("History.Delete")}</button>
+    {/snippet}
+  </Modal>
+{/if}
+
+{#if blocked.length}
+  <Modal title={t("Status.PreflightBlocked")} width={480} onclose={() => (blocked = [])}>
+    <ul class="blocks">
+      {#each blocked as b}<li>{b}</li>{/each}
+    </ul>
+    {#snippet actions()}
+      <button class="primary" onclick={() => (blocked = [])}>{t("Common.Confirm")}</button>
+    {/snippet}
+  </Modal>
+{/if}
+
+<style>
+  .home {
+    height: 100vh;
+    display: grid;
+    grid-template-rows: auto auto 1fr;
+    gap: 12px;
+    padding: 16px 20px 18px;
+  }
+  .bar {
+    display: flex;
+    align-items: end;
+    gap: 18px;
+    flex-wrap: wrap;
+  }
+  .dim {
+    color: var(--faint);
+  }
+  .body {
+    min-height: 0;
+    display: grid;
+    grid-template-columns: 1fr 280px;
+    gap: 12px;
+  }
+  .main {
+    min-height: 0;
+    display: grid;
+    grid-template-rows: auto 1fr;
+    overflow: hidden;
+  }
+  .meta {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--line);
+  }
+  .history {
+    min-height: 0;
+    display: grid;
+    grid-template-rows: auto auto 1fr;
+    overflow: hidden;
+  }
+  .head {
+    padding: 10px 12px 6px;
+  }
+  .pad {
+    padding: 0 12px;
+  }
+  ul {
+    list-style: none;
+    margin: 0;
+    padding: 0 6px 8px;
+    overflow: auto;
+  }
+  .item {
+    display: grid;
+    gap: 2px;
+    width: 100%;
+    text-align: left;
+    border: 0;
+    background: transparent;
+    padding: 8px;
+    border-radius: 8px;
+  }
+  .item:hover:not(:disabled) {
+    background: var(--surface-2);
+    border: 0;
+  }
+  .item.on {
+    background: var(--accent-soft);
+  }
+  .blocks {
+    padding-left: 18px;
+    list-style: disc;
+  }
+  @media (max-width: 1000px) {
+    .body {
+      grid-template-columns: 1fr;
+      grid-template-rows: 1fr 200px;
+    }
+  }
+</style>

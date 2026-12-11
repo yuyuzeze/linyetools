@@ -1,0 +1,170 @@
+<script lang="ts">
+  // Floating subtitle window: transparent, frameless, optionally click-through.
+  import { onMount } from "svelte";
+  import { api, on, type Settings } from "../api";
+  import { setLang, t } from "../i18n.svelte";
+
+  interface Line {
+    id: string;
+    text: string;
+    translation: string | null;
+  }
+
+  let settings = $state<Settings | null>(null);
+  let lines = $state<Line[]>([]);
+  let partial = $state("");
+  let hovering = $state(false);
+
+  const maxLines = $derived(Math.max(1, settings?.SubtitleMaxLines ?? 3));
+  const visible = $derived(lines.slice(-maxLines));
+
+  function apply(s: Settings) {
+    settings = s;
+    setLang(s.UiLanguage);
+  }
+
+  onMount(() => {
+    api.settings().then(apply).catch(() => {});
+    const stops = [
+      on("settings-changed", apply),
+      on("meeting", (m) => {
+        if (m.isLive) {
+          lines = [];
+          partial = "";
+        }
+      }),
+      on("caption", (c) => {
+        if (c.kind === "partial") {
+          partial = c.text;
+          return;
+        }
+        partial = "";
+        if (!c.text.trim() || !c.segmentId) return;
+        lines.push({ id: c.segmentId, text: c.text, translation: null });
+        // Keep a little history beyond what is shown so late translations still find their line.
+        if (lines.length > 20) lines = lines.slice(-20);
+      }),
+      on("translation", (e) => {
+        if (!e.translation) return;
+        const line = lines.find((l) => l.id === e.segmentId);
+        if (line) line.translation = e.translation;
+      }),
+    ];
+    return () => stops.forEach((stop) => stop());
+  });
+
+  function drag(e: MouseEvent) {
+    if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
+    api.overlayDrag().catch(() => {});
+  }
+</script>
+
+<svelte:head>
+  <style>
+    :root,
+    body {
+      background: transparent !important;
+    }
+  </style>
+</svelte:head>
+
+{#if settings}
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div
+    class="overlay"
+    class:hover={hovering}
+    style="--bg: rgba(18, 20, 18, {settings.SubtitleOpacity}); font-family: {settings.SubtitleFontFamily}; font-size: {settings.SubtitleFontSize}px"
+    onmousedown={drag}
+    onmouseenter={() => (hovering = true)}
+    onmouseleave={() => (hovering = false)}
+  >
+    <div class="bar">
+      <span class="grip" title={t("Overlay.Drag")}>⋮⋮</span>
+      <button class="close" title={t("Overlay.Close")} onclick={() => api.hideOverlay()}>✕</button>
+    </div>
+    <div class="lines">
+      {#if visible.length === 0 && !partial}
+        <p class="empty">{t("Overlay.Empty")}</p>
+      {/if}
+      {#each visible as line (line.id)}
+        <div class="line">
+          {#if settings.SubtitleShowOriginal}
+            <p style="color: {settings.SubtitleOriginalColor}">{line.text}</p>
+          {/if}
+          {#if settings.SubtitleShowTranslation && line.translation}
+            <p class="tr" style="color: {settings.SubtitleTranslationColor}">{line.translation}</p>
+          {/if}
+        </div>
+      {/each}
+      {#if partial && settings.SubtitleShowOriginal}
+        <p style="color: {settings.SubtitleOriginalColor}; opacity: {settings.SubtitlePartialOpacity}">{partial}</p>
+      {/if}
+    </div>
+  </div>
+{/if}
+
+<style>
+  .overlay {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+    border-radius: 12px;
+    overflow: hidden;
+    user-select: none;
+    cursor: move;
+  }
+  .bar {
+    position: absolute;
+    top: 4px;
+    right: 6px;
+    left: 6px;
+    display: flex;
+    justify-content: space-between;
+    opacity: 0;
+    transition: opacity 0.15s;
+    font-size: 13px;
+  }
+  .overlay.hover .bar {
+    opacity: 1;
+  }
+  .grip {
+    color: rgba(255, 255, 255, 0.6);
+    letter-spacing: -2px;
+  }
+  .close {
+    border: 0;
+    background: rgba(255, 255, 255, 0.15);
+    color: #fff;
+    border-radius: 6px;
+    padding: 0 8px;
+    cursor: pointer;
+  }
+  .close:hover {
+    background: rgba(255, 80, 80, 0.7);
+  }
+  .lines {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    gap: 4px;
+    padding: 14px 20px 12px;
+    text-align: center;
+    line-height: 1.3;
+    overflow: hidden;
+  }
+  p {
+    margin: 0;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
+    overflow-wrap: anywhere;
+  }
+  .tr {
+    font-size: 0.82em;
+  }
+  .empty {
+    color: rgba(255, 255, 255, 0.5);
+    font-size: 0.6em;
+  }
+</style>
