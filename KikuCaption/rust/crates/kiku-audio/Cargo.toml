@@ -1,0 +1,21 @@
+[package]
+name = "kiku-audio"
+description = "WASAPI capture, mixing, level metering and WAV I/O (16 kHz mono)."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tokio.workspace = true
+hound = "3"
+
+[target.'cfg(windows)'.dependencies]
+wasapi = "0.28"
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
