@@ -41,7 +41,8 @@ KikuCaption 使用以下第三方组件。各组件版权归其作者所有，�
 
 | 组件 | 来源 | 许可证 |
 |---|---|---|
-| FFmpeg / ffprobe（BtbN Windows x64 构建） | https://github.com/BtbN/FFmpeg-Builds | **GPL v3**（该构建含 libx264 等 GPL 组件） |
+| FFmpeg / ffprobe 8.1.4（精简静态构建，`scripts/build-ffmpeg-min.sh`） | https://ffmpeg.org/releases/ | **GPL**（静态链接 libx264） |
+| libvpl（Intel Quick Sync 调度器，静态链接进 FFmpeg） | https://github.com/intel/libvpl | MIT |
 | libx264（经 FFmpeg 调用） | — | **GPL v2+** |
 
 版本、SHA 与来源见 [`docs/FFmpeg.md`](docs/FFmpeg.md)。二进制不提交 Git；由发布脚本从 `tools/ffmpeg` 打包或由用户配置路径。

@@ -2,20 +2,25 @@
 
 ## 来源与版本（本次实际使用）
 
-- **来源**：BtbN FFmpeg-Builds（官方 GitHub Releases）
-  `https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip`
-- **版本**：`ffmpeg version N-125994-gf944afd040-20260808`（master 构建，2026-08-08）
-- **压缩包大小**：约 162.4 MB；解压后仅保留 `ffmpeg.exe`（≈138.7 MB）与 `ffprobe.exe`（≈138.5 MB）到
-  项目内 `tools/ffmpeg/`（**不修改系统 PATH，不提交到 Git**）。
+- **来源**：自行编译的精简静态构建，脚本 [`scripts/build-ffmpeg-min.sh`](../scripts/build-ffmpeg-min.sh)（在 MSYS2 UCRT64 下运行）。
+  只启用应用实际用到的组件：gdigrab / lavfi 输入、s16le 与 mov 解复用、bmp / h264 / aac 解码、
+  libx264 / h264_qsv / aac / pcm_s16le 编码、mp4 / wav / null 封装，以及少量滤镜。
+- **源码**：`https://ffmpeg.org/releases/ffmpeg-8.1.4.tar.xz`（已用 FFmpeg 发布签名密钥
+  `FCF986EA15E6E293A5644F10B4322F04D67658D8` 校验 `.asc` 签名）
+  - SHA-256：`8155BDAF6640BFCEC206D543A152832D1737A225EB64EDF7D9E4F912F0F04BAC`
+- **为何是 8.x**：FFmpeg 9.0 起 `-thread_queue_size` 只能用于输出，而 `FFmpegArgumentBuilder` 把它当输入选项用，9.x 会直接报错。
+- **静态链接的依赖**（MSYS2 包）：x264 `0.165.r3222.b35605a`、libvpl `2.17.0`、gcc `16.2.0`。
+  产物只依赖 Windows 系统 DLL（KERNEL32、GDI32、USER32、ole32、UCRT 等）。
+- **大小**：`ffmpeg.exe` ≈ 10.2 MB，`ffprobe.exe` ≈ 10.0 MB（原 BtbN 全功能构建各 ≈ 138.7 MB）。
 - **SHA-256**
-  - zip：`CAA26D8F6BDC283E52DC762D1CEF21585A65691052D8C2D86EDFB874D529BC4F`
-  - ffmpeg.exe：`3B77AD88D8002B26972D4511EAD09C4C51F59E12478A544779C81FBF391B0115`
-  - ffprobe.exe：`FC71A19C3BC28CCE487D617B6BC4EB7B3DBCDD77F07A4F394C6E303AB53B5509`
+  - ffmpeg.exe：`BC96D6D0436B560A0BB49DC3E9286BB88BD3F0F84361FD7BF55529D5C5BBBA1B`
+  - ffprobe.exe：`3803DC3ECFC60903C0800FA8118BC37BA4BB1C4A36B3B27A3B5BFEE43242BFC3`
+- 新增用到 FFmpeg 的功能时，要同步在脚本里启用对应组件（脚本开头列出了每个调用点）。
 
 ## 许可证影响（重要）
 
-该构建的 `configuration` 含 `--enable-gpl --enable-version3 --enable-libx264 --enable-libx265 …`，
-因此这份 FFmpeg 二进制为 **GPL v3**（因链接 x264/x265 等 GPL 组件）。
+该构建的 `configuration` 含 `--enable-gpl --enable-libx264`，
+因此这份 FFmpeg 二进制为 **GPL**（因静态链接 GPL 的 x264）。
 
 - 使用该二进制进行录制无问题；但**分发**该二进制或包含它的安装包时，需遵守 GPL v3（提供对应源码等义务）。
 - 若需避免 GPL：可改用 **LGPL** 构建，但通常不含 `libx264`；本项目的软件回退依赖 `libx264`，因此选择了 GPL 构建。
@@ -35,5 +40,4 @@
 
 ## 磁盘预算
 
-`tools/ffmpeg`（ffmpeg+ffprobe）≈ **277 MB**，计入 FFmpeg 预算（PROJECT.md 14.1 ≤ 0.3 GB 目标，略高，
-如需压缩可只保留 `ffmpeg.exe` 或选用更精简构建）。会议 MP4 属用户数据，不计入应用静态占用。
+`tools/ffmpeg`（ffmpeg+ffprobe）≈ **20 MB**（原全功能构建 ≈ 277 MB）。会议 MP4 属用户数据，不计入应用静态占用。
