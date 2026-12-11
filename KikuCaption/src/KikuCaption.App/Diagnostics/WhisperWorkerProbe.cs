@@ -47,6 +47,21 @@ public sealed class WhisperWorkerProbe : IEnvironmentProbe
             });
         }
 
+        // The Rust worker (kiku-worker.exe) with a GGML small model replaces Python + main.py entirely.
+        if (_worker.CanUseNative("small"))
+        {
+            return Task.FromResult(new DependencyCheckResult
+            {
+                Kind = Kind,
+                Name = DisplayName,
+                IsRequired = true,
+                Status = EnvironmentCheckStatus.Ok,
+                DetectedVersion = "rust",
+                ResolvedPath = _worker.NativeExecutable,
+                MessageCode = "EnvMsg.Worker.Ok"
+            });
+        }
+
         var scriptOk = !string.IsNullOrWhiteSpace(_worker.WorkerScript) && File.Exists(_worker.WorkerScript);
 
         // R7C: the worker Python comes from the ONE locator (managed venv → dev → …). When no venv is

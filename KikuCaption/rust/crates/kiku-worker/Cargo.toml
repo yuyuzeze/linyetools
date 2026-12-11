@@ -1,0 +1,13 @@
+[package]
+name = "kiku-worker"
+description = "Drop-in replacement for the Python Whisper worker: JSON Lines protocol v1 over stdin/stdout."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+kiku-asr = { path = "../kiku-asr" }
+serde.workspace = true
+serde_json.workspace = true
+base64.workspace = true

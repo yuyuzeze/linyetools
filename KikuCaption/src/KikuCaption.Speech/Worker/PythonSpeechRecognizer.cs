@@ -60,7 +60,8 @@ public sealed class PythonSpeechRecognizer : ISpeechRecognizer
         }
 
         _sessionId = Guid.NewGuid();
-        await _worker.StartAsync(cancellationToken).ConfigureAwait(false);
+        // Pass the model so the transport can choose the Rust worker when it can serve it.
+        await _worker.StartAsync(options.Model, cancellationToken).ConfigureAwait(false);
 
         _readyTcs = new TaskCompletionSource<double>(TaskCreationOptions.RunContinuationsAsynchronously);
         _readLoop = Task.Run(() => ReadLoopAsync(_cts.Token));

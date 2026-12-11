@@ -52,3 +52,8 @@ __pycache__/
 # FFmpeg binaries (downloaded to tools/ffmpeg; not committed — keep .gitkeep only)
 tools/ffmpeg/*.exe
 tools/ffmpeg/*.dll
+
+# Rust worker build output (scripts/build-kiku-worker.sh) and cargo target dir
+tools/kiku-worker/*
+!tools/kiku-worker/.gitkeep
+/rust/target/

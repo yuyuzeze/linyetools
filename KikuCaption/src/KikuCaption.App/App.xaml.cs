@@ -257,7 +257,9 @@ public partial class App : Application
                             WorkerScript = whisperOptions.WorkerScript,
                             ModelCacheDirectory = whisperOptions.ModelCacheDirectory,
                             ShutdownTimeout = whisperOptions.ShutdownTimeout,
-                            IncomingCapacity = whisperOptions.IncomingCapacity
+                            IncomingCapacity = whisperOptions.IncomingCapacity,
+                            NativeExecutable = whisperOptions.NativeExecutable,
+                            NativeModelDirectory = whisperOptions.NativeModelDirectory
                         };
                     });
                     services.AddSingleton<PythonEnvironmentViewModel>();
@@ -566,7 +568,11 @@ public partial class App : Application
         {
             PythonExecutable = string.IsNullOrWhiteSpace(python) ? "python" : python!,
             WorkerScript = script ?? string.Empty,
-            ModelCacheDirectory = modelDir
+            ModelCacheDirectory = modelDir,
+            // Rust worker (tools/kiku-worker) + whisper.cpp models (models/whisper-cpp): preferred
+            // whenever it can serve the requested model; Python stays as the fallback.
+            NativeExecutable = NativeWhisperWorker.LocateExecutable(AppContext.BaseDirectory),
+            NativeModelDirectory = NativeWhisperWorker.LocateModelDirectory(AppContext.BaseDirectory)
         };
     }
 }

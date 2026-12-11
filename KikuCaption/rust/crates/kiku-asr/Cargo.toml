@@ -1,0 +1,11 @@
+[package]
+name = "kiku-asr"
+description = "Speech recognition core for KikuCaption (whisper.cpp via whisper-rs)."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+whisper-rs.workspace = true
+thiserror.workspace = true

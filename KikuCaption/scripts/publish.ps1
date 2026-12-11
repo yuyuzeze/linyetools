@@ -57,6 +57,12 @@ if (Test-Path (Join-Path $ffmpeg "ffmpeg.exe")) {
   Write-Host "FFmpeg not found under tools/ffmpeg — user must configure Recording:FFmpegPath."
 }
 
+# Rust speech worker (kiku-worker.exe + MinGW runtime DLLs) is copied by the App csproj; warn if the
+# build output was missing so the package silently falls back to the Python worker.
+if (-not (Test-Path (Join-Path $stage "tools/kiku-worker/kiku-worker.exe"))) {
+  Write-Warning "tools/kiku-worker not bundled — run scripts/build-kiku-worker.sh (MSYS2 UCRT64) first."
+}
+
 # Docs + notices (both editions).
 Copy-Item (Join-Path $repo "README.md") $stage -Force
 Copy-Item (Join-Path $repo "THIRD_PARTY_NOTICES.md") $stage -Force -ErrorAction SilentlyContinue
@@ -129,6 +135,7 @@ $dllCount  = (Get-ChildItem $stage -Recurse -File -Filter *.dll -ErrorAction Sil
 $dllTotMb  = [math]::Round(((Get-ChildItem $stage -Recurse -File -Filter *.dll -ErrorAction SilentlyContinue |
   Measure-Object Length -Sum).Sum / 1MB), 1)
 $workerMb  = Measure-DirMb (Join-Path $stage "python/whisper_worker")
+$rustMb    = Measure-DirMb (Join-Path $stage "tools/kiku-worker")
 $venvMb    = Measure-DirMb (Join-Path $stage ".venv")
 $modelMb   = Measure-DirMb (Join-Path $stage "models")
 
@@ -141,6 +148,7 @@ Write-Host ("coreclr.dll       : {0} MB" -f $coreclrMb)
 Write-Host ("All DLLs (.NET+WPF+deps runtime): {0} files, {1} MB" -f $dllCount, $dllTotMb)
 Write-Host ("ffmpeg.exe        : {0} MB" -f $ffmpegMb)
 Write-Host ("ffprobe.exe       : {0} MB" -f $ffprobeMb)
+Write-Host ("Rust worker       : {0} MB" -f $rustMb)
 Write-Host ("Python worker src : {0} MB" -f $workerMb)
 Write-Host ("Python venv       : {0} MB (must be 0)" -f $venvMb)
 Write-Host ("Whisper models    : {0} MB (must be 0)" -f $modelMb)
@@ -164,6 +172,8 @@ $hasWorker  = Test-Path (Join-Path $stage "python/whisper_worker/main.py")
 $hasSetup   = Test-Path (Join-Path $stage "setup-python.ps1")
 $hasFfmpeg  = Test-Path (Join-Path $stage "tools/ffmpeg/ffmpeg.exe")
 $hasFfprobe = Test-Path (Join-Path $stage "tools/ffmpeg/ffprobe.exe")
+$hasRust    = Test-Path (Join-Path $stage "tools/kiku-worker/kiku-worker.exe")
+$hasGgml    = HasAny "ggml-*.bin"
 
 Write-Host ""
 Write-Host "==== $Edition edition — content scan ===="
@@ -173,6 +183,8 @@ Write-Host ("EXCLUDED  HF cache       : {0}" -f (@{$true='PRESENT (FAIL)';$false
 Write-Host ("EXCLUDED  logs           : {0}" -f (@{$true='PRESENT (FAIL)';$false='absent OK'}[$hasLogs]))
 Write-Host ("EXCLUDED  meetings       : {0}" -f (@{$true='PRESENT (FAIL)';$false='absent OK'}[$hasMeetings]))
 Write-Host ("EXCLUDED  keys/DPAPI     : {0}" -f (@{$true='PRESENT (FAIL)';$false='absent OK'}[$hasKeys]))
+Write-Host ("EXCLUDED  ggml models    : {0}" -f (@{$true='PRESENT (FAIL)';$false='absent OK'}[$hasGgml]))
+Write-Host ("INCLUDED  kiku-worker    : {0}" -f (@{$true='present OK';$false='MISSING (FAIL)'}[$hasRust]))
 Write-Host ("INCLUDED  worker source  : {0}" -f (@{$true='present OK';$false='MISSING (FAIL)'}[$hasWorker]))
 Write-Host ("INCLUDED  setup-python   : {0}" -f (@{$true='present OK';$false='MISSING (FAIL)'}[$hasSetup]))
 Write-Host ("INCLUDED  ffmpeg.exe     : {0}" -f (@{$true='present OK';$false='MISSING (FAIL)'}[$hasFfmpeg]))

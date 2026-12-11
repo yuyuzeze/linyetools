@@ -61,6 +61,12 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <Visible>false</Visible>
     </None>
+    <!-- Rust speech worker (scripts/build-kiku-worker.sh): exe + the MinGW runtime DLLs it needs. -->
+    <None Include="..\..\tools\kiku-worker\*.exe;..\..\tools\kiku-worker\*.dll">
+      <Link>tools\kiku-worker\%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <Visible>false</Visible>
+    </None>
     <None Include="..\..\models\speech\**\*">
       <Link>models\speech\%(RecursiveDir)%(Filename)%(Extension)</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

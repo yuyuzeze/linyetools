@@ -7,8 +7,10 @@ using Microsoft.Extensions.Logging;
 namespace KikuCaption.Speech.Worker;
 
 /// <summary>
-/// Real worker transport: launches the venv Python process running <c>main.py</c>, wires
-/// stdin/stdout via <see cref="JsonLinesChannel"/> and reads stderr on a separate loop.
+/// Real worker transport: launches the Rust worker (<c>kiku-worker.exe</c>) when it can serve the
+/// requested model, otherwise the venv Python process running <c>main.py</c>. Both speak the same
+/// JSON Lines protocol; stdin/stdout are wired via <see cref="JsonLinesChannel"/> and stderr is read
+/// on a separate loop.
 /// Orphan processes are prevented with a kill-on-close Job Object plus an explicit
 /// kill-tree fallback on dispose.
 /// </summary>
@@ -64,11 +66,28 @@ public sealed class ProcessWhisperWorker : IWhisperWorker
         }
     }
 
-    public Task StartAsync(CancellationToken cancellationToken)
+    /// <summary>True when the running process is the Rust worker rather than Python.</summary>
+    public bool IsNative { get; private set; }
+
+    public Task StartAsync(CancellationToken cancellationToken) => StartAsync(null, cancellationToken);
+
+    public Task StartAsync(string? model, CancellationToken cancellationToken)
     {
         if (_process is not null)
         {
             throw new InvalidOperationException("Worker 已启动。");
+        }
+
+        if (_options.CanUseNative(model))
+        {
+            return StartNative();
+        }
+
+        if (_options.HasNativeExecutable)
+        {
+            // Only the model is missing for the Rust worker; Python serves this one (e.g. medium for
+            // post-meeting correction before its GGML file is downloaded).
+            _logger.LogInformation("Rust worker has no GGML model for this request; using the Python worker.");
         }
 
         if (!File.Exists(_options.PythonExecutable))
@@ -83,19 +102,8 @@ public sealed class ProcessWhisperWorker : IWhisperWorker
                 $"找不到 Worker 脚本：{_options.WorkerScript}");
         }
 
-        var startInfo = new ProcessStartInfo
-        {
-            FileName = _options.PythonExecutable,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            StandardOutputEncoding = new UTF8Encoding(false),
-            StandardErrorEncoding = new UTF8Encoding(false),
-            StandardInputEncoding = new UTF8Encoding(false),
-            WorkingDirectory = Path.GetDirectoryName(_options.WorkerScript) ?? Environment.CurrentDirectory
-        };
+        var startInfo = CreateStartInfo(_options.PythonExecutable,
+            Path.GetDirectoryName(_options.WorkerScript) ?? Environment.CurrentDirectory);
 
         startInfo.ArgumentList.Add(_options.WorkerScript);
         if (!string.IsNullOrWhiteSpace(_options.ModelCacheDirectory))
@@ -107,6 +115,42 @@ public sealed class ProcessWhisperWorker : IWhisperWorker
         startInfo.Environment["PYTHONIOENCODING"] = "utf-8";
         startInfo.Environment["PYTHONUNBUFFERED"] = "1";
 
+        Launch(startInfo);
+        return Task.CompletedTask;
+    }
+
+    private Task StartNative()
+    {
+        var exe = _options.NativeExecutable!;
+        var startInfo = CreateStartInfo(exe, Path.GetDirectoryName(exe) ?? Environment.CurrentDirectory);
+        if (!string.IsNullOrWhiteSpace(_options.NativeModelDirectory))
+        {
+            startInfo.ArgumentList.Add("--model-dir");
+            startInfo.ArgumentList.Add(_options.NativeModelDirectory!);
+        }
+
+        IsNative = true;
+        _logger.LogInformation("Starting the Rust speech worker (kiku-worker).");
+        Launch(startInfo);
+        return Task.CompletedTask;
+    }
+
+    private static ProcessStartInfo CreateStartInfo(string fileName, string workingDirectory) => new()
+    {
+        FileName = fileName,
+        RedirectStandardInput = true,
+        RedirectStandardOutput = true,
+        RedirectStandardError = true,
+        UseShellExecute = false,
+        CreateNoWindow = true,
+        StandardOutputEncoding = new UTF8Encoding(false),
+        StandardErrorEncoding = new UTF8Encoding(false),
+        StandardInputEncoding = new UTF8Encoding(false),
+        WorkingDirectory = workingDirectory
+    };
+
+    private void Launch(ProcessStartInfo startInfo)
+    {
         var process = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
         if (!process.Start())
         {
@@ -130,8 +174,7 @@ public sealed class ProcessWhisperWorker : IWhisperWorker
             _options.IncomingCapacity, _logger);
         _stderrLoop = Task.Run(() => ReadStderrAsync(process.StandardError, _cts.Token));
 
-        _logger.LogInformation("Whisper worker started (pid {Pid}).", process.Id);
-        return Task.CompletedTask;
+        _logger.LogInformation("Speech worker started (pid {Pid}, {Backend}).", process.Id, IsNative ? "rust" : "python");
     }
 
     public Task SendAsync(ProtocolMessage message, CancellationToken cancellationToken)
