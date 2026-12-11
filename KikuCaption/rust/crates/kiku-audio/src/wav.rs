@@ -63,7 +63,7 @@ pub fn resample(input: &[f32], from: u32, to: u32) -> Vec<f32> {
     if from == to || input.is_empty() {
         return input.to_vec();
     }
-    if from > to && from % to == 0 {
+    if from > to && from.is_multiple_of(to) {
         let k = (from / to) as usize;
         return input.chunks(k).map(|c| c.iter().sum::<f32>() / c.len() as f32).collect();
     }

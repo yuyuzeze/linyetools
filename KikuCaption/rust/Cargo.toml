@@ -8,6 +8,7 @@ members = [
   "crates/kiku-config",
   "crates/kiku-ai",
   "crates/kiku-audio",
+  "crates/kiku-recording",
   "crates/kiku-app",
 ]
 

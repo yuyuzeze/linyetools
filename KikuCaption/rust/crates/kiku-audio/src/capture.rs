@@ -73,7 +73,7 @@ impl Drop for Capture {
 
 pub(crate) fn bytes_to_i16(bytes: &[u8], out: &mut Vec<i16>) {
     out.clear();
-    out.extend(bytes.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])));
+    out.extend(bytes.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes([b[0], b[1]])));
 }
 
 #[cfg(windows)]
@@ -92,14 +92,12 @@ mod imp {
                 .get_default_device(Direction::Render)
                 .map_err(|e| err("无法初始化系统音频捕获设备（可能没有可用的输出设备）", e)),
             Source::Microphone(id) => {
-                if let Some(id) = id.as_deref().filter(|s| !s.trim().is_empty()) {
-                    if let Ok(d) = en.get_device(id) {
-                        if matches!(d.get_state(), Ok(wasapi::DeviceState::Active)) {
+                if let Some(id) = id.as_deref().filter(|s| !s.trim().is_empty())
+                    && let Ok(d) = en.get_device(id)
+                        && matches!(d.get_state(), Ok(wasapi::DeviceState::Active)) {
                             return Ok(d);
                         }
-                    }
                     // The saved device is gone: fall back to the default input.
-                }
                 en.get_default_device_for_role(Direction::Capture, wasapi::Role::Communications)
                     .or_else(|_| en.get_default_device_for_role(Direction::Capture, wasapi::Role::Multimedia))
                     .map_err(|_| AudioError::Device("未找到可用的麦克风输入设备。".into()))

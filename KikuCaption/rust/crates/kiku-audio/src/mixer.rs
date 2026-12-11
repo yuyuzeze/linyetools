@@ -199,11 +199,10 @@ fn mix_loop(
         }
         {
             let mut guard = mic.lock().unwrap();
-            if guard.as_ref().is_some_and(Capture::is_finished) {
-                if let Some(Err(e)) = guard.take().map(Capture::stop) {
+            if guard.as_ref().is_some_and(Capture::is_finished)
+                && let Some(Err(e)) = guard.take().map(Capture::stop) {
                     tracing::warn!(error = %e, "microphone ended unexpectedly; continuing without it");
                 }
-            }
         }
         std::thread::sleep(tick);
     }

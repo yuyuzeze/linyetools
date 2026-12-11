@@ -2007,6 +2007,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "kiku-recording"
+version = "0.1.0"
+dependencies = [
+ "kiku-audio",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "kiku-storage"
 version = "0.1.0"
 dependencies = [
