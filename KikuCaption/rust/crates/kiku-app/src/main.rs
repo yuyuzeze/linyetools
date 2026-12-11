@@ -27,7 +27,9 @@ fn main() {
 
     tauri::Builder::default()
         .setup(move |app| {
-            let state = AppState::open(&base).map_err(|e| -> Box<dyn std::error::Error> { StartupError(e).into() })?;
+            // The translation queue spawns tokio tasks, so state must be built inside Tauri's runtime
+            // (setup itself runs on the main thread outside any runtime context).
+            let state = tauri::async_runtime::block_on(async { AppState::open(&base) }).map_err(|e| -> Box<dyn std::error::Error> { StartupError(e).into() })?;
             let lang = state.settings.lock().unwrap_or_else(|p| p.into_inner()).ui_language.clone();
             app.manage(state);
             build_tray(app.handle(), &lang)?;

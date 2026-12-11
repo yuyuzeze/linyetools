@@ -44,6 +44,10 @@ New-Item -ItemType Directory -Force -Path $stage | Out-Null
 $exe = Join-Path $repo "rust/target/$target/release/KikuCaption.exe"
 if (-not (Test-Path $exe)) { throw "Missing $exe" }
 Copy-Item $exe $stage
+# The gnu-target Tauri exe loads WebView2 through this DLL; without it the app cannot start.
+$loader = Join-Path (Split-Path $exe) "WebView2Loader.dll"
+if (-not (Test-Path $loader)) { throw "Missing $loader" }
+Copy-Item $loader $stage
 
 Set-Content -Path (Join-Path $stage "edition.txt") -Value $Edition -Encoding ascii
 
