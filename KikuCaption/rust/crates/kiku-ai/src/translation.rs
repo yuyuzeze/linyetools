@@ -1,0 +1,497 @@
+//! Meeting-caption translation: the versioned prompt, the enqueue rule, the single-line translator
+//! and the durable background queue.
+
+use crate::chat::{backoff_delay, ApiError, ChatClient, ChatRequest};
+use async_trait::async_trait;
+use kiku_core::hotwords::utf16_len;
+use kiku_core::time::{now_utc, Instant};
+use kiku_core::{
+    SessionTranslationOptions, TranscriptSegment, TranscriptStatus, TranslationErrorCode, TranslationJob,
+    TranslationJobState,
+};
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
+
+// ----- prompt -----
+
+/// Version stamped on new jobs.
+pub const PROMPT_VERSION: i32 = 2;
+
+pub fn prompt_supported(version: i32) -> bool {
+    matches!(version, 1 | 2)
+}
+
+/// The system message for a job's recorded prompt version; `None` for an unknown version (never a
+/// silent upgrade). The caption is always a separate user message.
+pub fn build_system_prompt(version: i32, source: &str, target: &str) -> Option<String> {
+    match version {
+        1 => Some(
+            "你是日中会议实时翻译助手。\n\n将用户提供的日语会议字幕翻译成自然、简洁、准确的中文。\n\n规则：\n\
+             1. 不总结。\n2. 不解释。\n3. 不扩写。\n4. 不回答原文中的问题。\n5. 保留人名、产品名和技术术语。\n\
+             6. Azure、API、Sprint、Release、Teams等英文技术词可以保留。\n7. 只输出中文翻译结果。\n\
+             8. 不添加“翻译：”、引号、Markdown或其他前缀。"
+                .to_string(),
+        ),
+        2 => Some(format!(
+            "You are a professional real-time meeting translator.\n\n\
+             Translate the provided meeting transcript from {} ({source}) into {} ({target}).\n\n\
+             Rules:\n1. Preserve the original meaning.\n2. Do not summarize.\n3. Do not explain.\n\
+             4. Do not add information.\n\
+             5. Preserve product names, API names, code, identifiers and technical terms when appropriate.\n\
+             6. Return only the translated text.",
+            language_name(source),
+            language_name(target)
+        )),
+        _ => None,
+    }
+}
+
+/// English name used inside the prompt; `zh` is explicitly Simplified Chinese.
+pub fn language_name(code: &str) -> String {
+    match code.to_lowercase().as_str() {
+        "ja" => "Japanese".into(),
+        "zh" => "Simplified Chinese".into(),
+        "en" => "English".into(),
+        "" => "the source language".into(),
+        _ => code.to_string(),
+    }
+}
+
+// ----- enqueue rule -----
+
+/// Effective-enabled, final (or failed, for a retry), in the session's source language, non-empty
+/// and not already translated.
+pub fn should_enqueue(segment: &TranscriptSegment, session: &SessionTranslationOptions) -> bool {
+    session.effective_enabled()
+        && matches!(segment.status, TranscriptStatus::Final | TranscriptStatus::TranslationFailed)
+        && segment.language.eq_ignore_ascii_case(&session.source_language)
+        && !segment.text.trim().is_empty()
+        && segment.translation.as_deref().is_none_or(|t| t.trim().is_empty())
+}
+
+// ----- translator -----
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TranslationRequest {
+    pub text: String,
+    pub source_language: String,
+    pub target_language: String,
+    pub model: String,
+    pub prompt_version: i32,
+}
+
+#[async_trait]
+pub trait Translator: Send + Sync {
+    async fn translate(&self, req: &TranslationRequest) -> Result<String, ApiError>;
+}
+
+pub const MAX_TRANSLATION_RESPONSE_BYTES: usize = 512 * 1024;
+
+#[async_trait]
+impl Translator for ChatClient {
+    async fn translate(&self, req: &TranslationRequest) -> Result<String, ApiError> {
+        let cfg = |m: &str| ApiError::new(TranslationErrorCode::InvalidConfig, m);
+        let system = build_system_prompt(req.prompt_version, &req.source_language, &req.target_language)
+            .ok_or_else(|| cfg(&format!("不支持的翻译 Prompt 版本 {}。", req.prompt_version)))?;
+        if req.model.trim().is_empty() {
+            return Err(cfg("翻译 Model 未配置。"));
+        }
+        self.validated_endpoint()?;
+        if req.text.trim().is_empty() {
+            return Err(ApiError::new(TranslationErrorCode::InvalidResponse, "空文本不翻译。"));
+        }
+        let (limit, timeout) = {
+            let s = self.settings().read().unwrap();
+            (s.max_input_characters, s.timeout())
+        };
+        let len = utf16_len(&req.text);
+        if len > limit {
+            return Err(ApiError::new(
+                TranslationErrorCode::InputTooLong,
+                format!("字幕长度 {len} 超过上限 {limit}，拒绝发送。"),
+            ));
+        }
+        tracing::info!(model = %req.model, src = %req.source_language, tgt = %req.target_language, v = req.prompt_version, "translating");
+        let content = self
+            .complete(
+                &ChatRequest {
+                    model: &req.model,
+                    system: &system,
+                    user: &req.text,
+                    max_tokens: (len as u32 * 2 + 64).min(2048),
+                    timeout,
+                    max_response_bytes: MAX_TRANSLATION_RESPONSE_BYTES,
+                },
+                false,
+            )
+            .await?;
+        let out = content.trim();
+        if out.is_empty() {
+            return Err(ApiError::new(TranslationErrorCode::InvalidResponse, "翻译结果为空。"));
+        }
+        Ok(out.to_string())
+    }
+}
+
+// ----- durable queue -----
+
+/// The persistence the queue needs (implemented by the SQLite store).
+pub trait JobStore: Send + Sync {
+    fn get_segment(&self, id: Uuid) -> Result<Option<TranscriptSegment>, String>;
+    fn create_job(&self, job: &TranslationJob) -> Result<(), String>;
+    fn update_job(&self, job: &TranslationJob) -> Result<(), String>;
+    fn active_job_for_segment(&self, segment_id: Uuid) -> Result<Option<TranslationJob>, String>;
+    fn resumable_jobs(&self) -> Result<Vec<TranslationJob>, String>;
+    fn recover_in_progress(&self) -> Result<usize, String>;
+    fn jobs_for_session(&self, session_id: Uuid) -> Result<Vec<TranslationJob>, String>;
+    fn set_segment_translation(&self, id: Uuid, text: Option<&str>, status: TranscriptStatus) -> Result<(), String>;
+}
+
+impl JobStore for kiku_storage::TranscriptStore {
+    fn get_segment(&self, id: Uuid) -> Result<Option<TranscriptSegment>, String> {
+        self.get_segment(id).map_err(|e| e.to_string())
+    }
+    fn create_job(&self, job: &TranslationJob) -> Result<(), String> {
+        self.create_translation_job(job).map_err(|e| e.to_string())
+    }
+    fn update_job(&self, job: &TranslationJob) -> Result<(), String> {
+        self.update_translation_job(job).map_err(|e| e.to_string())
+    }
+    fn active_job_for_segment(&self, segment_id: Uuid) -> Result<Option<TranslationJob>, String> {
+        self.get_active_job_for_segment(segment_id).map_err(|e| e.to_string())
+    }
+    fn resumable_jobs(&self) -> Result<Vec<TranslationJob>, String> {
+        self.get_resumable_jobs().map_err(|e| e.to_string())
+    }
+    fn recover_in_progress(&self) -> Result<usize, String> {
+        self.recover_in_progress_jobs().map_err(|e| e.to_string())
+    }
+    fn jobs_for_session(&self, session_id: Uuid) -> Result<Vec<TranslationJob>, String> {
+        self.get_jobs_for_session(session_id).map_err(|e| e.to_string())
+    }
+    fn set_segment_translation(&self, id: Uuid, text: Option<&str>, status: TranscriptStatus) -> Result<(), String> {
+        self.set_segment_translation(id, text, status).map_err(|e| e.to_string())
+    }
+}
+
+/// A job state transition, so the UI can update the matching caption in place.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TranslationOutcome {
+    pub segment_id: Uuid,
+    pub state: TranslationJobState,
+    pub translation: Option<String>,
+    pub error: TranslationErrorCode,
+}
+
+pub type OutcomeSink = Arc<dyn Fn(TranslationOutcome) + Send + Sync>;
+
+#[derive(Debug, Clone)]
+pub struct QueueTiming {
+    pub poll_interval: Duration,
+    pub retry_base: Duration,
+    pub retry_max: Duration,
+}
+
+impl Default for QueueTiming {
+    fn default() -> Self {
+        Self { poll_interval: Duration::from_secs(1), retry_base: Duration::from_secs(1), retry_max: Duration::from_secs(60) }
+    }
+}
+
+struct Inner {
+    store: Arc<dyn JobStore>,
+    translator: Arc<dyn Translator>,
+    settings: crate::chat::SharedSettings,
+    sink: OutcomeSink,
+    timing: QueueTiming,
+    signals: mpsc::Sender<Uuid>,
+    in_flight: Mutex<HashSet<Uuid>>,
+    disabled_sessions: Mutex<HashSet<Uuid>>,
+    session_tokens: Mutex<std::collections::HashMap<Uuid, CancellationToken>>,
+    stop: CancellationToken,
+}
+
+/// SQLite is the source of truth (a Pending/RetryScheduled row is never lost); the bounded channel
+/// and a periodic pump only schedule work. Enqueue never blocks the caller on the network.
+pub struct TranslationQueue {
+    inner: Arc<Inner>,
+    tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
+}
+
+impl TranslationQueue {
+    /// Recovers InProgress → Pending and starts the workers and the pump on the current runtime.
+    pub fn start(
+        store: Arc<dyn JobStore>,
+        translator: Arc<dyn Translator>,
+        settings: crate::chat::SharedSettings,
+        timing: QueueTiming,
+        sink: OutcomeSink,
+    ) -> Self {
+        let (concurrency, capacity) = {
+            let s = settings.read().unwrap();
+            (s.effective_concurrency(), s.effective_queue_length())
+        };
+        match store.recover_in_progress() {
+            Ok(n) if n > 0 => tracing::info!(count = n, "recovered in-progress translation jobs to pending"),
+            Ok(_) => {}
+            Err(e) => tracing::warn!(error = %e, "could not recover in-progress translation jobs"),
+        }
+        let (tx, rx) = mpsc::channel(capacity);
+        let inner = Arc::new(Inner {
+            store,
+            translator,
+            settings,
+            sink,
+            timing,
+            signals: tx,
+            in_flight: Mutex::new(HashSet::new()),
+            disabled_sessions: Mutex::new(HashSet::new()),
+            session_tokens: Mutex::new(Default::default()),
+            stop: CancellationToken::new(),
+        });
+        let rx = Arc::new(tokio::sync::Mutex::new(rx));
+        let mut tasks = Vec::new();
+        for _ in 0..concurrency {
+            let (i, r) = (inner.clone(), rx.clone());
+            tasks.push(tokio::spawn(async move { worker(i, r).await }));
+        }
+        let i = inner.clone();
+        tasks.push(tokio::spawn(async move { pump(i).await }));
+        Self { inner, tasks: Mutex::new(tasks) }
+    }
+
+    pub fn enqueue(&self, segment: &TranscriptSegment, session: &SessionTranslationOptions) {
+        let inner = &self.inner;
+        if inner.disabled_sessions.lock().unwrap().contains(&segment.session_id) || !should_enqueue(segment, session) {
+            return;
+        }
+        if session.model.trim().is_empty() {
+            tracing::warn!("skipping translation enqueue: the session snapshot has no model");
+            return;
+        }
+        if let Ok(Some(_)) = inner.store.active_job_for_segment(segment.id) {
+            return;
+        }
+        let now = now_utc();
+        let job = TranslationJob {
+            id: Uuid::new_v4(),
+            session_id: segment.session_id,
+            segment_id: segment.id,
+            state: TranslationJobState::Pending,
+            attempt_count: 0,
+            source_language: session.source_language.clone(),
+            target_language: session.target_language.clone(),
+            prompt_version: session.prompt_version,
+            model: session.model.clone(),
+            next_attempt_at: None,
+            last_error_code: None,
+            created_at: now,
+            updated_at: now,
+        };
+        if let Err(e) = inner.store.create_job(&job) {
+            tracing::debug!(error = %e, "translation job already exists; skipping");
+            return;
+        }
+        emit(inner, job.segment_id, TranslationJobState::Pending, None, TranslationErrorCode::None);
+        // Best-effort wake; when the channel is full the pump picks the durable row up.
+        let _ = inner.signals.try_send(job.segment_id);
+    }
+
+    /// Disabling cancels in-flight HTTP for the session and marks its active jobs Cancelled;
+    /// re-enabling affects only future captions.
+    pub fn set_session_enabled(&self, session_id: Uuid, enabled: bool) {
+        let inner = &self.inner;
+        if enabled {
+            inner.disabled_sessions.lock().unwrap().remove(&session_id);
+            inner.session_tokens.lock().unwrap().insert(session_id, CancellationToken::new());
+            return;
+        }
+        inner.disabled_sessions.lock().unwrap().insert(session_id);
+        session_token(inner, session_id).cancel();
+        let jobs = inner.store.jobs_for_session(session_id).unwrap_or_default();
+        for job in jobs.into_iter().filter(|j| j.state.is_active()) {
+            mark_cancelled(inner, &job);
+        }
+    }
+
+    /// Cancels in-flight work (jobs stay durable for the next run) and waits for the tasks.
+    pub async fn shutdown(&self) {
+        self.inner.stop.cancel();
+        let tasks: Vec<_> = std::mem::take(&mut *self.tasks.lock().unwrap());
+        for t in tasks {
+            let _ = t.await;
+        }
+    }
+}
+
+fn session_token(inner: &Inner, session_id: Uuid) -> CancellationToken {
+    inner.session_tokens.lock().unwrap().entry(session_id).or_default().clone()
+}
+
+fn emit(inner: &Inner, segment_id: Uuid, state: TranslationJobState, translation: Option<String>, error: TranslationErrorCode) {
+    (inner.sink)(TranslationOutcome { segment_id, state, translation, error });
+}
+
+fn update(inner: &Inner, job: &TranslationJob, error: TranslationErrorCode, translation: Option<String>) {
+    if let Err(e) = inner.store.update_job(job) {
+        tracing::warn!(error = %e, "failed to update translation job");
+    }
+    emit(inner, job.segment_id, job.state, translation, error);
+}
+
+fn mark_cancelled(inner: &Inner, job: &TranslationJob) {
+    let cancelled = TranslationJob {
+        state: TranslationJobState::Cancelled,
+        next_attempt_at: None,
+        last_error_code: Some(TranslationErrorCode::Cancelled.to_string()),
+        updated_at: now_utc(),
+        ..job.clone()
+    };
+    update(inner, &cancelled, TranslationErrorCode::Cancelled, None);
+}
+
+async fn pump(inner: Arc<Inner>) {
+    loop {
+        match inner.store.resumable_jobs() {
+            Ok(jobs) => {
+                let now = now_utc();
+                for job in jobs {
+                    let due = job.next_attempt_at.is_none_or(|t: Instant| t <= now);
+                    let disabled = inner.disabled_sessions.lock().unwrap().contains(&job.session_id);
+                    let busy = inner.in_flight.lock().unwrap().contains(&job.segment_id);
+                    if due && !disabled && !busy {
+                        let _ = inner.signals.try_send(job.segment_id);
+                    }
+                }
+            }
+            Err(e) => tracing::warn!(error = %e, "translation pump iteration failed"),
+        }
+        tokio::select! {
+            _ = inner.stop.cancelled() => return,
+            _ = tokio::time::sleep(inner.timing.poll_interval) => {}
+        }
+    }
+}
+
+async fn worker(inner: Arc<Inner>, rx: Arc<tokio::sync::Mutex<mpsc::Receiver<Uuid>>>) {
+    loop {
+        let next = tokio::select! {
+            _ = inner.stop.cancelled() => return,
+            id = async { rx.lock().await.recv().await } => id,
+        };
+        let Some(segment_id) = next else { return };
+        if !inner.in_flight.lock().unwrap().insert(segment_id) {
+            continue;
+        }
+        process(&inner, segment_id).await;
+        inner.in_flight.lock().unwrap().remove(&segment_id);
+    }
+}
+
+async fn process(inner: &Inner, segment_id: Uuid) {
+    let Ok(Some(job)) = inner.store.active_job_for_segment(segment_id) else { return };
+    if inner.disabled_sessions.lock().unwrap().contains(&job.session_id) {
+        mark_cancelled(inner, &job);
+        return;
+    }
+    if job.next_attempt_at.is_some_and(|t| t > now_utc()) {
+        return;
+    }
+    let segment = match inner.store.get_segment(segment_id) {
+        Ok(Some(s)) => s,
+        _ => {
+            let failed = TranslationJob {
+                state: TranslationJobState::FailedPermanent,
+                last_error_code: Some(TranslationErrorCode::InvalidConfig.to_string()),
+                ..job
+            };
+            update(inner, &failed, TranslationErrorCode::InvalidConfig, None);
+            return;
+        }
+    };
+    if segment.status == TranscriptStatus::Translated || segment.translation.as_deref().is_some_and(|t| !t.trim().is_empty()) {
+        update(inner, &TranslationJob { state: TranslationJobState::Succeeded, ..job }, TranslationErrorCode::None, segment.translation);
+        return;
+    }
+
+    let job = TranslationJob { state: TranslationJobState::InProgress, updated_at: now_utc(), ..job };
+    let _ = inner.store.update_job(&job);
+    emit(inner, segment_id, TranslationJobState::InProgress, None, TranslationErrorCode::None);
+
+    let mut model = job.model.clone();
+    if model.trim().is_empty() {
+        // Legacy (pre-v4) job: fall back to the live model.
+        model = inner.settings.read().unwrap().model.clone();
+        tracing::warn!(model = %model, "translation job has no snapshotted model; using the current model");
+    }
+    let req = TranslationRequest {
+        text: segment.text.clone(),
+        source_language: job.source_language.clone(),
+        target_language: job.target_language.clone(),
+        model,
+        prompt_version: job.prompt_version,
+    };
+    let session_cancel = session_token(inner, job.session_id);
+    let result = tokio::select! {
+        r = inner.translator.translate(&req) => Some(r),
+        _ = session_cancel.cancelled() => None,
+        _ = inner.stop.cancelled() => None,
+    };
+    match result {
+        None if inner.disabled_sessions.lock().unwrap().contains(&job.session_id) => mark_cancelled(inner, &job),
+        None => {
+            // Stopping: keep the job durable for the next run.
+            let pending = TranslationJob { state: TranslationJobState::Pending, updated_at: now_utc(), ..job };
+            update(inner, &pending, TranslationErrorCode::None, None);
+        }
+        Some(Ok(_)) if inner.disabled_sessions.lock().unwrap().contains(&job.session_id) => mark_cancelled(inner, &job),
+        Some(Ok(text)) => {
+            if let Err(e) = inner.store.set_segment_translation(segment_id, Some(&text), TranscriptStatus::Translated) {
+                tracing::warn!(error = %e, "failed to store translation");
+            }
+            let done = TranslationJob { state: TranslationJobState::Succeeded, last_error_code: None, updated_at: now_utc(), ..job };
+            update(inner, &done, TranslationErrorCode::None, Some(text));
+        }
+        Some(Err(e)) => handle_failure(inner, job, segment_id, e),
+    }
+}
+
+fn handle_failure(inner: &Inner, job: TranslationJob, segment_id: Uuid, e: ApiError) {
+    if e.code == TranslationErrorCode::Cancelled {
+        let _ = inner.store.update_job(&TranslationJob { state: TranslationJobState::Pending, updated_at: now_utc(), ..job });
+        return;
+    }
+    let attempts = job.attempt_count + 1;
+    let max = inner.settings.read().unwrap().effective_max_retries() as i32;
+    if e.code.is_retryable() && attempts <= max {
+        let delay = backoff_delay(attempts as u32, e.retry_after, rand::random::<f64>(), inner.timing.retry_base, inner.timing.retry_max);
+        let next = now_utc() + chrono::Duration::from_std(delay).unwrap_or_default();
+        let retry = TranslationJob {
+            state: TranslationJobState::RetryScheduled,
+            attempt_count: attempts,
+            next_attempt_at: Some(next),
+            last_error_code: Some(e.code.to_string()),
+            updated_at: now_utc(),
+            ..job
+        };
+        update(inner, &retry, e.code, None);
+        tracing::warn!(attempt = attempts, max, delay_s = delay.as_secs_f64(), code = %e.code, "translation retry scheduled");
+    } else {
+        // Permanent: keep the original text; mark the caption TranslationFailed.
+        let _ = inner.store.set_segment_translation(segment_id, None, TranscriptStatus::TranslationFailed);
+        let failed = TranslationJob {
+            state: TranslationJobState::FailedPermanent,
+            attempt_count: attempts,
+            next_attempt_at: None,
+            last_error_code: Some(e.code.to_string()),
+            updated_at: now_utc(),
+            ..job
+        };
+        update(inner, &failed, e.code, None);
+        tracing::warn!(code = %e.code, attempts, "translation permanently failed");
+    }
+}

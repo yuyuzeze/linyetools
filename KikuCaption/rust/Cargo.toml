@@ -6,6 +6,7 @@ members = [
   "crates/kiku-core",
   "crates/kiku-storage",
   "crates/kiku-config",
+  "crates/kiku-ai",
   "crates/kiku-app",
 ]
 
@@ -27,6 +28,11 @@ rusqlite = { version = "0.37", features = ["bundled"] }
 tracing = "0.1"
 tempfile = "3"
 windows-sys = "0.61"
+tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
+tokio-util = "0.7"
+reqwest = { version = "0.12", default-features = false, features = ["default-tls", "http2", "system-proxy", "charset"] }
+async-trait = "0.1"
+rand = "0.9"
 
 [profile.release]
 opt-level = 3
