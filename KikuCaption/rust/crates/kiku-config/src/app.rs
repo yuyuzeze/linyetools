@@ -100,7 +100,8 @@ impl Default for TranslationSettings {
             timeout_seconds: 30,
             max_retries: 3,
             max_queue_length: 100,
-            max_concurrency: 1,
+            // Independent captions do not share context, so the default queue runs two at once.
+            max_concurrency: 2,
             max_input_characters: 4000,
             source_language: "ja".into(),
             target_language: "zh".into(),

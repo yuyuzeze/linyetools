@@ -23,5 +23,6 @@ tokio-util.workspace = true
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_JobObjects"] }
 
 [dev-dependencies]
+serde_json.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }

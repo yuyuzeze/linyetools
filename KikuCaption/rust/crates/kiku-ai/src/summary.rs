@@ -420,7 +420,7 @@ fn fmt_span(d: Duration) -> String {
 }
 
 fn sanitize(s: &str) -> String {
-    s.replace('\r', " ").replace('\n', " ").replace('|', "\\|")
+    s.replace(['\r', '\n'], " ").replace('|', "\\|")
 }
 
 fn bullets(items: &[String], s: &Strings) -> String {

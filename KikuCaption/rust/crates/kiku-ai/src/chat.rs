@@ -75,7 +75,9 @@ impl Default for ApiSettings {
             source_language: "ja".into(),
             target_language: "zh".into(),
             max_queue_length: 100,
-            max_concurrency: 1,
+            // Two in-flight requests overlap the API round trip of the next final caption.
+            // The effective value is still clamped to 1..=8.
+            max_concurrency: 2,
         }
     }
 }
@@ -178,10 +180,10 @@ impl ChatClient {
 
     fn client(&self, proxy: &str) -> Result<reqwest::Client, ApiError> {
         let mut guard = self.http.lock().unwrap();
-        if let Some((p, c)) = guard.as_ref() {
-            if p == proxy {
-                return Ok(c.clone());
-            }
+        if let Some((p, c)) = guard.as_ref()
+            && p == proxy
+        {
+            return Ok(c.clone());
         }
         let mut b = reqwest::Client::builder().connect_timeout(Duration::from_secs(15));
         if let Ok(url) = reqwest::Url::parse(proxy.trim()) {

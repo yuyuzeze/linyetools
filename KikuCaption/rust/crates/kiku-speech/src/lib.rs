@@ -3,6 +3,7 @@
 //! them, turns audio into recognition requests, stabilizes the candidates into captions and runs the
 //! realtime caption pipeline.
 
+pub mod correction;
 pub mod options;
 pub mod pipeline;
 pub mod prewarm;
@@ -15,6 +16,7 @@ pub mod whisper;
 use async_trait::async_trait;
 use kiku_core::TranscriptUpdate;
 
+pub use correction::{CorrectionError, CorrectionRequest, CorrectionResult, FfmpegMeetingAudioExtractor, MeetingAudioExtractor, PostMeetingCorrection};
 pub use options::{ModelPurpose, SpeechEngine, SpeechOptions, SpeechOptionsProvider};
 pub use pipeline::{CaptionEvent, CaptionMetrics, CaptionPipelineState, RealtimeCaptionPipeline};
 pub use prewarm::SpeechRecognizerPrewarmer;
