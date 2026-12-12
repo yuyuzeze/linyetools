@@ -25,18 +25,26 @@ $version = "0.1.0"
 $target = "x86_64-pc-windows-gnu"
 $recordingOnly = $Edition -eq "RecordingOnly"
 $editionTag = if ($recordingOnly) { "recordingonly" } else { "full" }
+# Runs a native tool. Its stderr (cargo/npm progress) must not trip $ErrorActionPreference = Stop,
+# which Windows PowerShell 5.1 does whenever the caller redirects the script's output.
+function Invoke-Native([scriptblock]$Command, [string]$What) {
+  $saved = $ErrorActionPreference
+  $ErrorActionPreference = "Continue"
+  try { & $Command 2>&1 | ForEach-Object { "$_" } } finally { $ErrorActionPreference = $saved }
+  if ($LASTEXITCODE -ne 0) { throw "$What failed ($LASTEXITCODE)" }
+}
+
 $stage = Join-Path $OutputRoot "KikuCaption-$version-$editionTag-rust-$target"
 
 Write-Host "Building the UI ..."
 Push-Location (Join-Path $repo "rust/ui")
-npm run build
-if ($LASTEXITCODE -ne 0) { throw "UI build failed ($LASTEXITCODE)" }
+Invoke-Native { npm run build } "UI build"
 Pop-Location
 
 Write-Host "Building KikuCaption ($Edition) for $target ..."
 $bash = if ($env:MSYS2_ROOT) { Join-Path $env:MSYS2_ROOT "usr/bin/bash.exe" } else { Join-Path $env:LOCALAPPDATA "msys64/usr/bin/bash.exe" }
-& $bash -lc "cd '$($repo -replace '\\','/')' && ./scripts/cargo-ucrt.sh build -p kiku-app --release --target $target"
-if ($LASTEXITCODE -ne 0) { throw "cargo build failed ($LASTEXITCODE)" }
+$cargo = "cd '$($repo -replace '\\','/')' && ./scripts/cargo-ucrt.sh build -p kiku-app --release --target $target"
+Invoke-Native { & $bash -lc $cargo } "cargo build"
 
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
