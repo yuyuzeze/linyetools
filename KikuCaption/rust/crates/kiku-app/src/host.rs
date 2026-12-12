@@ -331,7 +331,6 @@ pub fn preflight(state: &AppState, settings: &kiku_config::UserSettings) -> Pref
     let key_ok = state.secrets.has_api_key();
     evaluate_preflight(&PreflightInputs {
         speech_recognition_requested: settings.enable_speech_recognition,
-        dotnet_ok: true,
         speech_worker_ok: worker_ok,
         model_ok,
         sqlite_ok,

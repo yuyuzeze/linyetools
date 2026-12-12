@@ -15,7 +15,7 @@ pub enum EnvironmentCheckStatus {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DependencyKind {
-    DotNetRuntime,
+    AppRuntime,
     FFmpeg,
     DiskSpace,
     WhisperWorker,

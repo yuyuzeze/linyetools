@@ -4,9 +4,8 @@ KikuCaption 是一款面向 Windows 11 的本地会议录制与实时字幕工�
 
 它可以同时录制屏幕、系统声音和麦克风，在本机使用 Whisper（whisper.cpp）生成日语或中文字幕，并可通过公司提供的 OpenAI 兼容 API 翻译字幕、整理会议要点。
 
-> **两个实现**：新的 **Rust 版**（Tauri 2 + Svelte，`rust/`）已完成与 C# 版的功能对齐，主程序约 11 MB、发布包 zip 约 14 MB；
-> 原 **C#/WPF 版**（`src/`）暂时保留作对照。两个版本共用同一份设置、API Key、词典、会议数据库与会议文件，可以交替使用。
-> Rust 版的开发说明见 [`docs/Rust.md`](docs/Rust.md)。
+> 程序使用 Rust（Tauri 2 + Svelte）实现，源码位于 `rust/`，主程序约 11 MB、发布包 zip 约 14 MB。
+> 旧版本留下的设置、API Key、词典、会议数据库与会议文件可直接沿用。开发说明见 [`docs/Rust.md`](docs/Rust.md)。
 
 ## 主要功能
 
@@ -28,7 +27,7 @@ KikuCaption 是一款面向 Windows 11 的本地会议录制与实时字幕工�
 
 - Windows 11 x64
 - 建议 16 GB 内存
-- Rust 版使用系统自带的 Microsoft Edge WebView2 Runtime（Windows 11 已内置）；C# 版为自包含 .NET，均无需另装运行时
+- 使用系统自带的 Microsoft Edge WebView2 Runtime（Windows 11 已内置），无需另装运行时
 - 不需要安装 Python：语音识别程序 `kiku-worker.exe`（whisper.cpp）已内置在 `tools\kiku-worker`
 - 无独立显卡也可以运行；默认使用 CPU（AVX2）
 - 实时模型：Whisper `small`（`ggml-small-q8_0.bin`，约 264 MB）
@@ -38,13 +37,12 @@ KikuCaption 是一款面向 Windows 11 的本地会议录制与实时字幕工�
 
 ## 安装发布版
 
-1. 解压发布包到桌面、文档等当前用户可写目录：
-   - Rust 版：`KikuCaption-<版本>-full-rust-x86_64-pc-windows-gnu.zip`（`KikuCaption.exe` 旁必须有 `WebView2Loader.dll`）
-   - C# 版：`KikuCaption-<版本>-win-x64.zip`
+1. 将 `KikuCaption-<版本>-full-rust-x86_64-pc-windows-gnu.zip` 解压到桌面、文档等当前用户可写目录
+   （`KikuCaption.exe` 旁必须有 `WebView2Loader.dll`）。
 2. 启动 `KikuCaption.exe`，等待自动环境检查完成。
 3. 打开“环境”页，在“语音识别模型”中点击下载 Whisper small（如需会后校正，再下载 medium）。下载后会校验 SHA-256 并试加载一次。
 
-C# 版的 `.NET` 已包含在自包含发布版内，不需要另外安装 SDK。FFmpeg 随正式发布包放在 `tools\ffmpeg`；若使用自行构建的包，则需要在设置中指定 FFmpeg。
+FFmpeg 随正式发布包放在 `tools\ffmpeg`；若使用自行构建的包，则需要在设置中指定 FFmpeg。
 
 ## 模型目录
 
@@ -134,7 +132,7 @@ Meetings\<日期时间_会话ID>\
 
 ## 常见问题
 
-### Rust 版无法启动
+### 程序无法启动
 
 确认 `KikuCaption.exe` 与 `WebView2Loader.dll` 在同一目录。若上次异常退出后无法再次启动，在任务管理器中结束残留的
 `msedgewebview2.exe`（命令行含 `com.linye.kikucaption`）后重试；极少数精简系统需要安装 Microsoft Edge WebView2 Runtime。
@@ -168,8 +166,6 @@ Meetings\<日期时间_会话ID>\
 
 ## 从源码构建
 
-### Rust 版
-
 需要 Windows 11、Node.js 和 MSYS2 UCRT64（`mingw-w64-ucrt-x86_64-rust`、`gcc`、`cmake`、`ninja`、`clang`）。Cargo 通过
 `scripts/cargo-ucrt.sh` 调用，可在 Git Bash 或 PowerShell 中运行：
 
@@ -179,52 +175,30 @@ scripts/cargo-ucrt.sh build --release -p kiku-app       # rust/target/release/Ki
 scripts/cargo-ucrt.sh test --workspace --exclude kiku-asr --exclude kiku-worker
 ```
 
-```powershell
-.\scripts\publish-rust.ps1          # 生成 Rust 版发布目录、zip 与 SHA-256
-```
-
-测试、识别程序（kiku-asr/kiku-worker）的单独编译方法与目录结构见 [`docs/Rust.md`](docs/Rust.md)。
-
-### C# 版
-
-开发环境需要 .NET 10 SDK、Windows 11，以及 MSYS2 UCRT64（编译 Rust 语音识别程序，需要 `mingw-w64-ucrt-x86_64-rust`、`cmake`、`ninja`、`clang`）：
+语音识别程序和精简版 FFmpeg 在 MSYS2 UCRT64 终端中单独构建：
 
 ```bash
-# MSYS2 UCRT64 终端
 ./scripts/build-kiku-worker.sh   # 输出到 tools/kiku-worker
-```
-
-```powershell
-dotnet restore KikuCaption.sln
-dotnet build KikuCaption.sln -c Debug
-dotnet run --project src\KikuCaption.App\KikuCaption.App.csproj -c Debug
-```
-
-运行测试：
-
-```powershell
-dotnet test KikuCaption.sln
-# 真实模型测试（需要 tools\kiku-worker 与 models\whisper-cpp\ggml-small*.bin）
-$env:KIKU_REALMODEL = "1"; $env:KIKU_REAL_MODEL_TESTS = "1"; dotnet test KikuCaption.sln
+./scripts/build-ffmpeg-min.sh    # 输出到 tools/ffmpeg
 ```
 
 生成发布包：
 
 ```powershell
-.\scripts\publish.ps1
+.\scripts\publish-rust.ps1          # 发布目录、zip 与 SHA-256
 ```
 
-发布目录和 ZIP 会包含 `tools\kiku-worker`，但不会包含模型、会议数据、日志或密钥。
+发布目录和 ZIP 会包含 `tools\kiku-worker` 与 `tools\ffmpeg`，但不会包含模型、会议数据、日志或密钥。
+测试方法、识别程序（kiku-asr/kiku-worker）的单独编译与目录结构见 [`docs/Rust.md`](docs/Rust.md)。
 
 ## 文档
 
 - [`docs/UserGuide.md`](docs/UserGuide.md)：详细用户操作说明
-- [`docs/Rust.md`](docs/Rust.md)：Rust 版（Tauri 2 + Svelte）结构、构建、测试与发布
+- [`docs/Rust.md`](docs/Rust.md)：程序结构（Tauri 2 + Svelte）、构建、测试与发布
 - [`docs/Delivery.md`](docs/Delivery.md)：发布与交付说明
-- [`docs/Architecture.md`](docs/Architecture.md)：C# 版技术架构
-- [`docs/Protocol.md`](docs/Protocol.md)：C# 与语音识别程序（Rust worker）的协议
+- [`docs/Protocol.md`](docs/Protocol.md)：主程序与语音识别程序（kiku-worker）的协议
+- [`docs/Storage.md`](docs/Storage.md)、[`docs/Recording.md`](docs/Recording.md)、[`docs/Translation.md`](docs/Translation.md)、[`docs/Recovery.md`](docs/Recovery.md)、[`docs/FFmpeg.md`](docs/FFmpeg.md)、[`docs/Security.md`](docs/Security.md)：各模块说明
 - [`docs/Verification.md`](docs/Verification.md)：测试和人工验证记录
-- [`docs/README.development-history.md`](docs/README.development-history.md)：旧版开发记录备份
 - [`PROJECT.md`](PROJECT.md)：项目启动阶段的原始需求和里程碑基线，并非当前成品功能清单
 
 ## 许可证与第三方组件

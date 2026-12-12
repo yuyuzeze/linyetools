@@ -1,4 +1,4 @@
-//! Composition root: the same services the WPF `App` constructed, held for Tauri commands.
+//! Composition root: the long-lived services shared by the Tauri commands.
 
 use kiku_ai::translation::QueueTiming;
 use kiku_ai::{ApiSettings, AuthMode, ChatClient, KeySource, SharedSettings, TranslationQueue};

@@ -254,7 +254,7 @@ mod tests {
 
     #[test]
     fn shipped_appsettings_parses() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../src/KikuCaption.App/appsettings.json");
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("appsettings.json");
         let cfg = AppConfig::load(&path).unwrap();
         assert_eq!(cfg.speech.beam_size, 2);
         assert!(cfg.speech.contexts["ja"].hotwords.contains(&"施策".to_string()));

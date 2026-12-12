@@ -1,17 +1,17 @@
-# Rust 版（Tauri 2 + Svelte）开发说明
+# 开发说明（Rust + Tauri 2 + Svelte）
 
-KikuCaption 正在从 C#/WPF 迁移到 Rust。Rust 版位于 `rust/`，目标是**功能与 C# 版一致、直接沿用现有用户数据**，
-同时减小体积、降低内存与翻译延迟。C# 版（`src/`、`tests/`）暂时保留，作为对照与回退。
+KikuCaption 由 Rust（Tauri 2）后端与 Svelte 5 前端组成，源码位于 `rust/`。数据格式与旧版本保持一致，
+已有用户数据可直接沿用。
 
-| 项目 | C#/WPF 版 | Rust/Tauri 版（实测） |
-|---|---|---|
-| 主程序 | 自包含 .NET 约 177 MB | `KikuCaption.exe` 约 11 MB + `WebView2Loader.dll` |
-| 发布包（含 FFmpeg、kiku-worker） | zip 约 72 MB | 文件夹 35.6 MB / zip 14.1 MB |
-| 主进程内存（空闲） | — | 约 30–40 MB（另有系统共享的 WebView2 进程） |
+| 项目 | 实测 |
+|---|---|
+| 主程序 | `KikuCaption.exe` 约 11 MB + `WebView2Loader.dll` |
+| 发布包（含 FFmpeg、kiku-worker） | 文件夹 35.6 MB / zip 14.1 MB |
+| 主进程内存（空闲） | 约 30–40 MB（另有系统共享的 WebView2 进程） |
 
-## 1. 现状
+## 1. 功能范围
 
-已完成并与 C# 版对齐：
+已实现：
 
 - 会议：预检、开始/停止、屏幕或窗口录制（FFmpeg）、系统声音 + 麦克风混音、实时字幕、SQLite 实时保存、
   JSON/TXT/SRT 导出、崩溃恢复、退出时先安全停止会议。
@@ -21,25 +21,25 @@ KikuCaption 正在从 C#/WPF 迁移到 Rust。Rust 版位于 `rust/`，目标是
 - 字幕浮窗（透明、置顶、鼠标穿透、拖动）、托盘（开始/停止、浮窗、最小化/关闭到托盘）。
 - 页面：首页、音频（设备、麦克风电平、系统声音录 WAV、WAV 识别）、词典、设置（常用/字幕/翻译/关于）、
   环境（依赖检查、模型下载）。
-- 界面三语（简中/English/日本語），文案直接由 C# 的 `LocalizedStrings.cs` 生成。
+- 界面三语（简中/English/日本語），文案在 `rust/ui/src/strings.ts`。
 
-尚未完成或与 C# 版不同之处见第 8 节。
+已知限制见第 9 节。
 
-## 2. 与 C# 版共用的数据
+## 2. 用户数据
 
-Rust 版读写的文件格式与位置和 C# 版相同，两个版本可以交替使用同一份数据：
+文件格式与位置沿用旧版本（字段名、时间格式、数据库结构都保持兼容，相关测试见 `kiku-storage/tests/fixtures/dotnet-v4`）：
 
 | 数据 | 位置 |
 |---|---|
 | 用户设置 | `%LOCALAPPDATA%\KikuCaption\settings.json`（PascalCase 字段） |
 | API Key（DPAPI，当前用户） | `%LOCALAPPDATA%\KikuCaption\secrets\` |
 | 专业术语词典 | `%LOCALAPPDATA%\KikuCaption\dictionaries.json` |
-| 管理员默认配置（可选） | 程序目录 `appsettings.json`（缺省时使用内置默认值） |
+| 管理员默认配置（可选） | 程序目录 `appsettings.json`（缺省时使用内置默认值；参考样例 `rust/crates/kiku-config/appsettings.json`） |
 | 会议输出与数据库 | 默认 `<程序目录>\Meetings\`，数据库 `kikucaption.db` |
 | 模型 | `<程序目录>\models\whisper-cpp\ggml-*.bin` |
 | 日志 | `<程序目录>\logs\app-YYYYMMDD.log`（按 `LogRetentionDays` 清理） |
 
-Rust 版额外产生：WebView2 用户数据目录 `%LOCALAPPDATA%\com.linye.kikucaption\`（界面缓存，可删除）。
+另外产生：WebView2 用户数据目录 `%LOCALAPPDATA%\com.linye.kikucaption\`（界面缓存，可删除）。
 
 ## 3. 目录结构
 
@@ -105,9 +105,8 @@ final 字幕 ─► SQLite + 导出（防抖）─► 事件 caption ─► 前�
 | `components/` | `Timeline`、`StartDialog`、`SummaryDialog`、`Modal` |
 | `api.ts` | 所有命令的类型化封装、事件订阅 `on()`、格式化工具 |
 | `store.svelte.ts` | 全局状态（设置、会话状态、时间线、历史、校正状态）与事件监听 |
-| `i18n.svelte.ts` | `t(key, ...args)`，`{0}` 占位符；查找顺序：`strings.extra.ts` → 当前语言 → 中文 → key |
-| `strings.ts` | **生成文件**，勿手改：`python scripts/gen-ui-strings.py` 从 C# `LocalizedStrings.cs` 生成 |
-| `strings.extra.ts` | Rust 版新增或覆盖的文案（三种语言） |
+| `i18n.svelte.ts` | `t(key, ...args)`，`{0}` 占位符；查找顺序：当前语言 → 中文 → key |
+| `strings.ts` | 三种语言的全部界面文案；新增文案时三种语言都要加同一个 key |
 
 ### 事件（后端 → 前端）
 
@@ -168,10 +167,9 @@ clippy `-D warnings` 无告警，svelte-check 0 错误。
 `WebView2Loader.dll`、`tools/ffmpeg`、`tools/kiku-worker`、README、用户文档与许可证；不含模型、`appsettings.json`、
 会议、日志、设置和密钥。WebView2 Runtime 由 Windows 11 自带。
 
-## 9. 已知差异与待办
+## 9. 已知限制与待办
 
 - **speech.cpp 引擎未打包**：发布包只含 `kiku-worker`（whisper.cpp）。若默认引擎改为 speech.cpp，需要把
   `speech.exe` 与其模型加入发布脚本。
 - **WAV 识别没有文件选择对话框**：音频页可输入路径、把文件拖进窗口或使用刚录的 WAV（未引入 dialog 插件以控制体积）。
-- **窗口位置不保存**：与 C# 版一致（C# 版也只保存时间线宽度）。
-- 界面各功能已完成移植，正在进入问题修复阶段；发现的问题请记录到对应模块后修复。
+- **窗口位置不保存**：只保存时间线宽度。

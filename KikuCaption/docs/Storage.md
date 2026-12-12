@@ -1,84 +1,91 @@
-# 存储设计（Milestone 4）
+# 存储设计
 
-> `KikuCaption.Storage`，依赖 `Core`，不依赖 WPF。`Microsoft.Data.Sqlite` +
-> `System.Text.Json` + 内置文件 IO。
+> `rust/crates/kiku-storage`（rusqlite + serde_json + 文件 IO）。数据格式与旧版本完全兼容：
+> `tests/fixtures/dotnet-v4` 是旧版本写出的数据库与导出文件，测试验证能读取它并逐字节重现导出结果。
+
+| 文件 | 职责 |
+|---|---|
+| `repo.rs` | SQLite 会话/字幕段/翻译任务存储、schema 版本与迁移 |
+| `recorder.rs` | 会议进行中的实时保存（有界队列、后台写入、防抖导出、磁盘监控） |
+| `export.rs` | `transcript.json/txt/srt`、`session.json` 导出 |
+| `recovery.rs` | 启动时崩溃恢复 |
+| `deletion.rs` | 会议删除（先隔离文件夹再删记录） |
+| `disk.rs` / `paths.rs` | 磁盘空间、输出根与路径校验、存储选项 |
 
 ## 数据库位置
 
 单个 SQLite 数据库：`<输出根>/kikucaption.db`。
-输出根 = `Storage.OutputDirectory`（相对路径基于应用运行目录 `AppContext.BaseDirectory`）。
-连接开启 `PRAGMA foreign_keys=ON` 与 `journal_mode=WAL`。
+输出根 = `Storage.OutputDirectory`（相对路径基于程序目录）。连接开启 `PRAGMA foreign_keys=ON` 与 `journal_mode=WAL`。
 
 ## Schema 版本
 
-`PRAGMA user_version`；当前 `SchemaVersion = 2`（M6）。
+`PRAGMA user_version`；当前 `SCHEMA_VERSION = 4`。
 
-- `user_version==0`：创建全部表（v2）并置为 2。
-- `==1`：**显式事务迁移** v1→v2（见下），成功后置为 2；失败回滚并抛 `StorageException("migration_failed")`，**保留旧数据、不静默重建**。
-- `==2`：直接使用。
-- `>2`：拒绝打开（`StorageException("schema_newer")`），避免破坏更新版本的数据。
-- 文件损坏/非数据库：`StorageException("db_init_failed")`，不静默重建。
+- `user_version==0`：创建全部表并置为 4。
+- `1..3`：按顺序执行**显式事务迁移**，每步成功后递增版本；失败回滚并报 `migration_failed`，**保留旧数据、不静默重建**。
+- `==4`：直接使用。
+- `>4`：拒绝打开（`schema_newer`），避免破坏更新版本的数据。
+- 文件损坏/非数据库：`db_init_failed`，不静默重建。
 
-### 迁移 v1 → v2（M6）
-
-`TranslationJob` 增加 `NextAttemptAt`、`LastErrorCode` 两列，并建活动唯一索引
-`IX_TranslationJob_ActiveSegment (SegmentId) WHERE State IN ('Pending','InProgress','RetryScheduled')`。
-迁移在单个事务内 `ALTER TABLE ADD COLUMN` + 建索引，保留所有旧行。已在真实旧库上实测（应用启动日志：
-“Migrated database schema v1 → v2”）。
+| 迁移 | 内容 |
+|---|---|
+| v1 → v2 | `TranslationJob` 加 `NextAttemptAt`、`LastErrorCode`；建活动唯一索引 `IX_TranslationJob_ActiveSegment` |
+| v2 → v3 | `TranslationJob` 加 `SourceLanguage`、`TargetLanguage`、`PromptVersion`；`MeetingSession` 加 `TranslationEnabled/Source/Target` |
+| v3 → v4 | `TranslationJob` 加 `Model`；`MeetingSession` 加 `TranslationModel` |
 
 ## 表结构
 
-`MeetingSession`：`Id(PK)`, `StartedAt`, `EndedAt`, `RecognitionLanguage`, `OutputDirectory`,
-`RecordingPath`(空), `State`, `CreatedAt`, `UpdatedAt`。
+`MeetingSession`：`Id(PK)`, `StartedAt`, `EndedAt`, `RecognitionLanguage`, `OutputDirectory`, `RecordingPath`, `State`,
+`TranslationEnabled`, `TranslationSource`, `TranslationTarget`, `TranslationModel`, `CreatedAt`, `UpdatedAt`。
 
-`TranscriptSegment`：`Id(PK)`, `SessionId(FK)`, `SequenceNumber`, `StartTicks`, `EndTicks`,
-`Language`, `Text`, `Translation`(空), `Status`, `Confidence`, `CreatedAt`, `UpdatedAt`；
-唯一索引 `(SessionId, SequenceNumber)`。
+`TranscriptSegment`：`Id(PK)`, `SessionId(FK)`, `SequenceNumber`, `StartTicks`, `EndTicks`, `Language`, `Text`,
+`Translation`, `Status`, `Confidence`, `CreatedAt`, `UpdatedAt`；唯一索引 `(SessionId, SequenceNumber)`。
 
-`TranslationJob`：`Id(PK)`, `SessionId(FK)`, `SegmentId(FK)`, `State`, `AttemptCount`,
-`NextAttemptAt`(M6), `LastErrorCode`(M6), `LastError`, `CreatedAt`, `UpdatedAt`。
-状态 `Pending/InProgress/Succeeded/RetryScheduled/FailedPermanent/Cancelled`（M6 执行翻译，见 [Translation.md](Translation.md)）。
-活动唯一索引保证**每 segment 只有一个有效任务**。`LastErrorCode` 只存脱敏错误类别；**绝不存** Key/Header/请求正文/完整响应/完整字幕。
+`TranslationJob`：`Id(PK)`, `SessionId(FK)`, `SegmentId(FK)`, `State`, `AttemptCount`, `NextAttemptAt`, `LastErrorCode`,
+`LastError`, `SourceLanguage`, `TargetLanguage`, `PromptVersion`, `Model`, `CreatedAt`, `UpdatedAt`。
+状态 `Pending/InProgress/Succeeded/RetryScheduled/FailedPermanent/Cancelled`（见 [Translation.md](Translation.md)）。
+活动唯一索引 `WHERE State IN ('Pending','InProgress','RetryScheduled')` 保证**每个字幕段只有一个有效任务**。
+`LastErrorCode` 只存脱敏错误类别；**绝不存** Key/Header/请求正文/完整响应/完整字幕。
 翻译成功后仅更新 `TranscriptSegment.Translation` + `Status=Translated`；**原文 `Text` 从不因翻译失败被修改**。
 
-索引：`(SessionId, SequenceNumber)`、`MeetingSession(State)`。时间以 `Ticks`（无损）、
-时间戳以 ISO-8601(`"O"`) 存储。
+其他索引：`MeetingSession(State)`。时长以 100 ns `Ticks`（无损）存储，时间戳以带时区偏移、7 位小数的
+ISO-8601 存储（`kiku-core/src/time.rs`）。
 
-## 领域模型映射
+## 字幕段写入规则
 
-- `MeetingSession`(Core) ↔ `MeetingSession` 表；`State/CreatedAt/UpdatedAt` 由仓储管理。
-- `TranscriptSegment`(Core) ↔ `TranscriptSegment` 表；`SequenceNumber` 首次插入按到达顺序赋值，
-  幂等 upsert（按 `Id`）不改序号；**仅 `Status=Final` 落库**，partial 永不写。
-- M3 `CaptionFinalEventArgs` + `pipeline.SessionId` + 所选语言 → 构造 `Final` 段 → `RecordFinalAsync`。
+- `SequenceNumber` 首次插入按到达顺序赋值；按 `Id` 幂等 upsert，不改序号。
+- **仅 `Final` 段落库**，partial 永不写入。
 
 ## 实时保存策略与延迟
 
-`final → 有界队列(容量默认256, 满则背压不丢弃) → 后台写入 → SQLite 立即提交（每条 final 独立事务）
-→ 标记脏 → 去抖(默认 1000 ms) 从 SQLite 重导出文件`。
+`final → 有界队列（默认容量 256，满则背压不丢弃）→ 后台写入 → SQLite 立即提交（每条 final 独立事务）
+→ 标记脏 → 防抖（默认 1000 ms）后从 SQLite 重新导出文件`。
 
-- SQLite 中 final **立即存在**（UI 不等待磁盘）。
-- 文件（JSON/TXT/SRT/session.json）**最大延迟 ≈ 去抖间隔**；停止时做最终导出。
-- 写入失败：停止接收 + 置 `StorageError` + 抛 `StorageFailed` 事件，**不伪装成功**。
-- 关闭：`StopSessionAsync` 先 drain 队列（不丢最后一条），再标记结束并最终导出。
+- SQLite 中 final **立即存在**（界面不等待磁盘）。
+- 文件（JSON/TXT/SRT/session.json）**最大延迟 ≈ 防抖间隔**；停止时做最终导出。
+- 写入失败：停止接收并通过事件上报，**不伪装成功**。
+- 停止：先排空队列（不丢最后一条），再标记结束并最终导出。
 
 ## 文件格式
 
-- `transcript.json`（UTF-8，缩进）：数组，元素含 `id, sessionId, sequenceNumber, start, end,
-  language, text, translation, status, confidence, createdAt`；`start/end` 为秒(double)；顺序按
-  `SequenceNumber`；原子写（临时文件 + 替换）。
-- `transcript.txt`（UTF-8）：每行 `"[HH:mm:ss] 原文"`（固定格式），仅 final、无 partial、无重复。
-- `transcript.srt`（UTF-8）：序号从 1 递增，时间 `HH:mm:ss,fff`，`Start ≤ End`（倒置则夹紧），
-  保留中日文/换行，跳过空字幕。
-- `session.json`（UTF-8）：`sessionId, startedAt, endedAt, recognitionLanguage, state,
-  outputDirectory, recordingPath, segmentCount, appVersion, dataFormatVersion(=1)`。
-  （`recordingPath` 为 Milestone 5 的 `meeting.mp4` 路径，未录屏时为空。）
+- `transcript.json`（UTF-8，缩进）：数组，元素含 `id, sessionId, sequenceNumber, start, end, language, text, translation,
+  status, confidence, createdAt`；`start/end` 为秒（double，整数值写作 `3` 而非 `3.0`）；按 `sequenceNumber` 排序；
+  原子写（临时文件 + 替换）。
+- `transcript.txt`（UTF-8）：每行 `"[HH:mm:ss] 原文"`，仅 final、无 partial、无重复。
+- `transcript.srt`（UTF-8）：序号从 1 递增，时间 `HH:mm:ss,fff`，`Start ≤ End`（倒置则夹紧），保留中日文/换行，跳过空字幕。
+- `session.json`（UTF-8）：`sessionId, startedAt, endedAt, recognitionLanguage, state, outputDirectory, recordingPath,
+  segmentCount, appVersion, dataFormatVersion(=1)`（`recordingPath` 为 `meeting.mp4` 路径，未录屏时为空）。
 
 ## 磁盘空间
 
-开始前 `DiskSpace.HasAtLeastGb(root, MinimumFreeSpaceGb)`，不足抛 `StorageException("insufficient_disk")`；
-运行中每 ~500 ms 复查，跌破阈值 → 停止接收、标记 `StoppedDiskFull`、触发 `DiskLow` 事件（UI 据此安全停止）。
+开始前检查输出根可用空间 ≥ `MinimumFreeSpaceGb`，不足报 `insufficient_disk`；运行中每 500 ms 复查，
+跌破阈值 → 停止接收并通知界面安全停止会议。
+
+## 删除
+
+先把会议文件夹改名为隔离名，再删除数据库记录；记录删除失败则把文件夹改回原名。启动时清理残留的隔离文件夹。
 
 ## 隐私
 
-参数化 SQL；日志只记录 `SessionId/SegmentId/序号/文本长度`，**不记录字幕正文、partial、PCM、音频**。
-路径统一 `Path.GetFullPath` 规范化并校验位于输出根内，拒绝路径穿越。
+参数化 SQL；日志只记录会话/字幕段 ID、序号与文本长度，**不记录字幕正文、partial、PCM、音频**。
+路径统一规范化并校验位于输出根内，拒绝路径穿越。

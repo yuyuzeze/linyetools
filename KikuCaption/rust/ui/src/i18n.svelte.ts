@@ -1,5 +1,4 @@
 import { strings } from "./strings";
-import { extra } from "./strings.extra";
 
 export type Lang = "zh-CN" | "en-US" | "ja-JP";
 
@@ -14,12 +13,11 @@ export function setLang(value: string | undefined | null) {
   document.documentElement.lang = locale.lang;
 }
 
-/** Looks a key up (Rust-only table first, then the WPF table, then Chinese) and fills {0}, {1}…
+/** Looks a key up (current language, then Chinese, then the key itself) and fills {0}, {1}…
  *  Reading `locale.lang` here makes every caller re-render when the UI language changes. */
 export function t(key: string, ...args: Array<string | number>): string {
   const lang = locale.lang;
   const text =
-    (extra[lang] as Record<string, string>)[key] ??
     (strings[lang] as Record<string, string>)[key] ??
     (strings["zh-CN"] as Record<string, string>)[key] ??
     key;

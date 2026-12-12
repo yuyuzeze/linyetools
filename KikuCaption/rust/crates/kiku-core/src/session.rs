@@ -25,7 +25,6 @@ pub struct PreflightCheck {
 #[derive(Debug, Clone)]
 pub struct PreflightInputs {
     pub speech_recognition_requested: bool,
-    pub dotnet_ok: bool,
     pub speech_worker_ok: bool,
     pub model_ok: bool,
     pub sqlite_ok: bool,
@@ -47,7 +46,6 @@ impl Default for PreflightInputs {
     fn default() -> Self {
         Self {
             speech_recognition_requested: true,
-            dotnet_ok: true,
             speech_worker_ok: false,
             model_ok: false,
             sqlite_ok: false,
@@ -87,7 +85,6 @@ impl PreflightReport {
 
 pub fn evaluate_preflight(inputs: &PreflightInputs) -> PreflightReport {
     let mut checks = vec![
-        required(".NET 运行环境", inputs.dotnet_ok, "缺少 .NET 运行环境"),
         required_or_skip("语音识别程序", inputs.speech_worker_ok, "缺少 kiku-worker（请重新安装）", inputs.speech_recognition_requested),
         required_or_skip("Whisper small 模型", inputs.model_ok, "模型未下载（环境页可一键下载）", inputs.speech_recognition_requested),
         required("SQLite 可打开", inputs.sqlite_ok, "数据库无法打开"),
@@ -357,7 +354,6 @@ mod tests {
     #[test]
     fn preflight_blocks_on_missing_model_and_skips_speech_when_recording_only() {
         let mut inputs = PreflightInputs {
-            dotnet_ok: true,
             speech_worker_ok: true,
             model_ok: false,
             sqlite_ok: true,
@@ -386,7 +382,6 @@ mod tests {
     #[test]
     fn translation_failure_is_a_warning() {
         let inputs = PreflightInputs {
-            dotnet_ok: true,
             speech_worker_ok: true,
             model_ok: true,
             sqlite_ok: true,

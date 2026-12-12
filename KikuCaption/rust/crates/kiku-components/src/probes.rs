@@ -121,12 +121,12 @@ pub fn check_environment(facts: &EnvironmentFacts, launch_tools: bool) -> Vec<De
     let ffprobe = tool_row(DependencyKind::FFprobe, "FFprobe", resolution.ffprobe.as_deref(), launch_tools, "ffprobe version ");
     let checks = vec![
         DependencyCheck {
-            kind: DependencyKind::DotNetRuntime,
+            kind: DependencyKind::AppRuntime,
             name: "Runtime".into(),
             status: EnvironmentCheckStatus::Ok,
             detected_version: Some(env!("CARGO_PKG_VERSION").into()),
             message_code: Some("EnvMsg.Runtime.Ok".into()),
-            ..DependencyCheck::ok(DependencyKind::DotNetRuntime, "Runtime")
+            ..DependencyCheck::ok(DependencyKind::AppRuntime, "Runtime")
         },
         ffmpeg,
         ffprobe,

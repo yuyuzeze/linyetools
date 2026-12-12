@@ -1,23 +1,8 @@
 # 第三方依赖与许可证（Third-Party Notices）
 
-KikuCaption 使用以下第三方组件。各组件版权归其作者所有，按其各自许可证提供。本文件为发布随附声明
-（Milestone 7 §11）。⚠ **重要许可证提示见文末「FFmpeg 与分发义务」。**
+KikuCaption 使用以下第三方组件。各组件版权归其作者所有，按其各自许可证提供。本文件为发布随附声明。⚠ **重要许可证提示见文末「FFmpeg 与分发义务」。**
 
-## C# 版 .NET / NuGet 依赖
-
-| 组件 | 版本 | 许可证 |
-|---|---|---|
-| .NET 10 运行时（自包含发布） | 10.0.x | MIT（.NET Runtime / Libraries） |
-| CommunityToolkit.Mvvm | 8.4.0 | MIT |
-| NAudio | 2.2.1 | MIT |
-| Microsoft.Data.Sqlite | 10.0.10 | MIT |
-| SQLitePCLRaw.lib.e_sqlite3 | 3.50.3 | Apache-2.0（SQLite 本体属公有领域 Public Domain） |
-| Microsoft.Extensions.*（Hosting/DI/Config/Options/Logging/Http） | 10.0.0 | MIT |
-| Serilog / Serilog.Sinks.File / Console / Extensions.Hosting | 4.2.0 / 6.0.0 / 6.0.0 / 9.0.0 | Apache-2.0 |
-| System.Security.Cryptography.ProtectedData | 10.0.0 | MIT |
-| xUnit / xunit.runner.visualstudio / Microsoft.NET.Test.Sdk | 2.9.2 / 2.8.2 / 17.12.0 | Apache-2.0 / MIT（仅测试，不随用户包发布） |
-
-## Rust 版主程序（`KikuCaption.exe`，Tauri 2）
+## 主程序（`KikuCaption.exe`，Tauri 2）
 
 | 组件 | 版本 | 许可证 |
 |---|---|---|
@@ -73,7 +58,7 @@ KikuCaption 使用以下第三方组件。各组件版权归其作者所有，�
   offer、保留版权与许可证声明、以相同许可证条款分发相应部分。
 - **不得**声称 KikuCaption「整体」以与 GPL 冲突的许可证发布：一旦捆绑 GPL 的 FFmpeg 并对外分发，该组合分发受
   GPL 约束。若需避免 GPL，请改用 LGPL 构建的 FFmpeg 或不捆绑 FFmpeg（由用户自备）。
-- 如仅分发应用本体（Rust 或 .NET）、而 FFmpeg 由用户自行获取，则应用部分按其 MIT/Apache 许可证分发，FFmpeg 的义务由
+- 如仅分发应用本体、而 FFmpeg 由用户自行获取，则应用部分按其 MIT/Apache 许可证分发，FFmpeg 的义务由
   用户获取时承担。
 
 各许可证全文与获取方式见 [`licenses/`](licenses/README.md)。

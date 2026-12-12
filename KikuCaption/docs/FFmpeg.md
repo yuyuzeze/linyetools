@@ -1,4 +1,4 @@
-# FFmpeg 获取、版本与许可证（Milestone 5）
+# FFmpeg 获取、版本与许可证
 
 ## 来源与版本（本次实际使用）
 
@@ -8,7 +8,7 @@
 - **源码**：`https://ffmpeg.org/releases/ffmpeg-8.1.4.tar.xz`（已用 FFmpeg 发布签名密钥
   `FCF986EA15E6E293A5644F10B4322F04D67658D8` 校验 `.asc` 签名）
   - SHA-256：`8155BDAF6640BFCEC206D543A152832D1737A225EB64EDF7D9E4F912F0F04BAC`
-- **为何是 8.x**：FFmpeg 9.0 起 `-thread_queue_size` 只能用于输出，而 `FFmpegArgumentBuilder` 把它当输入选项用，9.x 会直接报错。
+- **为何是 8.x**：FFmpeg 9.0 起 `-thread_queue_size` 只能用于输出，而 `kiku-recording/src/args.rs` 把它当输入选项用，9.x 会直接报错。
 - **静态链接的依赖**（MSYS2 包）：x264 `0.165.r3222.b35605a`、libvpl `2.17.0`、gcc `16.2.0`。
   产物只依赖 Windows 系统 DLL（KERNEL32、GDI32、USER32、ole32、UCRT 等）。
 - **大小**：`ffmpeg.exe` ≈ 10.2 MB，`ffprobe.exe` ≈ 10.0 MB（原 BtbN 全功能构建各 ≈ 138.7 MB）。

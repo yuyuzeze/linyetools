@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds a minimal, statically linked ffmpeg.exe + ffprobe.exe containing ONLY what KikuCaption uses,
-# and installs them into tools/ffmpeg (which publish.ps1 bundles).
+# and installs them into tools/ffmpeg (which publish-rust.ps1 bundles).
 #
 # Run inside an MSYS2 **UCRT64** shell:
 #   pacman -S --needed make nasm diffutils mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-pkgconf \

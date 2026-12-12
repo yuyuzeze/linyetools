@@ -5,7 +5,7 @@
   import { app } from "../store.svelte";
   import Modal from "../components/Modal.svelte";
 
-  // Limits enforced by kiku-config / kiku-core (UTF-16 code units, like the WPF app).
+  // Limits enforced by kiku-config / kiku-core (counted in UTF-16 code units).
   const MAX_NAME = 60;
   const MAX_PROMPT = 2000;
   const MAX_COUNT = 64;

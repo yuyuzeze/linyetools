@@ -6,9 +6,10 @@
 
 | 许可证 | 适用组件（示例） | 全文来源 |
 |---|---|---|
-| MIT | .NET、CommunityToolkit.Mvvm、NAudio、Microsoft.Data.Sqlite、Microsoft.Extensions.*、ProtectedData、whisper.cpp / ggml、serde、base64、thiserror、winpthreads、Whisper 模型 | https://opensource.org/license/mit |
-| Apache-2.0 | Serilog、SQLitePCLRaw（Rust crate 亦可选 Apache-2.0） | https://www.apache.org/licenses/LICENSE-2.0 |
+| MIT | Tauri、tokio、rusqlite、wasapi、Svelte、whisper.cpp / ggml、serde、base64、thiserror、winpthreads、Whisper 模型 | https://opensource.org/license/mit |
+| Apache-2.0 | hound；多数 Rust crate 为 MIT OR Apache-2.0 双许可 | https://www.apache.org/licenses/LICENSE-2.0 |
 | Unlicense | whisper-rs、whisper-rs-sys | https://unlicense.org/ |
+| BSD-3-Clause | `WebView2Loader.dll`（Microsoft Edge WebView2 SDK） | https://www.nuget.org/packages/Microsoft.Web.WebView2/ （包内 LICENSE.txt） |
 | GPL v3 + GCC Runtime Library Exception | libstdc++-6.dll、libgcc_s_seh-1.dll | https://www.gnu.org/licenses/gcc-exception-3.1.html |
 | GPL v3 | **FFmpeg（精简静态构建）** | https://www.gnu.org/licenses/gpl-3.0.txt |
 | GPL v2+ | **libx264** | https://www.gnu.org/licenses/old-licenses/gpl-2.0.txt |

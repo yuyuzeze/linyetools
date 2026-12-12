@@ -3,7 +3,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
-/** settings.json (PascalCase, shared with the WPF app). Only the fields the UI edits are typed. */
+/** settings.json (PascalCase, the format existing user data already uses). Only the fields the UI edits are typed. */
 export interface Settings {
   OutputDirectory: string | null;
   RecognitionLanguage: string;

@@ -1,15 +1,13 @@
 # KikuCaption 用户指南（Windows 11）
 
-面向普通用户的安装、使用与卸载说明。本指南按当前界面编写，Rust 版与 C# 版的操作相同；两者的差异会单独注明。
-技术细节见其余 `docs/`。
+面向普通用户的安装、使用与卸载说明，按当前界面编写。技术细节见其余 `docs/`。
 
 ## 1. 安装
 
-1. 把发布包解压到一个**用户可写目录**（如桌面或文档下的文件夹）。**不要**放在 `C:\Program Files`，否则默认的会议输出目录无法写入。
-   - Rust 版：`KikuCaption-<版本>-full-rust-x86_64-pc-windows-gnu.zip`。`KikuCaption.exe` 旁必须保留 `WebView2Loader.dll`；
-     界面使用 Windows 11 自带的 WebView2，无需另装。
-   - C# 版：`KikuCaption-<版本>-win-x64.zip`（自包含 .NET）。
-2. 不需要安装 Python：语音识别程序 `tools\kiku-worker`（whisper.cpp）已内置。
+1. 把发布包 `KikuCaption-<版本>-full-rust-x86_64-pc-windows-gnu.zip` 解压到一个**用户可写目录**（如桌面或文档下的文件夹）。
+   **不要**放在 `C:\Program Files`，否则默认的会议输出目录无法写入。`KikuCaption.exe` 旁必须保留 `WebView2Loader.dll`；
+   界面使用 Windows 11 自带的 WebView2，无需另装。
+2. 语音识别程序 `tools\kiku-worker`（whisper.cpp）已内置，无需另装。
 3. FFmpeg 已放在 `tools\ffmpeg`；若使用不含 FFmpeg 的包，请在设置中指定 FFmpeg 路径。FFmpeg 为 **GPL v3**，分发义务见
    `THIRD_PARTY_NOTICES.md`。
 
@@ -60,8 +58,8 @@
 
 - 查看当前音频输出设备与麦克风列表；选择麦克风后点「开始测试」可看到实时音量。
 - **系统音频捕获**：把电脑正在播放的声音录成 16 kHz 单声道 WAV，保存在输出目录的 `_audio_tests` 文件夹，用于排查录音问题。
-- **本地语音识别**：用实时识别引擎识别一个 WAV 文件，列出带时间的结果。Rust 版可输入文件路径、把 WAV 拖进窗口，
-  或使用刚录的文件；C# 版通过文件选择对话框选择。
+- **本地语音识别**：用实时识别引擎识别一个 WAV 文件，列出带时间的结果。可输入文件路径、把 WAV 拖进窗口，
+  或使用刚录的文件。
 - 下方列出可录制的窗口。
 
 ## 7. 设置
@@ -123,7 +121,7 @@ session.json                                 # 会话信息
 | 「未找到 FFmpeg」 | 确认 `tools\ffmpeg` 完整，或在设置中指定 FFmpeg |
 | 翻译「认证失败」 | 重新保存正确的 API Key，并检查认证模式 |
 | 翻译「限流 / 服务不可用」 | 会自动重试；原文与录屏不受影响 |
-| Rust 版无法启动 | 确认 `WebView2Loader.dll` 在 exe 旁；上次异常退出后无法启动时，结束残留的 `msedgewebview2.exe` 后重试 |
+| 程序无法启动 | 确认 `WebView2Loader.dll` 在 exe 旁；上次异常退出后无法启动时，结束残留的 `msedgewebview2.exe` 后重试 |
 
 ## 14. 完整卸载
 
@@ -133,6 +131,6 @@ session.json                                 # 会话信息
 - API 密钥（DPAPI 密文）：`%LOCALAPPDATA%\KikuCaption\secrets\`
 - 用户设置与词典：`%LOCALAPPDATA%\KikuCaption\settings.json`、`dictionaries.json`
 - 日志：`<程序目录>\logs\`
-- Rust 版界面缓存：`%LOCALAPPDATA%\com.linye.kikucaption\`
+- 界面缓存：`%LOCALAPPDATA%\com.linye.kikucaption\`
 
 以上均为用户数据，请自行确认后删除。

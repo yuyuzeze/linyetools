@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the Rust speech worker (rust/crates/kiku-worker) and installs it into tools/kiku-worker,
-# which publish.ps1 bundles and the app prefers over the Python worker.
+# which publish-rust.ps1 bundles.
 #
 # Run inside an MSYS2 **UCRT64** shell:
 #   pacman -S --needed mingw-w64-ucrt-x86_64-rust mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake \
