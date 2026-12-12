@@ -29,6 +29,8 @@ pub struct Live {
     pub session_id: Uuid,
     /// Read by the caption task for every final line; the home-page toggle flips it live.
     pub translate: Arc<AtomicBool>,
+    /// Run the post-meeting correction when this meeting stops (fixed at start).
+    auto_correct: bool,
 }
 
 /// Per-meeting choices from the start dialog; persisted so the next meeting starts the same way.
@@ -74,6 +76,8 @@ pub async fn start(state: &AppState, app: &AppHandle, options: Option<StartOptio
     if !state.machine.can_start() {
         return Err("已有会议在进行。".into());
     }
+    // The live pipeline needs the CPU and speech worker more than a background correction does.
+    crate::correction::cancel(state);
     if let Some(options) = options {
         let mut settings = state.settings();
         options.apply(&mut settings);
@@ -187,6 +191,7 @@ async fn bring_up(
         events,
         session_id,
         translate,
+        auto_correct: caps.post_meeting_correction_enabled,
     })
 }
 
@@ -299,6 +304,10 @@ pub async fn stop(state: &AppState, app: &AppHandle) -> Result<(), String> {
         state.storage.stop_session(now_local());
         if let Ok(Some(stored)) = state.store.get_session(live.session_id) {
             let _ = app.emit("meeting", MeetingView::from_stored(&stored, false));
+            let has_recording = stored.session.recording_path.as_deref().is_some_and(|p| std::path::Path::new(p).is_file());
+            if live.auto_correct && has_recording {
+                crate::correction::spawn(app, live.session_id);
+            }
         }
     } else {
         state.storage.stop_session(now_local());

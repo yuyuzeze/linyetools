@@ -175,6 +175,14 @@ export interface SummaryStats {
   summaryPath: string;
 }
 
+export interface WavStatus {
+  capturing: boolean;
+  path: string | null;
+  seconds: number;
+  elapsedMs: number;
+  error: string;
+}
+
 export interface StartOptions {
   recognitionLanguage?: string;
   translationEnabled?: boolean;
@@ -210,6 +218,13 @@ export const api = {
   summaryGenerate: (sessionId: string, meetingType: string, language: string, versioned: boolean) =>
     invoke<string>("summary_generate", { sessionId, meetingType, language, versioned }),
   correct: (sessionId: string) => invoke<string>("correct_meeting", { sessionId }),
+  correctionRunning: () => invoke<string | null>("correction_running"),
+  cancelCorrection: () => invoke<void>("cancel_correction"),
+  wavStart: () => invoke<WavStatus>("wav_capture_start"),
+  wavStatus: () => invoke<WavStatus>("wav_capture_status"),
+  wavStop: () => invoke<WavStatus>("wav_capture_stop"),
+  recognizeWav: (path: string, language: string) =>
+    invoke<Array<{ startMs: number; endMs: number; text: string }>>("recognize_wav", { path, language }),
 
   environment: () => invoke<{ checks: DependencyCheck[]; overall: string }>("environment"),
   modelStatus: () => invoke<ModelStatus[]>("model_status"),
@@ -247,7 +262,7 @@ export interface Events {
   "overlay-visible": boolean;
   "model-progress": { which: string; progress: InstallProgress };
   "summary-progress": string;
-  correction: { sessionId: string; state: "running" | "done" | "failed" };
+  correction: { sessionId: string; state: "running" | "done" | "failed" | "cancelled"; error: string };
   "playback-open": string;
 }
 

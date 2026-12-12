@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod audio_tools;
 mod commands;
+mod correction;
 mod host;
 mod i18n;
 mod logging;
@@ -41,6 +43,13 @@ fn main() {
         })
         .on_window_event(|window, event| {
             if window.label() != "main" {
+                return;
+            }
+            if let WindowEvent::Resized(_) = event {
+                // Minimizing hides to the tray when MinimizeToTray is on (the tray restores it).
+                if window.is_minimized().unwrap_or(false) && window.state::<AppState>().settings().minimize_to_tray {
+                    let _ = window.hide();
+                }
                 return;
             }
             if let WindowEvent::CloseRequested { api, .. } = event {
@@ -97,12 +106,19 @@ fn main() {
             commands::summary_stats,
             commands::summary_generate,
             commands::correct_meeting,
+            commands::correction_running,
+            commands::cancel_correction,
+            commands::wav_capture_start,
+            commands::wav_capture_status,
+            commands::wav_capture_stop,
+            commands::recognize_wav,
         ])
         .build(tauri::generate_context!())
         .expect("failed to build KikuCaption")
         .run(|app, event| {
             if let RunEvent::ExitRequested { api, .. } = event {
                 let state = app.state::<AppState>();
+                correction::cancel(&state);
                 if host::live_session_id(&state).is_some() {
                     // Finish the meeting (recording, exports) before the process ends.
                     api.prevent_exit();
@@ -129,6 +145,7 @@ fn build_tray(app: &tauri::AppHandle, lang: &str) -> tauri::Result<()> {
             "show" => {
                 if let Some(window) = app.get_webview_window("main") {
                     let _ = window.show();
+                    let _ = window.unminimize();
                     let _ = window.set_focus();
                 }
             }
@@ -165,6 +182,7 @@ fn build_tray(app: &tauri::AppHandle, lang: &str) -> tauri::Result<()> {
             let app = tray.app_handle();
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.show();
+                let _ = window.unminimize();
                 let _ = window.set_focus();
             }
         }

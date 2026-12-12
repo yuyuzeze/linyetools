@@ -11,7 +11,6 @@ use kiku_config::{DictionaryProfile, UserSettings};
 use kiku_core::diagnostics::overall_status;
 use kiku_core::{parse_id, SessionState};
 use kiku_recording::windows::enumerate_windows;
-use kiku_speech::whisper;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
@@ -459,7 +458,6 @@ pub(crate) fn open_playback(app: AppHandle, state: State<AppState>, session_id: 
 struct Target {
     session_id: Uuid,
     directory: PathBuf,
-    recording: Option<PathBuf>,
     language: String,
     date: kiku_core::time::Instant,
     state: SessionState,
@@ -473,7 +471,6 @@ fn target(state: &AppState, session_id: &str) -> Res<Target> {
     Ok(Target {
         session_id: sid,
         directory: PathBuf::from(&m.output_directory),
-        recording: m.recording_path.map(PathBuf::from).filter(|p| p.is_file()),
         language: m.recognition_language,
         date: m.started_at,
         state: if live { state.machine.state() } else { SessionState::Idle },
@@ -546,32 +543,39 @@ pub(crate) async fn summary_generate(
 
 #[tauri::command]
 pub(crate) async fn correct_meeting(app: AppHandle, state: State<'_, AppState>, session_id: String) -> Res<String> {
-    let t = target(&state, &session_id)?;
-    if t.state != SessionState::Idle {
-        return Err("会议结束后才能校正。".into());
-    }
-    let media = t.recording.ok_or("这次会议没有录屏文件。")?;
-    let model = whisper::resolve_model(Some(&state.model_directory), "medium").ok_or("本地 medium 模型未安装。")?;
-    let ffmpeg = kiku_recording::resolve(state.settings().ffmpeg_path.as_deref(), &state.base).ffmpeg.ok_or("未找到 FFmpeg。")?;
-    let mut recognizer = kiku_speech::whisper::WhisperRecognizer::new(kiku_speech::whisper::WhisperWorkerOptions {
-        worker_executable: state.worker_executable.clone(),
-        model_directory: Some(state.model_directory.clone()),
-        shutdown_timeout: std::time::Duration::from_secs(5),
-    });
-    let service = kiku_speech::PostMeetingCorrection::new(kiku_speech::FfmpegMeetingAudioExtractor { ffmpeg });
-    let request = kiku_speech::CorrectionRequest {
-        session_id: t.session_id,
-        media_path: media,
-        output_directory: t.directory,
-        language: t.language,
-        model_path: model,
-        base: kiku_speech::SpeechOptions::default(),
-    };
-    let _ = app.emit("correction", serde_json::json!({ "sessionId": session_id, "state": "running" }));
-    let result = service.run(&mut recognizer, &request, &CancellationToken::new()).await;
-    let _ = app.emit(
-        "correction",
-        serde_json::json!({ "sessionId": session_id, "state": if result.is_ok() { "done" } else { "failed" } }),
-    );
-    Ok(result.map_err(|e| e.to_string())?.json_path.display().to_string())
+    crate::correction::run(&state, &app, id(&session_id)?).await
+}
+
+#[tauri::command]
+pub(crate) fn correction_running(state: State<'_, AppState>) -> Option<String> {
+    crate::correction::running(&state).map(|id| id.to_string())
+}
+
+#[tauri::command]
+pub(crate) fn cancel_correction(state: State<'_, AppState>) {
+    crate::correction::cancel(&state);
+}
+
+#[tauri::command]
+pub(crate) fn wav_capture_start(state: State<'_, AppState>) -> Res<crate::audio_tools::WavStatus> {
+    crate::audio_tools::start(&state)
+}
+
+#[tauri::command]
+pub(crate) fn wav_capture_status(state: State<'_, AppState>) -> crate::audio_tools::WavStatus {
+    crate::audio_tools::status(&state)
+}
+
+#[tauri::command]
+pub(crate) fn wav_capture_stop(state: State<'_, AppState>) -> crate::audio_tools::WavStatus {
+    crate::audio_tools::stop(&state)
+}
+
+#[tauri::command]
+pub(crate) async fn recognize_wav(
+    state: State<'_, AppState>,
+    path: String,
+    language: String,
+) -> Res<Vec<crate::audio_tools::RecognizedLine>> {
+    crate::audio_tools::recognize(&state, &path, &language).await
 }

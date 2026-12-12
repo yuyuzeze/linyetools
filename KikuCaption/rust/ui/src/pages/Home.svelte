@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, clock, dateTime, errorText, on, type StartOptions } from "../api";
+  import { api, clock, dateTime, errorText, type StartOptions } from "../api";
   import { langName, t } from "../i18n.svelte";
   import { app, history, timeline } from "../store.svelte";
   import Timeline from "../components/Timeline.svelte";
@@ -14,7 +14,6 @@
   let blocked = $state<string[]>([]);
   let busy = $state(false);
   let now = $state(Date.now());
-  let correcting = $state<string | null>(null);
 
   const s = $derived(app.settings!);
   const meeting = $derived(timeline.meeting);
@@ -26,15 +25,7 @@
 
   onMount(() => {
     const timer = setInterval(() => (now = Date.now()), 1000);
-    const stop = on("correction", (c) => {
-      correcting = c.state === "running" ? c.sessionId : null;
-      if (c.state === "done") app.notify(t("Correction.Completed"));
-      if (c.state === "failed") app.notify(t("Correction.Failed"), "bad");
-    });
-    return () => {
-      clearInterval(timer);
-      stop();
-    };
+    return () => clearInterval(timer);
   });
 
   async function setLanguage(value: string) {
@@ -104,15 +95,9 @@
 
   async function correct() {
     if (!meeting) return;
-    try {
-      correcting = meeting.id;
-      app.notify(t("Correction.Running"));
-      await api.correct(meeting.id);
-    } catch (e) {
-      app.notify(`${t("Correction.Failed")} ${errorText(e)}`, "bad");
-    } finally {
-      correcting = null;
-    }
+    // Every outcome, failures included, arrives as a `correction` event (see store); the only
+    // other rejection is "already running", which the disabled button prevents.
+    api.correct(meeting.id).catch(() => {});
   }
 
   function stateLabel(state: string) {
@@ -187,7 +172,11 @@
               {/if}
               <button onclick={() => api.openPath(meeting.directory).catch(app.fail.bind(app))}>{t("Home.OpenFolder")}</button>
               {#if meeting.hasRecording}
-                <button disabled={correcting !== null} onclick={correct}>{correcting === meeting.id ? t("Correction.Running") : t("Home.Correct")}</button>
+                {#if app.correcting === meeting.id}
+                  <button onclick={() => api.cancelCorrection()} title={t("Common.Cancel")}>{t("Home.Correcting")} ✕</button>
+                {:else}
+                  <button disabled={app.correcting !== null} onclick={correct}>{t("Home.Correct")}</button>
+                {/if}
               {/if}
               <button class="danger" onclick={() => (confirmDelete = true)}>{t("History.Delete")}</button>
               <button class="ghost" title={t("Timeline.ClearDisplay")} onclick={() => timeline.clear()}>✕</button>

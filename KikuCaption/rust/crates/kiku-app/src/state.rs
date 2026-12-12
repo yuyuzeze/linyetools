@@ -52,6 +52,12 @@ pub struct AppState {
     pub translation_enabled_by_config: bool,
     /// Startup crash-recovery outcome shown once on the home page (empty when nothing happened).
     pub recovery: Mutex<String>,
+    /// The post-meeting correction in progress (one at a time).
+    pub correction: Mutex<Option<(uuid::Uuid, CancellationToken)>>,
+    /// Same factory and options the realtime pipeline uses (the audio page's WAV recognition).
+    pub recognizer_factory: RecognizerFactory,
+    pub speech_options: SpeechOptionsProvider,
+    pub wav_tool: Mutex<crate::audio_tools::WavTool>,
 }
 
 impl AppState {
@@ -135,7 +141,7 @@ impl AppState {
             tracing::warn!(error = %e, "subtitle timing fell back to defaults");
             progressive = ProgressiveCaptionOptions::default();
         }
-        let pipeline = RealtimeCaptionPipeline::new(factory, progressive, provider);
+        let pipeline = RealtimeCaptionPipeline::new(factory.clone(), progressive, provider.clone());
 
         let output = settings.output_directory.clone().unwrap_or_else(|| config.storage.output_directory.clone());
         let storage_options = StorageOptions {
@@ -222,6 +228,10 @@ impl AppState {
             exporter,
             translation_enabled_by_config: config.translation.enabled,
             recovery: Mutex::new(String::new()),
+            correction: Mutex::new(None),
+            recognizer_factory: factory,
+            speech_options: provider,
+            wav_tool: Mutex::new(Default::default()),
         })
     }
 }
