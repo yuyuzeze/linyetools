@@ -4,6 +4,10 @@ KikuCaption 是一款面向 Windows 11 的本地会议录制与实时字幕工�
 
 它可以同时录制屏幕、系统声音和麦克风，在本机使用 Whisper（whisper.cpp）生成日语或中文字幕，并可通过公司提供的 OpenAI 兼容 API 翻译字幕、整理会议要点。
 
+> **两个实现**：新的 **Rust 版**（Tauri 2 + Svelte，`rust/`）已完成与 C# 版的功能对齐，主程序约 11 MB、发布包 zip 约 14 MB；
+> 原 **C#/WPF 版**（`src/`）暂时保留作对照。两个版本共用同一份设置、API Key、词典、会议数据库与会议文件，可以交替使用。
+> Rust 版的开发说明见 [`docs/Rust.md`](docs/Rust.md)。
+
 ## 主要功能
 
 - 录制整个屏幕或指定窗口，保存为 MP4。
@@ -24,6 +28,7 @@ KikuCaption 是一款面向 Windows 11 的本地会议录制与实时字幕工�
 
 - Windows 11 x64
 - 建议 16 GB 内存
+- Rust 版使用系统自带的 Microsoft Edge WebView2 Runtime（Windows 11 已内置）；C# 版为自包含 .NET，均无需另装运行时
 - 不需要安装 Python：语音识别程序 `kiku-worker.exe`（whisper.cpp）已内置在 `tools\kiku-worker`
 - 无独立显卡也可以运行；默认使用 CPU（AVX2）
 - 实时模型：Whisper `small`（`ggml-small-q8_0.bin`，约 264 MB）
@@ -33,11 +38,13 @@ KikuCaption 是一款面向 Windows 11 的本地会议录制与实时字幕工�
 
 ## 安装发布版
 
-1. 解压 `KikuCaption-<版本>-win-x64.zip` 到桌面、文档等当前用户可写目录。
+1. 解压发布包到桌面、文档等当前用户可写目录：
+   - Rust 版：`KikuCaption-<版本>-full-rust-x86_64-pc-windows-gnu.zip`（`KikuCaption.exe` 旁必须有 `WebView2Loader.dll`）
+   - C# 版：`KikuCaption-<版本>-win-x64.zip`
 2. 启动 `KikuCaption.exe`，等待自动环境检查完成。
 3. 打开“环境”页，在“语音识别模型”中点击下载 Whisper small（如需会后校正，再下载 medium）。下载后会校验 SHA-256 并试加载一次。
 
-`.NET` 已包含在自包含发布版内，不需要另外安装 SDK。FFmpeg 随正式发布包放在 `tools\ffmpeg`；若使用自行构建的包，则需要在设置中指定 FFmpeg。
+C# 版的 `.NET` 已包含在自包含发布版内，不需要另外安装 SDK。FFmpeg 随正式发布包放在 `tools\ffmpeg`；若使用自行构建的包，则需要在设置中指定 FFmpeg。
 
 ## 模型目录
 
@@ -78,7 +85,7 @@ models\whisper-cpp
 ## 历史、搜索与回放
 
 - 首页左侧显示历史会议，选择后可加载其完整字幕。
-- 点击“回放”在应用内打开 MP4；点击字幕可跳到对应时间。
+- 点击“回放”在回放窗口中打开 MP4；点击字幕可跳到对应时间，可调整播放速度。
 - 使用“搜索”查找原文或译文，并跳转到相应字幕和回放位置。
 - 若字幕与视频存在固定偏移，可在回放窗口调整字幕时间偏移。
 - 删除会议前会显示确认框；确认后会删除数据库记录以及该会议的整个输出文件夹，此操作不可撤销。
@@ -87,7 +94,8 @@ models\whisper-cpp
 
 实时字幕优先保证及时显示。对于语速较快或连续讲话的会议，可在停止后使用 `medium/int8` 对完整录音重新识别，生成校正版字幕。
 
-- 可在设置中选择是否停止后自动校正。
+- 可在设置中选择是否停止后自动校正；也可在首页对已结束的会议手动生成。
+- 校正进行时首页显示“校正中… ✕”，点击可取消；开始新会议或退出程序时也会取消正在进行的校正。
 - 校正运行在本机，耗时高于实时识别。
 - 校正失败不会删除实时字幕或录屏。
 - 使用前请确认 `medium` 模型已经完整下载到程序配置的模型缓存目录。
@@ -126,6 +134,11 @@ Meetings\<日期时间_会话ID>\
 
 ## 常见问题
 
+### Rust 版无法启动
+
+确认 `KikuCaption.exe` 与 `WebView2Loader.dll` 在同一目录。若上次异常退出后无法再次启动，在任务管理器中结束残留的
+`msedgewebview2.exe`（命令行含 `com.linye.kikucaption`）后重试；极少数精简系统需要安装 Microsoft Edge WebView2 Runtime。
+
 ### 环境检查提示语音识别程序缺失
 
 `tools\kiku-worker` 文件夹不完整。请重新解压完整的发布包（需要 `kiku-worker.exe` 以及同目录的 3 个 DLL）。
@@ -154,6 +167,25 @@ Meetings\<日期时间_会话ID>\
 - 请遵守所在公司的会议录制、转录和数据处理政策。
 
 ## 从源码构建
+
+### Rust 版
+
+需要 Windows 11、Node.js 和 MSYS2 UCRT64（`mingw-w64-ucrt-x86_64-rust`、`gcc`、`cmake`、`ninja`、`clang`）。Cargo 通过
+`scripts/cargo-ucrt.sh` 调用，可在 Git Bash 或 PowerShell 中运行：
+
+```bash
+cd rust/ui && npm install && npm run build && cd ../..
+scripts/cargo-ucrt.sh build --release -p kiku-app       # rust/target/release/KikuCaption.exe
+scripts/cargo-ucrt.sh test --workspace --exclude kiku-asr --exclude kiku-worker
+```
+
+```powershell
+.\scripts\publish-rust.ps1          # 生成 Rust 版发布目录、zip 与 SHA-256
+```
+
+测试、识别程序（kiku-asr/kiku-worker）的单独编译方法与目录结构见 [`docs/Rust.md`](docs/Rust.md)。
+
+### C# 版
 
 开发环境需要 .NET 10 SDK、Windows 11，以及 MSYS2 UCRT64（编译 Rust 语音识别程序，需要 `mingw-w64-ucrt-x86_64-rust`、`cmake`、`ninja`、`clang`）：
 
@@ -187,8 +219,9 @@ $env:KIKU_REALMODEL = "1"; $env:KIKU_REAL_MODEL_TESTS = "1"; dotnet test KikuCap
 ## 文档
 
 - [`docs/UserGuide.md`](docs/UserGuide.md)：详细用户操作说明
+- [`docs/Rust.md`](docs/Rust.md)：Rust 版（Tauri 2 + Svelte）结构、构建、测试与发布
 - [`docs/Delivery.md`](docs/Delivery.md)：发布与交付说明
-- [`docs/Architecture.md`](docs/Architecture.md)：技术架构
+- [`docs/Architecture.md`](docs/Architecture.md)：C# 版技术架构
 - [`docs/Protocol.md`](docs/Protocol.md)：C# 与语音识别程序（Rust worker）的协议
 - [`docs/Verification.md`](docs/Verification.md)：测试和人工验证记录
 - [`docs/README.development-history.md`](docs/README.development-history.md)：旧版开发记录备份

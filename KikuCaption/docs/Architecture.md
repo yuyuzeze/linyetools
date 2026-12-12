@@ -1,6 +1,10 @@
-# KikuCaption 架构说明
+# KikuCaption 架构说明（C#/WPF 版）
 
-本文件随里程碑推进增量更新。当前反映 **Milestone 0** 的骨架。
+> 本文描述 C#/WPF 版（`src/`）。新的 Rust 版（Tauri 2 + Svelte，`rust/`）的 crate 划分、运行时结构、前端与命令/事件
+> 见 [Rust.md](Rust.md)。两者的数据格式（SQLite、导出文件、settings.json、词典、DPAPI 密钥）和识别 worker 协议
+> （[Protocol.md](Protocol.md)）相同。
+
+本文件随里程碑推进增量更新。
 
 ## 项目与依赖方向
 
