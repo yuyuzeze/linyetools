@@ -25,19 +25,17 @@ pub fn delete_session(store: &TranscriptStore, options: &StorageOptions, session
         quarantine = Some(q);
     }
     if let Err(e) = store.delete_session(session_id) {
-        if let Some(q) = &quarantine {
-            if q.is_dir() && !original.exists() {
+        if let Some(q) = &quarantine
+            && q.is_dir() && !original.exists() {
                 let _ = std::fs::rename(q, &original);
             }
-        }
         return Err(e);
     }
-    if let Some(q) = quarantine {
-        if let Err(e) = std::fs::remove_dir_all(&q) {
+    if let Some(q) = quarantine
+        && let Err(e) = std::fs::remove_dir_all(&q) {
             // The meeting is gone from history; the hidden folder is retried on a later run.
             tracing::warn!(error = %e, "session rows deleted but quarantined files need cleanup");
         }
-    }
     Ok(())
 }
 

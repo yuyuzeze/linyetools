@@ -222,7 +222,7 @@ impl TranscriptStore {
     pub fn get_session(&self, id: Uuid) -> Result<Option<StoredSession>> {
         self.with(|c| {
             let sql = format!("SELECT {SESSION_COLUMNS} FROM MeetingSession WHERE Id = ?1");
-            Ok(c.query_row(&sql, [id_n(&id)], read_session).optional()?.transpose()?)
+            c.query_row(&sql, [id_n(&id)], read_session).optional()?.transpose()
         })
     }
 
@@ -343,7 +343,7 @@ impl TranscriptStore {
                 "SELECT {JOB_COLUMNS} FROM TranslationJob
                  WHERE SegmentId = ?1 AND State IN ('Pending','InProgress','RetryScheduled') LIMIT 1"
             );
-            Ok(c.query_row(&sql, [id_n(&segment_id)], read_job).optional()?.transpose()?)
+            c.query_row(&sql, [id_n(&segment_id)], read_job).optional()?.transpose()
         })
     }
 

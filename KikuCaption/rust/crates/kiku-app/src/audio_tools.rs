@@ -166,3 +166,18 @@ pub async fn recognize(state: &AppState, path: &str, language: &str) -> Result<V
         .map(|u| RecognizedLine { start_ms: u.start.as_millis() as u64, end_ms: u.end.as_millis() as u64, text: u.text.trim().to_string() })
         .collect())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn idle_tool_reports_nothing_and_stop_is_harmless() {
+        let mut tool = WavTool::default();
+        assert!(tool.finish().is_ok());
+        let status = tool.status();
+        assert!(!status.capturing && status.path.is_none() && status.error.is_empty());
+        let json = serde_json::to_value(&status).unwrap();
+        assert!(json.get("elapsedMs").is_some());
+    }
+}

@@ -126,3 +126,121 @@ pub fn timeline_segments(stored: &[StoredSegment]) -> Vec<SegmentView> {
     rows.sort_by_key(|s| s.sequence_number);
     rows.into_iter().map(SegmentView::from).collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kiku_core::time::now_local;
+    use kiku_core::{MeetingSession, TranscriptSegment, TranslationErrorCode, TranslationJobState};
+    use std::time::Duration;
+    use uuid::Uuid;
+
+    fn segment(seq: i64, status: TranscriptStatus, translation: Option<&str>) -> StoredSegment {
+        StoredSegment {
+            segment: TranscriptSegment {
+                id: Uuid::new_v4(),
+                session_id: Uuid::nil(),
+                start: Duration::from_millis(1_500),
+                end: Duration::from_millis(3_250),
+                language: "ja".into(),
+                text: format!("line {seq}"),
+                translation: translation.map(str::to_string),
+                status,
+                confidence: None,
+                created_at: now_local(),
+            },
+            sequence_number: seq,
+        }
+    }
+
+    fn session(dir: &str, recording: Option<&str>) -> StoredSession {
+        StoredSession {
+            session: MeetingSession {
+                id: Uuid::new_v4(),
+                started_at: now_local(),
+                ended_at: None,
+                recognition_language: "ja".into(),
+                output_directory: dir.into(),
+                recording_path: recording.map(str::to_string),
+                translation_enabled: None,
+                translation_source: None,
+                translation_target: Some("zh".into()),
+                translation_model: None,
+            },
+            state: "Completed".into(),
+            segment_count: 3,
+        }
+    }
+
+    #[test]
+    fn segment_translation_state_follows_status_and_text() {
+        assert_eq!(SegmentView::from(&segment(1, TranscriptStatus::Translated, Some("译文"))).translation_state, "translated");
+        // Translated without text (a legacy row) shows nothing rather than an empty translation.
+        assert_eq!(SegmentView::from(&segment(1, TranscriptStatus::Translated, Some("  "))).translation_state, "none");
+        assert_eq!(SegmentView::from(&segment(1, TranscriptStatus::TranslationFailed, None)).translation_state, "failed");
+        assert_eq!(SegmentView::from(&segment(1, TranscriptStatus::Final, None)).translation_state, "none");
+    }
+
+    #[test]
+    fn segment_view_uses_milliseconds_and_n_format_ids() {
+        let stored = segment(7, TranscriptStatus::Final, None);
+        let view = SegmentView::from(&stored);
+        assert_eq!((view.start_ms, view.end_ms, view.sequence), (1_500, 3_250, 7));
+        assert_eq!(view.id.len(), 32);
+        assert!(!view.id.contains('-'));
+    }
+
+    #[test]
+    fn timeline_drops_partials_and_sorts_by_sequence() {
+        let rows = vec![
+            segment(3, TranscriptStatus::Final, None),
+            segment(1, TranscriptStatus::Final, None),
+            segment(2, TranscriptStatus::Partial, None),
+        ];
+        let seqs: Vec<i64> = timeline_segments(&rows).iter().map(|s| s.sequence).collect();
+        assert_eq!(seqs, vec![1, 3]);
+    }
+
+    #[test]
+    fn meeting_view_reports_only_existing_recordings() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().display().to_string();
+        let file = dir.path().join("meeting.mp4");
+        std::fs::write(&file, b"x").unwrap();
+
+        let with = MeetingView::from_stored(&session(&root, Some(&file.display().to_string())), false);
+        assert!(with.has_recording);
+        let missing = MeetingView::from_stored(&session(&root, Some(&dir.path().join("gone.mp4").display().to_string())), false);
+        assert!(!missing.has_recording);
+        let blank = MeetingView::from_stored(&session(&root, Some("  ")), true);
+        assert!(!blank.has_recording && blank.recording_path.is_none() && blank.is_live);
+        assert!(!with.summary_exists);
+        assert!(with.summary_path.starts_with(&root));
+        assert_eq!(with.translation_target.as_deref(), Some("zh"));
+    }
+
+    #[test]
+    fn views_serialize_in_camel_case() {
+        let outcome = TranslationOutcome {
+            segment_id: Uuid::new_v4(),
+            state: TranslationJobState::Succeeded,
+            translation: Some("你好".into()),
+            error: TranslationErrorCode::None,
+        };
+        let json = serde_json::to_value(TranslationView::from(&outcome)).unwrap();
+        assert_eq!(json["state"], "Succeeded");
+        assert_eq!(json["error"], "None");
+        assert_eq!(json["segmentId"].as_str().unwrap().len(), 32);
+        let caption = serde_json::to_value(CaptionView {
+            kind: "final",
+            text: "t".into(),
+            segment_id: None,
+            start_ms: 0,
+            end_ms: 1,
+            created_at: None,
+            translating: true,
+        })
+        .unwrap();
+        assert!(caption.get("startMs").is_some() && caption.get("segmentId").is_some());
+    }
+}

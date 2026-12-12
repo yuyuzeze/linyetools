@@ -375,3 +375,39 @@ pub fn set_live_translation(state: &AppState, enabled: bool) -> Result<(), Strin
 pub fn live_session_id(state: &AppState) -> Option<Uuid> {
     state.live.lock().unwrap_or_else(|p| p.into_inner()).as_ref().map(|l| l.session_id)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kiku_config::UserSettings;
+
+    fn options(json: &str) -> StartOptions {
+        serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn start_options_override_only_what_the_dialog_sent() {
+        let mut s = UserSettings { recognition_language: "ja".into(), record_system_audio: true, ..UserSettings::default() };
+        s.microphone_device_id = Some("mic-1".into());
+        options(r#"{"recognitionLanguage":"zh","translationEnabled":true}"#).apply(&mut s);
+        assert_eq!(s.recognition_language, "zh");
+        assert!(s.translation_enabled);
+        assert!(s.record_system_audio);
+        assert_eq!(s.microphone_device_id.as_deref(), Some("mic-1"));
+    }
+
+    #[test]
+    fn blank_values_do_not_clear_the_language_or_keep_stale_targets() {
+        let mut s = UserSettings { recognition_language: "ja".into(), ..UserSettings::default() };
+        s.capture_target = Some("old window".into());
+        s.microphone_device_id = Some("mic-1".into());
+        options(r#"{"recognitionLanguage":" ","captureType":"screen","captureTarget":"","recordMicrophone":true,"microphoneDeviceId":""}"#)
+            .apply(&mut s);
+        assert_eq!(s.recognition_language, "ja");
+        assert_eq!(s.capture_type, "screen");
+        assert_eq!(s.capture_target, None);
+        assert!(s.record_microphone);
+        // An empty id means "default device".
+        assert_eq!(s.microphone_device_id, None);
+    }
+}

@@ -32,6 +32,9 @@ tokio = { workspace = true, features = ["rt", "sync", "macros", "time", "fs"] }
 tokio-util.workspace = true
 uuid.workspace = true
 
+[dev-dependencies]
+tempfile.workspace = true
+
 [features]
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]

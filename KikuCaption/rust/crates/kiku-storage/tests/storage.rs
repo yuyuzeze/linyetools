@@ -233,7 +233,7 @@ fn recent_sessions_are_newest_first_and_limited() {
     let store = TranscriptStore::new(tmp.path().join("db.sqlite"));
     for i in 0..3 {
         let mut s = session(tmp.path(), "ja");
-        s.started_at = s.started_at + chrono::Duration::minutes(i);
+        s.started_at += chrono::Duration::minutes(i);
         store.create_session(&s).unwrap();
     }
     let recent = store.get_recent_sessions(2).unwrap();

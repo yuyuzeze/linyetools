@@ -244,11 +244,10 @@ fn export_loop(shared: &Shared) {
             (shared.sink)(RecorderEvent::DiskLow);
         }
         let quiet = shared.last_write.lock().unwrap().elapsed() >= Duration::from_millis(shared.options.export_debounce_ms);
-        if quiet && shared.dirty.swap(false, Ordering::AcqRel) {
-            if let Err(e) = shared.exporter.export(&shared.store, shared.session_id, &shared.output_directory) {
+        if quiet && shared.dirty.swap(false, Ordering::AcqRel)
+            && let Err(e) = shared.exporter.export(&shared.store, shared.session_id, &shared.output_directory) {
                 tracing::error!(error = %e, "failed to export session files");
                 fail(shared, e.to_string());
             }
-        }
     }
 }

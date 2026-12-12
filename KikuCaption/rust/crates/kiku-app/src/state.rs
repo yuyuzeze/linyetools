@@ -292,3 +292,36 @@ impl AppState {
         *self.recovery.lock().unwrap_or_else(|p| p.into_inner()) = message;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn user_settings_reach_the_live_api_settings() {
+        let mut api = ApiSettings { model: "gpt-x".into(), target_language: "zh".into(), ..ApiSettings::default() };
+        let s = UserSettings {
+            translation_enabled: false,
+            translation_model: "  ".into(),
+            translation_api_version: "2025-01-01".into(),
+            translation_auth_mode: "ApiKeyHeader".into(),
+            translation_header_name: "api-key".into(),
+            translation_timeout_seconds: 42,
+            translation_max_retries: 1,
+            translation_target_language: "en".into(),
+            ..UserSettings::default()
+        };
+        apply_user_settings(&mut api, &s, false);
+        assert!(!api.enabled);
+        assert_eq!(api.model, "gpt-x", "a blank model keeps the configured one");
+        assert_eq!(api.api_version, "2025-01-01");
+        assert_eq!(api.auth_mode, AuthMode::ApiKeyHeader);
+        assert_eq!(api.header_name, "api-key");
+        assert_eq!((api.timeout_seconds, api.max_retries), (42, 1));
+        assert_eq!(api.target_language, "en");
+
+        // appsettings.json can force translation on regardless of the user toggle.
+        apply_user_settings(&mut api, &s, true);
+        assert!(api.enabled);
+    }
+}
