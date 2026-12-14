@@ -547,6 +547,7 @@ fn read_segment(r: &Row) -> RowResult<StoredSegment> {
                 translation: r.get(7)?,
                 status: status.parse().map_err(|_| StorageError::corrupt(format!("bad status {status:?}")))?,
                 confidence: r.get(9)?,
+                speaker: None,
                 created_at: created?,
             },
             sequence_number: r.get(2)?,

@@ -227,6 +227,7 @@ fn spawn_events(
                         translation: None,
                         status: TranscriptStatus::Final,
                         confidence: None,
+                        speaker: None,
                         created_at: now_local(),
                     };
                     let saved = storage.record_final(segment.clone());

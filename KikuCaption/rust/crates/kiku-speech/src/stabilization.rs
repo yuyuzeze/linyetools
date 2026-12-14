@@ -309,6 +309,7 @@ impl TranscriptStabilizer {
                 translation: None,
                 status: TranscriptStatus::Final,
                 confidence: None,
+                speaker: None,
                 created_at: now_utc(),
             });
         }

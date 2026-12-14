@@ -4,6 +4,7 @@
 //! realtime caption pipeline.
 
 pub mod correction;
+pub mod engines;
 pub mod options;
 pub mod pipeline;
 pub mod prewarm;
@@ -16,6 +17,7 @@ pub mod whisper;
 use async_trait::async_trait;
 use kiku_core::TranscriptUpdate;
 
+pub use engines::{i16_to_f32, OfflineTranscriber, SegmentTranscriber, SpeakerEmbedder, SpeechSegment, TranscribeContext, VadFactory, VoiceActivityDetector};
 pub use correction::{CorrectionError, CorrectionRequest, CorrectionResult, FfmpegMeetingAudioExtractor, MeetingAudioExtractor, PostMeetingCorrection};
 pub use options::{ModelPurpose, SpeechEngine, SpeechOptions, SpeechOptionsProvider};
 pub use pipeline::{CaptionEvent, CaptionMetrics, CaptionPipelineState, RealtimeCaptionPipeline};

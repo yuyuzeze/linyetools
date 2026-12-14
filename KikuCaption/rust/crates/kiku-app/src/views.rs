@@ -147,6 +147,7 @@ mod tests {
                 translation: translation.map(str::to_string),
                 status,
                 confidence: None,
+                speaker: None,
                 created_at: now_local(),
             },
             sequence_number: seq,

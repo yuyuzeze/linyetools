@@ -66,6 +66,7 @@ fn segment(f: &Fixture, text: &str) -> TranscriptSegment {
         translation: None,
         status: TranscriptStatus::Final,
         confidence: None,
+        speaker: None,
         created_at: now_local(),
     };
     f.store.upsert_segment(&s).unwrap();

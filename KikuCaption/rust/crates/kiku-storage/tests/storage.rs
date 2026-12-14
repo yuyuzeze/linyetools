@@ -44,6 +44,7 @@ fn final_seg(session_id: Uuid, text: &str, start: f64, end: f64) -> TranscriptSe
         translation: None,
         status: TranscriptStatus::Final,
         confidence: Some(0.9),
+        speaker: None,
         created_at: now_local(),
     }
 }

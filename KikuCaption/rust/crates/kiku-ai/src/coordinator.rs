@@ -100,6 +100,7 @@ mod tests {
                 translation: Some("译文".into()),
                 status,
                 confidence: None,
+                speaker: None,
                 created_at: now_utc(),
             },
         }

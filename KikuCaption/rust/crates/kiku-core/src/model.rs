@@ -116,6 +116,8 @@ pub struct TranscriptSegment {
     pub translation: Option<String>,
     pub status: TranscriptStatus,
     pub confidence: Option<f64>,
+    /// Speaker label from local voiceprint clustering ("S1", "S2", ...); `None` when unknown.
+    pub speaker: Option<String>,
     pub created_at: Instant,
 }
 
