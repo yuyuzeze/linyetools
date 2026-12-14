@@ -19,12 +19,12 @@
 
 ## Schema 版本
 
-`PRAGMA user_version`；当前 `SCHEMA_VERSION = 4`。
+`PRAGMA user_version`；当前 `SCHEMA_VERSION = 5`。
 
-- `user_version==0`：创建全部表并置为 4。
-- `1..3`：按顺序执行**显式事务迁移**，每步成功后递增版本；失败回滚并报 `migration_failed`，**保留旧数据、不静默重建**。
-- `==4`：直接使用。
-- `>4`：拒绝打开（`schema_newer`），避免破坏更新版本的数据。
+- `user_version==0`：创建全部表并置为 5。
+- `1..4`：按顺序执行**显式事务迁移**，每步成功后递增版本；失败回滚并报 `migration_failed`，**保留旧数据、不静默重建**。
+- `==5`：直接使用。
+- `>5`：拒绝打开（`schema_newer`），避免破坏更新版本的数据。
 - 文件损坏/非数据库：`db_init_failed`，不静默重建。
 
 | 迁移 | 内容 |
@@ -32,6 +32,7 @@
 | v1 → v2 | `TranslationJob` 加 `NextAttemptAt`、`LastErrorCode`；建活动唯一索引 `IX_TranslationJob_ActiveSegment` |
 | v2 → v3 | `TranslationJob` 加 `SourceLanguage`、`TargetLanguage`、`PromptVersion`；`MeetingSession` 加 `TranslationEnabled/Source/Target` |
 | v3 → v4 | `TranslationJob` 加 `Model`；`MeetingSession` 加 `TranslationModel` |
+| v4 → v5 | `TranscriptSegment` 加 `Speaker TEXT NULL`（本机声纹聚类的 `S1`、`S2`…；旧行保持 NULL） |
 
 ## 表结构
 
@@ -39,7 +40,8 @@
 `TranslationEnabled`, `TranslationSource`, `TranslationTarget`, `TranslationModel`, `CreatedAt`, `UpdatedAt`。
 
 `TranscriptSegment`：`Id(PK)`, `SessionId(FK)`, `SequenceNumber`, `StartTicks`, `EndTicks`, `Language`, `Text`,
-`Translation`, `Status`, `Confidence`, `CreatedAt`, `UpdatedAt`；唯一索引 `(SessionId, SequenceNumber)`。
+`Translation`, `Status`, `Confidence`, `CreatedAt`, `UpdatedAt`, `Speaker`；唯一索引 `(SessionId, SequenceNumber)`。
+`Speaker` 可空，只存 `S1` 这类标签，不存声纹向量。
 
 `TranslationJob`：`Id(PK)`, `SessionId(FK)`, `SegmentId(FK)`, `State`, `AttemptCount`, `NextAttemptAt`, `LastErrorCode`,
 `LastError`, `SourceLanguage`, `TargetLanguage`, `PromptVersion`, `Model`, `CreatedAt`, `UpdatedAt`。
@@ -69,10 +71,10 @@ ISO-8601 存储（`kiku-core/src/time.rs`）。
 ## 文件格式
 
 - `transcript.json`（UTF-8，缩进）：数组，元素含 `id, sessionId, sequenceNumber, start, end, language, text, translation,
-  status, confidence, createdAt`；`start/end` 为秒（double，整数值写作 `3` 而非 `3.0`）；按 `sequenceNumber` 排序；
+  status, confidence, createdAt`；有说话人时另加 `speaker`（没有则省略该字段，旧文件保持原样）；`start/end` 为秒（double，整数值写作 `3` 而非 `3.0`）；按 `sequenceNumber` 排序；
   原子写（临时文件 + 替换）。
-- `transcript.txt`（UTF-8）：每行 `"[HH:mm:ss] 原文"`，仅 final、无 partial、无重复。
-- `transcript.srt`（UTF-8）：序号从 1 递增，时间 `HH:mm:ss,fff`，`Start ≤ End`（倒置则夹紧），保留中日文/换行，跳过空字幕。
+- `transcript.txt`（UTF-8）：每行 `"[HH:mm:ss] 原文"`，有说话人时为 `"[HH:mm:ss] [S1] 原文"`；仅 final、无 partial、无重复。
+- `transcript.srt`（UTF-8）：序号从 1 递增，时间 `HH:mm:ss,fff`，有说话人时正文为 `S1: 原文`；`Start ≤ End`（倒置则夹紧），保留中日文/换行，跳过空字幕。译文 SRT 不加重说话人前缀。
 - `session.json`（UTF-8）：`sessionId, startedAt, endedAt, recognitionLanguage, state, outputDirectory, recordingPath,
   segmentCount, appVersion, dataFormatVersion(=1)`（`recordingPath` 为 `meeting.mp4` 路径，未录屏时为空）。
 

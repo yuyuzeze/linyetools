@@ -19,19 +19,14 @@ KikuCaption 使用以下第三方组件。各组件版权归其作者所有，�
 
 完整依赖见 [`rust/Cargo.lock`](rust/Cargo.lock) 与 [`rust/ui/package-lock.json`](rust/ui/package-lock.json)。
 
-## 语音识别程序（`tools/kiku-worker`，Rust + whisper.cpp，随包发布）
+## 语音识别运行库（`tools/sherpa-onnx`，随包发布，运行时加载，不静态链接）
 
 | 组件 | 版本 | 许可证 |
 |---|---|---|
-| whisper.cpp / ggml（静态链接进 `kiku-worker.exe`） | 1.8.3（随 whisper-rs-sys 0.15.0） | MIT |
-| whisper-rs / whisper-rs-sys | 0.16.0 / 0.15.0 | Unlicense |
-| serde / serde_json | 1.0.230 / 1.0.157 | MIT OR Apache-2.0 |
-| base64 | 0.22.1 | MIT OR Apache-2.0 |
-| thiserror | 2.0.21 | MIT OR Apache-2.0 |
-| `libstdc++-6.dll`、`libgcc_s_seh-1.dll`（MSYS2 UCRT64 GCC 运行库） | 随构建环境 | GPL v3 + **GCC Runtime Library Exception**（允许随任意许可证的程序分发） |
-| `libwinpthread-1.dll`（mingw-w64 winpthreads） | 随构建环境 | MIT / BSD-3-Clause |
+| sherpa-onnx C API（`sherpa-onnx-c-api.dll`，k2-fsa/sherpa-onnx v2.0.4 的 Windows x64 shared MT 构建） | 2.0.4 | Apache-2.0 |
+| ONNX Runtime（`onnxruntime.dll`，随上述 sherpa-onnx 构建发布） | 随 sherpa-onnx 2.0.4 | MIT |
 
-完整依赖与版本见 [`rust/Cargo.lock`](rust/Cargo.lock)；构建方式见 `scripts/build-kiku-worker.sh`。
+来源与校验见 `scripts/fetch-sherpa-onnx.sh`。sherpa-onnx v2.0.4 的 `LICENSE` 为 Apache-2.0；ONNX Runtime 仓库许可证为 MIT。Windows 这一构建使用静态 CRT，不附带 Visual C++ 运行库。主程序仍可能带上 MSYS2 UCRT64 的 `libstdc++-6.dll`、`libgcc_s_seh-1.dll`（GPL v3 + GCC Runtime Library Exception）和 `libwinpthread-1.dll`（MIT / BSD-3-Clause），视 Tauri 构建而定。
 
 ## 录屏用 FFmpeg（独立可执行文件）
 
@@ -43,13 +38,15 @@ KikuCaption 使用以下第三方组件。各组件版权归其作者所有，�
 
 版本、SHA 与来源见 [`docs/FFmpeg.md`](docs/FFmpeg.md)。二进制不提交 Git；由发布脚本从 `tools/ffmpeg` 打包或由用户配置路径。
 
-## Whisper 模型
+## 语音识别模型（不随包发布，在「环境」页按需下载）
 
-| 组件 | 许可证 |
-|---|---|
-| Whisper `small` / `medium` GGML 权重（`ggml-*-q8_0.bin`，源自 OpenAI Whisper，来自 huggingface.co/ggerganov/whisper.cpp） | MIT（OpenAI Whisper 模型权重与代码） |
+| 组件 | 许可证 | 核对来源 |
+|---|---|---|
+| Parakeet TDT-CTC 0.6B 日语 int8（`nvidia/parakeet-tdt_ctc-0.6b-ja`，k2-fsa 导出的 CTC 分支 `model.int8.onnx` + `tokens.txt`） | CC-BY-4.0 | Hugging Face 模型卡 `license: cc-by-4.0` |
+| Silero VAD（`silero_vad.onnx`） | MIT | github.com/snakers4/silero-vad `LICENSE` |
+| 3D-Speaker CAM++（`3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx`） | Apache-2.0 | github.com/modelscope/3D-Speaker `LICENSE` |
 
-模型不随包发布，用户在「环境」页按需下载；下载后按固定的 SHA-256 与文件大小校验（见 [`docs/UserGuide.md`](docs/UserGuide.md)）。
+下载后按固定的 SHA-256 与文件大小校验（见 [`docs/UserGuide.md`](docs/UserGuide.md)）。Parakeet 权重使用须遵守 CC-BY-4.0（保留署名）。
 
 ## FFmpeg 与分发义务（务必阅读）
 

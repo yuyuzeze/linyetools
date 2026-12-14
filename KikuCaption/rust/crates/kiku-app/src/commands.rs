@@ -4,9 +4,9 @@ use crate::host::{self, StartOptions};
 use crate::state::AppState;
 use crate::views::{timeline_segments, MeetingView, SegmentView};
 use kiku_ai::summary::{self, MeetingType, SummaryOptions};
-use kiku_ai::{can_generate, SummaryContext, TranslationRequest, Translator};
+use kiku_ai::{can_generate, ApiSegmentTranscriber, SummaryContext, TranslationRequest, Translator};
 use kiku_audio::devices::{capture_devices, default_output};
-use kiku_components::{check_environment, EnvironmentFacts, InstallProgress, ModelCatalogEntry};
+use kiku_components::{check_environment, EnvironmentFacts, InstallProgress};
 use kiku_config::{DictionaryProfile, UserSettings};
 use kiku_core::diagnostics::overall_status;
 use kiku_core::{parse_id, SessionState};
@@ -184,7 +184,13 @@ pub(crate) async fn test_translation(state: State<'_, AppState>) -> Res<String> 
     let text = if source == "ja" { "本日の会議を始めます。" } else { "今天的会议现在开始。" };
     let keys: std::sync::Arc<dyn kiku_ai::KeySource> = state.secrets.clone();
     let client = kiku_ai::ChatClient::new(state.api.clone(), keys);
-    let request = TranslationRequest { text: text.into(), source_language: source, target_language: target, model, prompt_version: 1 };
+    let request = TranslationRequest {
+        text: text.into(),
+        source_language: source.clone(),
+        target_language: target.clone(),
+        model,
+        prompt_version: kiku_ai::prompt_version_for(&source, &target),
+    };
     client.translate(&request).await.map_err(|e| e.code.as_str().to_string())
 }
 
@@ -206,6 +212,93 @@ pub(crate) fn clear_api_key(state: State<AppState>) -> Res<()> {
     state.secrets.delete_api_key().map_err(|e| e.to_string())
 }
 
+// ---- speech recognition API (separate secret and model from translation) ----------------------
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AsrApiConfig {
+    endpoint: String,
+    model: String,
+    auth_mode: String,
+    header_name: String,
+    proxy: String,
+    timeout_seconds: i32,
+    max_retries: i32,
+    max_concurrency: i32,
+    #[serde(default)]
+    has_key: bool,
+}
+
+#[tauri::command]
+pub(crate) fn asr_api_config(state: State<AppState>) -> AsrApiConfig {
+    let s = state.settings();
+    AsrApiConfig {
+        endpoint: state.asr_endpoint(),
+        model: s.asr_api_model.clone(),
+        auth_mode: s.asr_api_auth_mode.clone(),
+        header_name: s.asr_api_header_name.clone(),
+        proxy: s.asr_api_proxy.clone(),
+        timeout_seconds: s.asr_api_timeout_seconds,
+        max_retries: s.asr_api_max_retries,
+        max_concurrency: s.asr_api_max_concurrency,
+        has_key: state.secrets.has_asr_api_key(),
+    }
+}
+
+/// The endpoint is stored DPAPI-encrypted beside the key; the rest goes to settings.json.
+#[tauri::command]
+pub(crate) fn save_asr_api_config(state: State<AppState>, config: AsrApiConfig) -> Res<()> {
+    let endpoint = config.endpoint.trim().to_string();
+    if endpoint.is_empty() {
+        state.secrets.delete_asr_endpoint().map_err(|e| e.to_string())?;
+    } else {
+        if !endpoint.starts_with("https://") {
+            return Err("Endpoint 必须是 https:// 地址。".into());
+        }
+        state.secrets.save_asr_endpoint(&endpoint).map_err(|e| e.to_string())?;
+    }
+    let mut s = state.settings();
+    s.asr_api_model = config.model.trim().to_string();
+    s.asr_api_auth_mode = config.auth_mode;
+    s.asr_api_header_name = config.header_name.trim().to_string();
+    s.asr_api_proxy = config.proxy.trim().to_string();
+    s.asr_api_timeout_seconds = config.timeout_seconds.clamp(5, 600);
+    s.asr_api_max_retries = config.max_retries.clamp(0, 10);
+    s.asr_api_max_concurrency = config.max_concurrency.clamp(1, 8);
+    let problems = s.validate();
+    if !problems.is_empty() {
+        return Err(problems.join(" "));
+    }
+    state.store_settings(s)
+}
+
+/// Sends one second of a generated tone. Empty success is an empty string (the UI says the
+/// endpoint answered without text). Failures are the stable code (`Auth`, `Timeout`, …).
+#[tauri::command]
+pub(crate) async fn test_asr_api(state: State<'_, AppState>) -> Res<String> {
+    let settings = state.settings();
+    state.sync_asr_settings(&settings);
+    let transcriber = ApiSegmentTranscriber::new(state.asr.clone(), state.asr_keys());
+    match kiku_ai::test_asr_api(&transcriber, &settings.recognition_language).await {
+        Ok(report) if report.transcript_chars == 0 => Ok(String::new()),
+        Ok(report) => Ok(format!("{} 字，{} ms", report.transcript_chars, report.latency.as_millis())),
+        Err(e) => Err(e.code.as_str().to_string()),
+    }
+}
+
+#[tauri::command]
+pub(crate) fn save_asr_api_key(state: State<AppState>, key: String) -> Res<()> {
+    if key.trim().is_empty() {
+        return Err("未输入 API Key。".into());
+    }
+    state.secrets.save_asr_api_key(key.trim()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub(crate) fn clear_asr_api_key(state: State<AppState>) -> Res<()> {
+    state.secrets.delete_asr_api_key().map_err(|e| e.to_string())
+}
+
 // ---- environment and models ------------------------------------------------------------------
 
 #[derive(Serialize)]
@@ -215,21 +308,27 @@ pub(crate) struct EnvironmentView {
     overall: String,
 }
 
-/// Runs probes (FFmpeg `-version`, worker checks), so it runs off the UI thread.
+/// Runs probes (FFmpeg `-version`, sherpa runtime and model files), so it runs off the UI thread.
 #[tauri::command]
 pub(crate) async fn environment(state: State<'_, AppState>) -> Res<EnvironmentView> {
     let settings = state.settings();
+    let endpoint = state.asr_endpoint();
     let facts = EnvironmentFacts {
         base_dir: state.base.clone(),
         ffmpeg_configured: settings.ffmpeg_path.clone(),
         output_directory: state.storage_options.resolve_output_root(),
         database_path: state.storage_options.resolve_database_path(),
         minimum_free_gb: state.minimum_free_gb,
-        worker: state.worker_executable.clone(),
+        sherpa_runtime_dir: state.runtime_dir(),
         model_directory: Some(state.model_directory.clone()),
+        caption_mode: settings.caption_mode,
+        local_asr_model: settings.local_asr_model.clone(),
+        speaker_labels: settings.speaker_labels,
         speech_required: settings.enable_speech_recognition,
         has_output_device: default_output().is_some(),
         translation_ready: settings.translation_enabled && state.secrets.has_api_key(),
+        asr_api_ready: crate::state::asr_config_ok(&endpoint, &settings.asr_api_model)
+            && crate::state::asr_key_ok(&settings.asr_api_auth_mode, state.asr_key_stored_readable()),
     };
     tokio::task::spawn_blocking(move || {
         let checks = check_environment(&facts, true);
@@ -242,15 +341,11 @@ pub(crate) async fn environment(state: State<'_, AppState>) -> Res<EnvironmentVi
 
 #[tauri::command]
 pub(crate) fn model_status(state: State<AppState>) -> Vec<kiku_components::ModelInstallStatus> {
-    vec![state.coordinator.status(&ModelCatalogEntry::small()), state.coordinator.status(&ModelCatalogEntry::medium())]
+    state.coordinator.statuses()
 }
 
 #[tauri::command]
 pub(crate) async fn download_model(app: AppHandle, state: State<'_, AppState>, which: String) -> Res<()> {
-    let entry = match which.as_str() {
-        "medium" => ModelCatalogEntry::medium(),
-        _ => ModelCatalogEntry::small(),
-    };
     let cancel = CancellationToken::new();
     *state.download_cancel.lock().unwrap_or_else(|p| p.into_inner()) = cancel.clone();
     let app2 = app.clone();
@@ -258,7 +353,7 @@ pub(crate) async fn download_model(app: AppHandle, state: State<'_, AppState>, w
     let progress = move |p: InstallProgress| {
         let _ = app2.emit("model-progress", serde_json::json!({ "which": which2, "progress": p }));
     };
-    state.coordinator.install(&entry, &progress, &cancel).await.map_err(|e| format!("{}: {e}", e.code()))
+    state.coordinator.install_by_id(&which, &progress, &cancel).await.map_err(|e| format!("{}: {e}", e.code()))
 }
 
 #[tauri::command]

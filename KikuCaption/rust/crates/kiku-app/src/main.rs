@@ -6,6 +6,8 @@ mod correction;
 mod host;
 mod i18n;
 mod logging;
+#[cfg(test)]
+mod smoke;
 mod state;
 mod views;
 
@@ -81,6 +83,11 @@ fn main() {
             commands::key_status,
             commands::save_api_key,
             commands::clear_api_key,
+            commands::asr_api_config,
+            commands::save_asr_api_config,
+            commands::test_asr_api,
+            commands::save_asr_api_key,
+            commands::clear_asr_api_key,
             commands::environment,
             commands::model_status,
             commands::download_model,

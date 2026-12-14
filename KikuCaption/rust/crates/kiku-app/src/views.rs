@@ -18,6 +18,8 @@ pub struct CaptionView {
     pub created_at: Option<String>,
     /// A translation was queued for this line.
     pub translating: bool,
+    /// "S1", "S2", … when speaker labels are on.
+    pub speaker: Option<String>,
 }
 
 #[derive(Serialize, Clone)]
@@ -96,6 +98,8 @@ pub struct SegmentView {
     pub translation: Option<String>,
     /// `none`, `translated` or `failed` — what the timeline shows under the line.
     pub translation_state: &'static str,
+    /// "S1", "S2", … when the line has a speaker.
+    pub speaker: Option<String>,
 }
 
 impl From<&StoredSegment> for SegmentView {
@@ -116,6 +120,7 @@ impl From<&StoredSegment> for SegmentView {
             text: seg.text.clone(),
             translation: seg.translation.clone(),
             translation_state,
+            speaker: seg.speaker.clone(),
         }
     }
 }
@@ -240,8 +245,19 @@ mod tests {
             end_ms: 1,
             created_at: None,
             translating: true,
+            speaker: Some("S1".into()),
         })
         .unwrap();
         assert!(caption.get("startMs").is_some() && caption.get("segmentId").is_some());
+        assert_eq!(caption["speaker"], "S1");
+    }
+
+    #[test]
+    fn segment_view_keeps_the_speaker_label() {
+        let mut stored = segment(1, TranscriptStatus::Final, None);
+        stored.segment.speaker = Some("S2".into());
+        let view = SegmentView::from(&stored);
+        assert_eq!(view.speaker.as_deref(), Some("S2"));
+        assert_eq!(serde_json::to_value(&view).unwrap()["speaker"], "S2");
     }
 }

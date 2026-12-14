@@ -10,49 +10,50 @@
 |---|---:|
 | `KikuCaption.exe`（Tauri 2，前端已嵌入） | 10.86 MB |
 | `WebView2Loader.dll`（必需，与 exe 同目录） | 0.15 MB |
-| `tools/kiku-worker`（exe + 3 个 MinGW 运行库 DLL） | 5.41 MB |
+| `tools/sherpa-onnx`（`sherpa-onnx-c-api.dll` 5.0 MB + `onnxruntime.dll` 17.0 MB，2026-12-14 实测） | 22.0 MB |
 | `tools/ffmpeg`（ffmpeg + ffprobe，GPL） | 19.20 MB |
-| **发布目录合计** | **35.6 MB** |
-| **zip** | **14.08 MB** |
+| **发布目录合计** | 2026-12-12 含 kiku-worker 时为 35.6 MB。换成 `tools/sherpa-onnx` 后待重新打包填写 |
+| **zip** | 2026-12-12 为 14.08 MB。待重新打包填写 |
 
 - 包含：`KikuCaption.exe`、`WebView2Loader.dll`、`edition.txt`、`tools/`、`README.md`、`docs/UserGuide.md`、`docs/Delivery.md`、
   `THIRD_PARTY_NOTICES.md`、`licenses/`。
 - 不含：模型、`appsettings.json`（缺省使用内置默认值；需要时由管理员放到 exe 旁）、`settings.json`、`secrets/`、`Meetings/`、`logs/`、`*.pdb`。
 - 运行时依赖 Windows 11 自带的 WebView2 Runtime，无需另装运行时。
-- 未打包 `speech.exe`（speech.cpp 引擎）；默认引擎为 Whisper（kiku-worker）。
+- 识别运行库是 `tools/sherpa-onnx`（sherpa-onnx 2.0.4，进程内加载）。模型不随包发布。
 
 ## 发布方案：模型按需下载
 
 | 方案 | 说明 | 取舍 |
 |---|---|---|
-| **A（采用）** | 随包发布语音识别程序（`tools/kiku-worker`，约 5.4 MB），模型在「环境」页按需下载 | 包体小、开箱即用 |
-| B | 同时随包发布 Whisper 模型 | 完全离线开箱即用；包体增加 264 MB（small）/ 823 MB（medium） |
+| **A（采用）** | 随包发布 sherpa-onnx 运行库（`tools/sherpa-onnx`，约 22 MB），模型在「环境」页按需下载 | 包体小；下载模型后可离线做本地字幕 |
+| B | 同时随包发布 Parakeet / VAD / 说话人模型 | 完全离线开箱即用；包体增加约 653 MB |
 
 **采用 A 的理由**：模型较大且只有启用字幕的用户才需要，因此按需下载。
 
-## 静态硬盘占用（含 small 模型）
+## 静态硬盘占用（含本地模型）
 
 | 组成 | 实测 | PROJECT.md §14.1 预算 |
 |---|---:|---:|
-| 主程序（`KikuCaption.exe` + `WebView2Loader.dll`） | 11.0 MB | ≤ 0.5 GB |
-| 语音识别程序 `tools/kiku-worker` | 5.4 MB | — |
+| 主程序（`KikuCaption.exe` + `WebView2Loader.dll`） | 11.0 MB（2026-12-12） | ≤ 0.5 GB |
+| sherpa-onnx 运行库 `tools/sherpa-onnx` | 22.0 MB（2026-12-14） | ≤ 0.1 GB |
 | FFmpeg + ffprobe（精简静态构建，GPL） | 19.2 MB | ≤ 0.3 GB |
-| Whisper `small` 模型 `ggml-small-q8_0.bin`（按需下载） | 252 MB | ≤ 1.5 GB |
-| **合计** | **≈ 288 MB** | **< 10 GB ✓** |
+| Parakeet CTC int8（`model.int8.onnx` + `tokens.txt`，按需下载） | 625 MB | ≤ 1.5 GB |
+| Silero VAD `silero_vad.onnx`（按需下载） | 0.6 MB | 同上 |
+| 说话人模型 CAM++（按需下载） | 27.0 MB | 同上 |
+| **合计（主程序按上次发布估算 + 上述三项）** | **约 705 MB** | **< 10 GB ✓** |
 
 会议 MP4/字幕/日志属**用户数据**，不计入静态占用（PROJECT.md §12）。
 
 ## 依赖版本清单
 
-- 主程序与语音识别程序：见 [`rust/Cargo.lock`](../rust/Cargo.lock)（Tauri 2、whisper-rs 0.16.0 / whisper.cpp 1.8.3 等）
-  与 [`rust/ui/package-lock.json`](../rust/ui/package-lock.json)；许可证见 [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md)。
+- 主程序与 `kiku-cli`：见 [`rust/Cargo.lock`](../rust/Cargo.lock)（Tauri 2 等）与 [`rust/ui/package-lock.json`](../rust/ui/package-lock.json)。
+  sherpa-onnx 2.0.4 与 ONNX Runtime 以 DLL 随包发布，不进 Cargo 依赖。许可证见 [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md)。
 - FFmpeg：精简静态构建（GPL），版本/SHA/来源见 [FFmpeg.md](FFmpeg.md)。
 
 ## 离线运行
 
-- **模型不随包发布**（A）：在「环境」页点击下载 `small` 模型（约 264 MB），有进度显示，并按固定 SHA-256 + 文件大小校验、
-  由 whisper.cpp 试加载一次；之后**可离线使用、不重复下载**。也可手动把 `ggml-*.bin` 放入 `models/whisper-cpp`。
-- 翻译**关闭**时完全本地，不进行任何联网。
+- **模型不随包发布**（A）：在「环境」页下载 Parakeet（约 625 MB）、需要时再下载 Silero VAD 与说话人模型。有进度显示，并按固定 SHA-256 + 文件大小校验；之后**可离线使用、不重复下载**。也可按目录结构手动放入 `models/sherpa`。
+- 本地字幕模式且翻译**关闭**时完全本地，不进行任何联网。API 字幕模式会把语音片段发给已配置的接口。
 - 若未来改为随包发布模型（方案 B），需在**断网/隔离**环境执行真正的离线验证（启动→加载模型→识别本地
   中文 WAV→保存 SQLite/JSON/TXT/SRT→录制本地桌面与测试音→MP4→正常停止→无孤儿）。本环境**未执行**该断网验证 →
   标记**未验证**，步骤见 [Verification.md](Verification.md)。

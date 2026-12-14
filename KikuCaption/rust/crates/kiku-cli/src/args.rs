@@ -1,0 +1,293 @@
+//! Command-line shape. Environment variables are read in [`crate::config`], not by clap, so tests
+//! can supply them without touching the process environment (and so a key is never echoed by
+//! clap's env display).
+
+use clap::{Parser, Subcommand, ValueEnum};
+use std::path::PathBuf;
+
+use crate::config::{ApiOverride, PathFlags};
+
+#[derive(Parser)]
+#[command(
+    name = "kiku-cli",
+    version,
+    about = "本地转写 16 kHz WAV，或调用字幕用的 ASR / 翻译 API。密钥不会被打印。"
+)]
+pub struct Cli {
+    #[command(subcommand)]
+    pub command: Command,
+
+    /// sherpa-onnx 运行库目录（sherpa-onnx-c-api 与 onnxruntime）。
+    /// 默认 `<exe>/tools/sherpa-onnx`，该目录不存在时用 `./tools/sherpa-onnx`。
+    #[arg(long, global = true)]
+    runtime_dir: Option<PathBuf>,
+
+    /// 模型目录。默认 `<exe>/models/sherpa`。
+    #[arg(long, global = true)]
+    model_dir: Option<PathBuf>,
+
+    /// 本地 CTC 模型（覆盖模型目录中的 model.int8.onnx）。
+    #[arg(long, global = true)]
+    model: Option<PathBuf>,
+
+    /// CTC tokens.txt（覆盖模型目录中的同名文件）。
+    #[arg(long, global = true)]
+    tokens: Option<PathBuf>,
+
+    /// Silero VAD 模型（覆盖模型目录中的 silero_vad.onnx）。
+    #[arg(long, global = true)]
+    vad: Option<PathBuf>,
+
+    /// 说话人嵌入模型（覆盖模型目录中的 3D-Speaker CAM++ 文件）。
+    #[arg(long, global = true)]
+    speaker_model: Option<PathBuf>,
+
+    /// 读取桌面版的 settings.json 与 DPAPI 密钥（Windows）。参数和环境变量仍然优先。
+    #[arg(long, global = true)]
+    pub use_app_settings: bool,
+
+    /// ASR Endpoint。也可用环境变量 KIKU_ASR_ENDPOINT。
+    #[arg(long, global = true)]
+    asr_endpoint: Option<String>,
+
+    /// ASR 模型名。也可用环境变量 KIKU_ASR_MODEL。
+    #[arg(long, global = true)]
+    asr_model: Option<String>,
+
+    /// ASR API Key。请优先用环境变量 KIKU_ASR_API_KEY，避免出现在进程命令行中。不会被打印。
+    #[arg(long, global = true)]
+    asr_api_key: Option<String>,
+
+    /// ASR 认证：Bearer、ApiKeyHeader 或 None。也可用环境变量 KIKU_ASR_AUTH_MODE。
+    #[arg(long, global = true)]
+    asr_auth_mode: Option<String>,
+
+    /// 翻译 Endpoint。也可用环境变量 KIKU_TRANSLATION_ENDPOINT。
+    #[arg(long, global = true)]
+    translation_endpoint: Option<String>,
+
+    /// 翻译模型名。也可用环境变量 KIKU_TRANSLATION_MODEL。
+    #[arg(long, global = true)]
+    translation_model: Option<String>,
+
+    /// 翻译 API Key。请优先用环境变量 KIKU_TRANSLATION_API_KEY。不会被打印。
+    #[arg(long, global = true)]
+    translation_api_key: Option<String>,
+}
+
+#[derive(Subcommand)]
+pub enum Command {
+    /// 转写一个 16 kHz、单声道、signed 16-bit PCM WAV。
+    Transcribe {
+        /// WAV 路径。
+        wav: PathBuf,
+        /// `local`：本机 CTC。`api`：按 VAD 切段调用 ASR API。
+        #[arg(long, value_enum)]
+        mode: TranscribeMode,
+        /// 识别语言。默认 ja；`--use-app-settings` 时默认用设置里的识别语言。
+        #[arg(long)]
+        language: Option<String>,
+        /// 标说话人（S1、S2…）。与 `--no-speakers` 互斥，后出现的为准。
+        #[arg(long, action = clap::ArgAction::SetTrue, overrides_with = "no_speakers")]
+        speakers: bool,
+        /// 不标说话人。
+        #[arg(long, action = clap::ArgAction::SetTrue, overrides_with = "speakers")]
+        no_speakers: bool,
+        /// 输出格式，默认 txt。说话人写法与桌面版导出一致。
+        #[arg(long, value_enum, default_value = "txt")]
+        format: OutputFormat,
+        /// 写入文件。省略则写到标准输出。进度始终在标准错误。
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// 向 ASR API 发送 1 秒测试音，打印延迟与识别字数。不发送会议音频，不打印密钥。
+    TestApi {
+        /// 测试用的语言提示。默认 ja。
+        #[arg(long)]
+        language: Option<String>,
+    },
+    /// 翻译一句文本。走与桌面版相同的 Prompt（`prompt_version_for`）。
+    Translate {
+        /// 要翻译的文本。
+        #[arg(allow_hyphen_values = true)]
+        text: String,
+        /// 来源语言。默认 ja；`--use-app-settings` 且未指定时用设置里的识别语言。
+        #[arg(long)]
+        from: Option<String>,
+        /// 目标语言。默认 zh；`--use-app-settings` 且未指定时用设置里的翻译目标语言。
+        #[arg(long)]
+        to: Option<String>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum TranscribeMode {
+    Local,
+    Api,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum OutputFormat {
+    Txt,
+    Srt,
+    Json,
+}
+
+impl Cli {
+    pub(crate) fn path_flags(&self) -> PathFlags {
+        PathFlags {
+            runtime_dir: self.runtime_dir.clone(),
+            model_dir: self.model_dir.clone(),
+            model: self.model.clone(),
+            tokens: self.tokens.clone(),
+            vad: self.vad.clone(),
+            speaker_model: self.speaker_model.clone(),
+        }
+    }
+
+    pub(crate) fn asr_override(&self) -> ApiOverride {
+        ApiOverride {
+            endpoint: self.asr_endpoint.clone(),
+            model: self.asr_model.clone(),
+            api_key: self.asr_api_key.clone(),
+            auth_mode: self.asr_auth_mode.clone(),
+        }
+    }
+
+    pub(crate) fn translation_override(&self) -> ApiOverride {
+        ApiOverride {
+            endpoint: self.translation_endpoint.clone(),
+            model: self.translation_model.clone(),
+            api_key: self.translation_api_key.clone(),
+            auth_mode: None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(args: &[&str]) -> Cli {
+        Cli::try_parse_from(args).unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    #[test]
+    fn parses_transcribe_flags() {
+        let cli = parse(&[
+            "kiku-cli",
+            "--runtime-dir",
+            "rt",
+            "--model-dir",
+            "md",
+            "transcribe",
+            "clip.wav",
+            "--mode",
+            "local",
+            "--language",
+            "ja",
+            "--no-speakers",
+            "--format",
+            "srt",
+            "--out",
+            "out.srt",
+            "--model",
+            "m.onnx",
+            "--tokens",
+            "tokens.txt",
+            "--vad",
+            "vad.onnx",
+            "--speaker-model",
+            "spk.onnx",
+        ]);
+        let paths = cli.path_flags();
+        let Command::Transcribe {
+            wav,
+            mode,
+            language,
+            speakers,
+            no_speakers,
+            format,
+            out,
+        } = cli.command
+        else {
+            panic!("transcribe");
+        };
+        assert_eq!(wav, PathBuf::from("clip.wav"));
+        assert_eq!(mode, TranscribeMode::Local);
+        assert_eq!(language.as_deref(), Some("ja"));
+        assert!(!speakers && no_speakers);
+        assert_eq!(format, OutputFormat::Srt);
+        assert_eq!(out.unwrap(), PathBuf::from("out.srt"));
+        assert_eq!(paths.runtime_dir.unwrap(), PathBuf::from("rt"));
+        assert_eq!(paths.model_dir.unwrap(), PathBuf::from("md"));
+        assert_eq!(paths.model.unwrap(), PathBuf::from("m.onnx"));
+        assert_eq!(paths.tokens.unwrap(), PathBuf::from("tokens.txt"));
+        assert_eq!(paths.vad.unwrap(), PathBuf::from("vad.onnx"));
+        assert_eq!(paths.speaker_model.unwrap(), PathBuf::from("spk.onnx"));
+    }
+
+    #[test]
+    fn last_speaker_flag_wins_and_api_mode_parses() {
+        let cli = parse(&[
+            "kiku-cli",
+            "transcribe",
+            "a.wav",
+            "--mode",
+            "api",
+            "--no-speakers",
+            "--speakers",
+        ]);
+        let Command::Transcribe {
+            mode,
+            speakers,
+            no_speakers,
+            format,
+            ..
+        } = cli.command
+        else {
+            panic!("transcribe")
+        };
+        assert_eq!(mode, TranscribeMode::Api);
+        assert!(speakers && !no_speakers);
+        assert_eq!(format, OutputFormat::Txt);
+    }
+
+    #[test]
+    fn parses_test_api_and_translate() {
+        let cli = parse(&[
+            "kiku-cli",
+            "--use-app-settings",
+            "--asr-model",
+            "m",
+            "test-api",
+            "--language",
+            "zh",
+        ]);
+        assert!(cli.use_app_settings);
+        assert_eq!(cli.asr_override().model.as_deref(), Some("m"));
+        assert!(matches!(cli.command, Command::TestApi { language: Some(ref l) } if l == "zh"));
+
+        let cli = parse(&[
+            "kiku-cli",
+            "translate",
+            "こんにちは",
+            "--from",
+            "ja",
+            "--to",
+            "zh",
+        ]);
+        assert!(matches!(cli.command, Command::Translate { text, from, to }
+            if text == "こんにちは" && from.as_deref() == Some("ja") && to.as_deref() == Some("zh")));
+    }
+
+    #[test]
+    fn rejects_an_unknown_mode() {
+        let text =
+            match Cli::try_parse_from(["kiku-cli", "transcribe", "a.wav", "--mode", "whisper"]) {
+                Err(err) => err.to_string(),
+                Ok(_) => panic!("unknown mode was accepted"),
+            };
+        assert!(text.contains("local") && text.contains("api"), "{text}");
+    }
+}

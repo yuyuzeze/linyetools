@@ -1,13 +1,14 @@
 # 安全与密钥存储
 
-## 翻译 API Key（Windows DPAPI，CurrentUser）
+## 翻译 API Key 与语音识别 API 密钥（Windows DPAPI，CurrentUser）
 
 使用 **Windows DPAPI（当前用户范围）** 加密保存翻译 API Key（PROJECT.md 5.6），
 实现见 `rust/crates/kiku-config/src/secrets.rs`。
 
 - 明文密钥**从不落盘**；本地只保存 `CryptProtectData`（当前用户）的**密文**。
-- 密文位置：`%LOCALAPPDATA%\KikuCaption\secrets\translation.key`（当前用户目录，随用户 ACL）。
-- 混入固定应用 entropy，使密文只对本应用 + 当前 Windows 用户可解；旧版本保存的密钥无需重新输入。
+- 翻译密文：`%LOCALAPPDATA%\KikuCaption\secrets\translation.key` 与 `translation.endpoint`。Endpoint 也可能带凭据，所以同样加密。
+- 语音识别 API（LLM API 字幕模式）使用另一套文件和 entropy：`asr.key`、`asr.endpoint`。拷贝文件名并不能解密另一套密钥。
+- 混入固定应用 entropy，使密文只对本应用 + 当前 Windows 用户可解；旧版本保存的翻译密钥无需重新输入。
 - 写入用「临时文件 + 原子替换」，崩溃不会留下半写密钥。
 - 提供**保存 / 读取 / 删除 / 替换**；界面使用密码输入框，只显示「已配置 / 未配置」，**页面重开不回显真实密钥**。
 - **解密失败**（换用户 / 密文损坏）返回错误并**保留密文**（供重试或重新输入），**绝不静默删除**。
@@ -33,14 +34,17 @@
 
 ## 子进程
 
-- kiku-worker、speech.exe、FFmpeg 均以独立参数启动（不经 shell 拼接），无控制台窗口。
+- FFmpeg 以独立参数启动（不经 shell 拼接），无控制台窗口。
 - 子进程加入 kill-on-close Job Object，主程序退出或崩溃时一并结束。
 - 录屏音频经仅当前用户可访问的命名管道传给 FFmpeg。
+- sherpa-onnx 在进程内加载，不是子进程。
 
 ## 最少外发（PROJECT.md 13）
 
-只有 **final 原文**在启用翻译时逐条外发；会议要点只发送最终原文字幕。音频、PCM、partial、视频**不外发**。
-详见 [Translation.md](Translation.md)。
+- **本地 CTC 模式**：音频、PCM、声纹都不外发。启用翻译时只逐条发送 final 原文；会议要点只发送最终原文字幕。
+- **LLM API 模式**：每一段切好的语音会发给语音识别 API（与翻译不是同一个 Endpoint）。翻译和会议要点仍然只发送文字。
+- 声纹（说话人嵌入）在本机计算，只留在内存里，不写入 SQLite、导出文件以外的标签文本、日志，也不随 API 请求发送。导出和数据库里只有 `S1`、`S2` 这类标签。
+- partial、视频、API Key 不外发。详见 [Translation.md](Translation.md)。
 
 ## 密钥泄漏自查
 

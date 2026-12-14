@@ -6,9 +6,9 @@
 
 | 许可证 | 适用组件（示例） | 全文来源 |
 |---|---|---|
-| MIT | Tauri、tokio、rusqlite、wasapi、Svelte、whisper.cpp / ggml、serde、base64、thiserror、winpthreads、Whisper 模型 | https://opensource.org/license/mit |
-| Apache-2.0 | hound；多数 Rust crate 为 MIT OR Apache-2.0 双许可 | https://www.apache.org/licenses/LICENSE-2.0 |
-| Unlicense | whisper-rs、whisper-rs-sys | https://unlicense.org/ |
+| MIT | Tauri、tokio、rusqlite、wasapi、Svelte、serde、base64、thiserror、winpthreads、ONNX Runtime、Silero VAD | https://opensource.org/license/mit |
+| Apache-2.0 | hound、sherpa-onnx、3D-Speaker CAM++；多数 Rust crate 为 MIT OR Apache-2.0 双许可 | https://www.apache.org/licenses/LICENSE-2.0 |
+| CC-BY-4.0 | Parakeet TDT-CTC 0.6B 日语模型权重 | https://creativecommons.org/licenses/by/4.0/ |
 | BSD-3-Clause | `WebView2Loader.dll`（Microsoft Edge WebView2 SDK） | https://www.nuget.org/packages/Microsoft.Web.WebView2/ （包内 LICENSE.txt） |
 | GPL v3 + GCC Runtime Library Exception | libstdc++-6.dll、libgcc_s_seh-1.dll | https://www.gnu.org/licenses/gcc-exception-3.1.html |
 | GPL v3 | **FFmpeg（精简静态构建）** | https://www.gnu.org/licenses/gpl-3.0.txt |

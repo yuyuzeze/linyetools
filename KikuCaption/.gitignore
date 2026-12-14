@@ -23,10 +23,6 @@ secrets.json
 # Bundled tools: binaries are built or downloaded locally, only .gitkeep is committed.
 tools/ffmpeg/*
 !tools/ffmpeg/.gitkeep
-tools/speech/*
-!tools/speech/.gitkeep
-tools/kiku-worker/*
-!tools/kiku-worker/.gitkeep
 tools/sherpa-onnx/*
 !tools/sherpa-onnx/.gitkeep
 

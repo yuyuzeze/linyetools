@@ -1,17 +1,17 @@
 //! Audio page diagnostics: record system audio to a WAV file, and recognize a WAV file with the
-//! realtime engine. Neither touches the meeting pipeline.
+//! current caption mode (local CTC or the ASR API). Neither touches the meeting pipeline.
 
 use crate::state::AppState;
 use kiku_audio::capture::{Capture, Source};
 use kiku_audio::wav::{read_16k_mono, WavWriter};
 use kiku_core::time::now_local;
-use kiku_core::TranscriptUpdateKind;
-use kiku_speech::ModelPurpose;
+use kiku_speech::{transcribe_file_pcm, FileProgress};
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
+use tokio_util::sync::CancellationToken;
 
 const SAMPLE_RATE: f64 = 16_000.0;
 
@@ -134,36 +134,35 @@ pub struct RecognizedLine {
     start_ms: u64,
     end_ms: u64,
     text: String,
+    speaker: Option<String>,
 }
 
-/// Recognizes a 16 kHz mono 16-bit WAV with the realtime engine and model.
+/// Recognizes a WAV with the current caption mode (VAD, then local CTC or the ASR API).
 pub async fn recognize(state: &AppState, path: &str, language: &str) -> Result<Vec<RecognizedLine>, String> {
     let path = PathBuf::from(path.trim().trim_matches('"'));
     if !path.is_file() {
         return Err(format!("找不到文件：{}", path.display()));
     }
-    let pcm = tokio::task::spawn_blocking(move || read_16k_mono(&path))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())?;
+    let pcm = tokio::task::spawn_blocking(move || read_16k_mono(&path)).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
     if pcm.is_empty() {
         return Err("WAV 文件没有音频数据。".into());
     }
-    let options = state.speech_options.for_language(language, ModelPurpose::WavRecognition);
-    let mut recognizer = (state.recognizer_factory)(&options);
-    let result = async {
-        recognizer.initialize(&options).await.map_err(|e| e.to_string())?;
-        recognizer.recognize(&pcm).await.map_err(|e| e.to_string())
-    }
-    .await;
-    recognizer.shutdown().await;
-    let updates = result?;
-    let finals: Vec<_> = updates.iter().filter(|u| u.kind == TranscriptUpdateKind::FinalCandidate).collect();
-    let chosen = if finals.is_empty() { updates.iter().collect() } else { finals };
-    Ok(chosen
+    let job = state.prepare_file_job(language).await?;
+    let progress: FileProgress = Arc::new(|_| {});
+    let captions = transcribe_file_pcm(&pcm, job.engine.vad.clone(), job.engine.backend.clone(), job.engine.speakers.clone(), CancellationToken::new(), progress)
+        .await
+        .map_err(|e| e.message);
+    drop(job);
+    let captions = captions?;
+    Ok(captions
         .into_iter()
-        .filter(|u| !u.text.trim().is_empty())
-        .map(|u| RecognizedLine { start_ms: u.start.as_millis() as u64, end_ms: u.end.as_millis() as u64, text: u.text.trim().to_string() })
+        .filter(|c| !c.text.trim().is_empty())
+        .map(|c| RecognizedLine {
+            start_ms: c.start.as_millis() as u64,
+            end_ms: c.end.as_millis() as u64,
+            text: c.text.trim().to_string(),
+            speaker: c.speaker,
+        })
         .collect())
 }
 

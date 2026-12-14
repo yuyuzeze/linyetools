@@ -1,7 +1,8 @@
 ﻿<#
 .SYNOPSIS
   Builds a portable KikuCaption release from the Rust/Tauri app.
-  Produces a folder, a zip and a SHA-256. Whisper models are never bundled.
+  Produces a folder, a zip and a SHA-256. Speech models are never bundled
+  (they are downloaded in the app). The sherpa-onnx runtime DLLs are bundled.
 
 .PARAMETER Edition
   Full          — speech recognition defaults ON at first launch.
@@ -69,11 +70,29 @@ if (Test-Path (Join-Path $ffmpeg "ffmpeg.exe")) {
   Write-Host "FFmpeg not found under tools/ffmpeg — set FFmpegPath in settings."
 }
 
-$worker = Join-Path $repo "tools/kiku-worker"
-if (Test-Path (Join-Path $worker "kiku-worker.exe")) {
-  Copy-Item $worker (Join-Path $stage "tools/kiku-worker") -Recurse -Force
+$sherpa = Join-Path $repo "tools/sherpa-onnx"
+$sherpaStage = Join-Path $stage "tools/sherpa-onnx"
+$sherpaDlls = @("sherpa-onnx-c-api.dll", "onnxruntime.dll")
+$sherpaReady = $true
+foreach ($dll in $sherpaDlls) {
+  if (-not (Test-Path (Join-Path $sherpa $dll))) { $sherpaReady = $false }
+}
+if ($sherpaReady) {
+  New-Item -ItemType Directory -Force -Path $sherpaStage | Out-Null
+  foreach ($dll in $sherpaDlls) {
+    Copy-Item (Join-Path $sherpa $dll) $sherpaStage -Force
+  }
+  Get-ChildItem $sherpa -File -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -match '^(LICENSE|NOTICE|license|notice)' } |
+    Copy-Item -Destination $sherpaStage -Force
+  @(
+    "sherpa-onnx shared runtime (loaded at run time; models are downloaded in the app and are not in this package).",
+    "sherpa-onnx: Apache License 2.0 — https://github.com/k2-fsa/sherpa-onnx",
+    "ONNX Runtime (onnxruntime.dll): MIT License — https://github.com/microsoft/onnxruntime"
+  ) | Set-Content -Path (Join-Path $sherpaStage "LICENSE-NOTES.txt") -Encoding utf8
+  Write-Host "Bundled sherpa-onnx runtime (sherpa-onnx-c-api.dll, onnxruntime.dll)."
 } else {
-  Write-Warning "tools/kiku-worker not bundled — run scripts/build-kiku-worker.sh first."
+  Write-Warning "tools/sherpa-onnx is incomplete — run scripts/fetch-sherpa-onnx.sh first."
 }
 
 Copy-Item (Join-Path $repo "README.md") $stage -Force -ErrorAction SilentlyContinue
@@ -89,12 +108,12 @@ if ($recordingOnly) {
   $note = @"
 # 启用本地语音识别 / Enable local speech recognition / ローカル音声認識を有効にする
 
-本安装包默认只录屏录音（语音识别程序已内置，但不含 Whisper 模型）。要启用实时字幕：
-1. 打开“环境”页，下载 Whisper small（约 264 MB；会后校正再下载 medium）。
+本安装包默认只录屏录音（sherpa-onnx 运行库已内置，但不含识别模型）。要启用实时字幕：
+1. 打开“环境”页，下载本地识别模型（Parakeet CTC，约 625 MB）、VAD 与说话人模型。
 2. 在“设置”中勾选“启用本地语音识别”。
 
-This RecordingOnly build ships recording only. Download Whisper small on the Environment page,
-then enable local speech recognition in Settings.
+This RecordingOnly build ships recording only. Download the local recognition model on the
+Environment page, then enable speech recognition in Settings.
 "@
   Set-Content -Path (Join-Path $stage "ENABLE-SPEECH.md") -Value $note -Encoding utf8
 }
@@ -122,6 +141,8 @@ Write-Host "==== $Edition edition — measured sizes ===="
 Write-Host "Publish folder : $stage ($publishMb MB)"
 Write-Host "Zip            : $zip ($zipMb MB)"
 Write-Host "Zip SHA-256    : $sha"
-Write-Host "Whisper models : $modelMb MB (must be 0)"
-Write-Host "kiku-worker    : $(if (Test-Path (Join-Path $stage 'tools/kiku-worker/kiku-worker.exe')) { 'present' } else { 'MISSING' })"
+Write-Host "Models         : $modelMb MB (must be 0)"
+$capi = Join-Path $stage "tools/sherpa-onnx/sherpa-onnx-c-api.dll"
+$ort = Join-Path $stage "tools/sherpa-onnx/onnxruntime.dll"
+Write-Host "sherpa-onnx    : $(if ((Test-Path $capi) -and (Test-Path $ort)) { 'present' } else { 'MISSING' })"
 Write-Host "ffmpeg.exe     : $(if (Test-Path (Join-Path $stage 'tools/ffmpeg/ffmpeg.exe')) { 'present' } else { 'MISSING' })"

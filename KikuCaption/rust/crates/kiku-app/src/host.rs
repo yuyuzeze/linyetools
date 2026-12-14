@@ -3,6 +3,7 @@
 use crate::state::AppState;
 use kiku_audio::devices::default_output;
 use kiku_audio::mixer::{MixOptions, SessionMixer};
+use kiku_components::{SILERO_VAD, SPEAKER_CAMPPLUS};
 use kiku_core::time::now_local;
 use kiku_core::session::{evaluate_preflight, PreflightInputs, PreflightReport, SessionCapabilities};
 use kiku_core::{id_n, MeetingSession, SessionTranslationOptions, TranscriptSegment, TranscriptStatus};
@@ -23,7 +24,7 @@ use uuid::Uuid;
 
 pub struct Live {
     mixer: Option<SessionMixer>,
-    captions: Option<kiku_speech::pipeline::CaptionSession>,
+    captions: Option<kiku_speech::RunningCaptions>,
     recorder: Option<ScreenRecorder>,
     events: Option<JoinHandle<()>>,
     pub session_id: Uuid,
@@ -31,6 +32,8 @@ pub struct Live {
     pub translate: Arc<AtomicBool>,
     /// Run the post-meeting correction when this meeting stops (fixed at start).
     auto_correct: bool,
+    /// Keeps the meeting's models leased until stop finishes.
+    _speech: Option<crate::state::SpeechGuard>,
 }
 
 /// Per-meeting choices from the start dialog; persisted so the next meeting starts the same way.
@@ -76,7 +79,7 @@ pub async fn start(state: &AppState, app: &AppHandle, options: Option<StartOptio
     if !state.machine.can_start() {
         return Err("已有会议在进行。".into());
     }
-    // The live pipeline needs the CPU and speech worker more than a background correction does.
+    // The live pipeline needs the CPU more than a background correction does.
     crate::correction::cancel(state);
     if let Some(options) = options {
         let mut settings = state.settings();
@@ -93,7 +96,8 @@ pub async fn start(state: &AppState, app: &AppHandle, options: Option<StartOptio
     }
     let recording = report.recording_available;
     let speech = settings.enable_speech_recognition;
-    let caps = SessionCapabilities::compute(recording, speech, report.translation_available, settings.auto_correct_after_meeting);
+    let caps = SessionCapabilities::compute(recording, speech, report.translation_available, settings.auto_correct_after_meeting)
+        .with_speaker_labels(report.speaker_labels_available);
     if caps.produces_nothing() {
         state.machine.try_transition(kiku_core::SessionState::Idle);
         return Err("当前设置既不录制也不识别语音，无法开始会议。".into());
@@ -159,9 +163,12 @@ async fn bring_up(
     let mut captions = None;
     let mut recorder = None;
     let mut events = None;
+    let mut speech_guard = None;
     let translate = Arc::new(AtomicBool::new(caps.translation_enabled));
 
     if caps.speech_recognition_enabled {
+        speech_guard = Some(state.meeting_guard());
+        let engine = state.caption_engine().await?;
         let consumers = if caps.recording_enabled { 2 } else { 1 };
         let options = MixOptions {
             record_system_audio: settings.record_system_audio,
@@ -177,7 +184,7 @@ async fn bring_up(
             recorder = Some(start_recorder(&state.base, &settings, path, RecordingAudio::Mixed(rx)).await?);
         }
         let (tx, rx) = mpsc::unbounded_channel();
-        let session = state.pipeline.start(speech_rx, language, tx).await.map_err(|e| e.to_string())?;
+        let session = engine.start(speech_rx, language, tx).await.map_err(|e| e.to_string())?;
         captions = Some(session);
         events = Some(spawn_events(state, app.clone(), rx, session_id, language.to_string(), translate.clone()));
     } else if let Some(path) = recording_path.clone() {
@@ -192,6 +199,7 @@ async fn bring_up(
         session_id,
         translate,
         auto_correct: caps.post_meeting_correction_enabled,
+        _speech: speech_guard,
     })
 }
 
@@ -210,13 +218,23 @@ fn spawn_events(
         while let Some(event) = rx.recv().await {
             match event {
                 CaptionEvent::Partial { partial_text, stable_text } => {
+                    // API mode sends both empty: "someone is speaking / being transcribed", not text.
                     let text = if stable_text.is_empty() { partial_text } else { format!("{stable_text}{partial_text}") };
                     let _ = app.emit(
                         "caption",
-                        &CaptionView { kind: "partial", text, segment_id: None, start_ms: 0, end_ms: 0, created_at: None, translating: false },
+                        &CaptionView {
+                            kind: "partial",
+                            text,
+                            segment_id: None,
+                            start_ms: 0,
+                            end_ms: 0,
+                            created_at: None,
+                            translating: false,
+                            speaker: None,
+                        },
                     );
                 }
-                CaptionEvent::Final { text, start, end, .. } => {
+                CaptionEvent::Final { text, start, end, speaker, .. } => {
                     let segment = TranscriptSegment {
                         id: Uuid::new_v4(),
                         session_id,
@@ -227,7 +245,7 @@ fn spawn_events(
                         translation: None,
                         status: TranscriptStatus::Final,
                         confidence: None,
-                        speaker: None,
+                        speaker: speaker.clone(),
                         created_at: now_local(),
                     };
                     let saved = storage.record_final(segment.clone());
@@ -245,6 +263,7 @@ fn spawn_events(
                             end_ms: millis(end),
                             created_at: Some(kiku_core::time::to_iso(&segment.created_at)),
                             translating: false,
+                            speaker,
                         },
                     );
                     if saved.is_ok()
@@ -253,6 +272,17 @@ fn spawn_events(
                     {
                         queue.enqueue(&segment, &store_session);
                     }
+                }
+                CaptionEvent::SegmentFailed { start, end, code, message } => {
+                    // Non-fatal: the pipeline keeps going. `session-fault` is the toast channel.
+                    tracing::warn!(
+                        code = %code,
+                        start_ms = start.as_millis() as u64,
+                        end_ms = end.as_millis() as u64,
+                        %message,
+                        "caption segment failed"
+                    );
+                    let _ = app.emit("session-fault", format!("有一段语音识别失败（{code}），已跳过。"));
                 }
                 CaptionEvent::Faulted { message } => {
                     let _ = app.emit("session-fault", message);
@@ -270,7 +300,7 @@ fn translation_options(state: &AppState, language: &str, enabled: bool) -> Sessi
         target_language: api.target_language.clone(),
         enabled,
         model: api.model.clone(),
-        prompt_version: 1,
+        prompt_version: kiku_ai::prompt_version_for(language, &api.target_language),
     }
 }
 
@@ -303,15 +333,23 @@ pub async fn stop(state: &AppState, app: &AppHandle) -> Result<(), String> {
             let _ = tokio::task::spawn_blocking(move || recorder.stop()).await;
         }
         state.storage.stop_session(now_local());
+        let mut correcting = false;
         if let Ok(Some(stored)) = state.store.get_session(live.session_id) {
             let _ = app.emit("meeting", MeetingView::from_stored(&stored, false));
             let has_recording = stored.session.recording_path.as_deref().is_some_and(|p| std::path::Path::new(p).is_file());
-            if live.auto_correct && has_recording {
+            correcting = live.auto_correct && has_recording;
+            if correcting {
                 crate::correction::spawn(app, live.session_id);
             }
         }
+        drop(live);
+        // Correction is about to load the same model. Warm it again when that task ends.
+        if !correcting {
+            state.schedule_prewarm();
+        }
     } else {
         state.storage.stop_session(now_local());
+        state.schedule_prewarm();
     }
     state.machine.try_transition(kiku_core::SessionState::Completed);
     state.machine.try_transition(kiku_core::SessionState::Idle);
@@ -324,16 +362,21 @@ pub fn preflight(state: &AppState, settings: &kiku_config::UserSettings) -> Pref
     let ffmpeg = kiku_recording::resolve(settings.ffmpeg_path.as_deref(), &state.base);
     let window = settings.capture_type.eq_ignore_ascii_case("window");
     let target_ok = !window || settings.capture_target.as_deref().is_some_and(kiku_recording::windows::window_exists);
-    let worker_ok = state.worker_executable.as_ref().is_some_and(|p| p.is_file());
-    let model_ok = kiku_speech::whisper::resolve_model(Some(&state.model_directory), "small").is_some();
     let sqlite_ok = state.store.initialize().is_ok();
     let writable = std::fs::create_dir_all(&root).is_ok();
     let api = state.api.read().unwrap_or_else(|p| p.into_inner());
     let key_ok = state.secrets.has_api_key();
+    let asr_endpoint = state.asr_endpoint();
     evaluate_preflight(&PreflightInputs {
         speech_recognition_requested: settings.enable_speech_recognition,
-        speech_worker_ok: worker_ok,
-        model_ok,
+        caption_mode: settings.caption_mode,
+        sherpa_runtime_ok: state.runtime_present(),
+        local_model_ok: state.model_installed(&settings.local_asr_model),
+        vad_model_ok: state.model_installed(SILERO_VAD),
+        asr_api_config_ok: crate::state::asr_config_ok(&asr_endpoint, &settings.asr_api_model),
+        asr_api_key_readable: crate::state::asr_key_ok(&settings.asr_api_auth_mode, state.asr_key_stored_readable()),
+        speaker_labels_requested: settings.speaker_labels,
+        speaker_model_ok: state.model_installed(SPEAKER_CAMPPLUS),
         sqlite_ok,
         wasapi_device_ok: default_output().is_some(),
         output_writable: writable,

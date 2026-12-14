@@ -2,13 +2,13 @@
 
 > 文档状态：已确认的项目基线  
 > 目标平台：Windows 11  
-> 主技术栈：Rust（Tauri 2）、Svelte 5、whisper.cpp、FFmpeg  
+> 主技术栈：Rust（Tauri 2）、Svelte 5、sherpa-onnx、FFmpeg  
 > 目标硬件：Intel Core i5-1335 系列、16 GB RAM、无独立显卡  
 > 核心约束：应用及其运行依赖的总硬盘占用目标小于 10 GB
 
 ## 1. 项目概述
 
-KikuCaption 是一个主要面向 Microsoft Teams 会议的个人 Windows 桌面工具。名称中的“Kiku”取自日语“聞く（听）”，表达听取会议内容并生成字幕的核心用途。它在本机录制屏幕和系统声音，使用本地 Whisper（whisper.cpp）对日语或中文进行实时语音识别，以渐进方式显示字幕，并持续保存原始字幕。
+KikuCaption 是一个主要面向 Microsoft Teams 会议的个人 Windows 桌面工具。名称中的“Kiku”取自日语“聞く（听）”，表达听取会议内容并生成字幕的核心用途。它在本机录制屏幕和系统声音。实时字幕默认使用本机 Parakeet CTC（sherpa-onnx）做日语识别，以渐进方式显示并持续保存；也可以改为把语音片段发给多模态 LLM API。
 
 当识别语言为日语时，程序只把已经确认的 final 字幕文本发送给公司内部提供的 Azure OpenAI 兼容 API，翻译成中文。原始会议音频不因翻译功能上传到该 API。
 
@@ -19,7 +19,7 @@ KikuCaption 是一个主要面向 Microsoft Teams 会议的个人 Windows 桌面
 1. 在 Windows 11 上录制整个屏幕或指定窗口，主要目标是 Teams 会议画面。
 2. 捕获 Windows 系统输出声音，主要目标是用户实际听到的 Teams 会议声音。
 3. 将录制结果保存为带声音的 MP4 文件，并保持可接受的音画同步。
-4. 在无独立显卡的设备上，以 CPU 运行 Whisper `small` 量化模型。
+4. 在无独立显卡的设备上，以 CPU 运行 Parakeet CTC 0.6B int8（日语）。API 模式不在本机跑识别模型。
 5. 支持用户在会前明确选择日语 `ja` 或中文 `zh`；Auto 仅作为后续实验选项。
 6. 以 partial 和 final 两种状态显示渐进式实时字幕。
 7. 实时、增量地保存字幕，避免程序异常退出时丢失整场会议内容。
@@ -30,7 +30,7 @@ KikuCaption 是一个主要面向 Microsoft Teams 会议的个人 Windows 桌面
 
 ### 2.2 资源目标
 
-- 安装包、运行依赖、FFmpeg、Whisper 模型、程序文件等静态内容合计目标：小于 10 GB。
+- 安装包、运行依赖、FFmpeg、sherpa-onnx 运行库与模型、程序文件等静态内容合计目标：小于 10 GB。
 - “小于 10 GB”指应用及依赖的硬盘占用，不包括用户长期积累的会议 MP4、字幕、日志和导出文件。
 - 首选运行内存目标：小于 5 GB；硬限制：小于 10 GB。
 - 实时字幕端到端目标延迟：通常 1～3 秒。
@@ -39,7 +39,7 @@ KikuCaption 是一个主要面向 Microsoft Teams 会议的个人 Windows 桌面
 
 ## 3. 非目标（V1 不做）
 
-- 说话人分离或自动标注多人身份。
+- 把说话人识别成真实姓名或角色。中性标签（S1、S2…）由本机声纹聚类产生，可以关闭。
 - 同一语句内复杂的中日自动切换识别。
 - 云端账户、登录、多用户、权限系统或后台服务。
 - Teams 插件或 Teams Tenant 集成。
@@ -55,7 +55,7 @@ KikuCaption 是一个主要面向 Microsoft Teams 会议的个人 Windows 桌面
 1. **本地优先：** 音频采集、录制和语音识别均在本机完成。
 2. **最少外发：** 只有日语 final 字幕文本可发送给公司内部翻译 API；音频和 partial 字幕不发送。
 3. **管线解耦：** 使用有界通道和明确接口连接各模块，UI 不直接承担音频处理或识别算法。
-4. **故障隔离：** 翻译、录屏或 Whisper Worker 的单点失败不得导致已识别原文丢失。
+4. **故障隔离：** 翻译、录屏或识别的单点失败不得导致已识别原文丢失。
 5. **实时落盘：** final 字幕产生后立即持久化，不等会议结束再一次性保存。
 6. **可替换性：** 识别和翻译均通过接口抽象，未来可加入其他实现。
 7. **需求受控：** 实现者可提出优化建议，但未经用户确认不得修改本文件中的既定需求。
@@ -70,7 +70,7 @@ KikuCaption 是一个主要面向 Microsoft Teams 会议的个人 Windows 桌面
 - Tauri 2：窗口、托盘、前后端命令与事件；界面使用系统自带的 WebView2
 - Svelte 5 + TypeScript（Vite 构建，编译时嵌入 exe）：主窗口、字幕浮窗、回放窗口
 - `tokio`：异步运行时与有界通道
-- `serde` / `serde_json`：配置、JSON 导出与 JSON Lines 协议
+- `serde` / `serde_json`：配置与 JSON 导出
 - `tracing`：日志（按天滚动文件）
 - `reqwest`：翻译与会议要点 HTTP 客户端
 
@@ -97,14 +97,14 @@ Sample format: signed PCM int16 little-endian
 - 会议音频（系统声音 + 可选麦克风）经混音后，同一份 PCM 同时用于识别和录制。
 - 通过仅当前用户可访问的命名管道把 PCM 送入 FFmpeg，与视频实时复用为 MP4；实时字幕不受录屏影响。
 
-### 5.4 本地语音识别
+### 5.4 语音识别
 
-- 常驻识别程序 `kiku-worker.exe`（Rust + whisper.cpp，经 `whisper-rs`），随发布包提供，无需另装运行环境
-- 可选引擎：speech.cpp（`speech.exe`）
-- 默认模型：Whisper `small`（GGML，优先 `q8_0` 量化）；会后校正使用 `medium`
-- 设备：CPU
-- 模型在 Worker 启动时加载一次，整个会议期间常驻，不得按音频块重复加载
-- 模型按需下载，固定 SHA-256 校验
+- 进程内 sherpa-onnx 2.0.4（`kiku-sherpa`，运行时加载 `tools/sherpa-onnx`），不是独立子进程
+- 本地模式：Parakeet TDT-CTC 0.6B 日语 int8（`nemo_ctc`，greedy）。模型在会议开始时加载一次，会议期间常驻
+- API 模式：本机 Silero VAD 切段，每段一次 OpenAI 兼容 Chat Completions（`input_audio`），按段顺序出字幕
+- 说话人：本机 CAM++ 声纹，余弦相似度聚类为 S1、S2…；嵌入只在内存中，不落盘、不外发
+- 设备：CPU。模型按需下载，固定 SHA-256 校验
+- 会后校正与 WAV 识别走同一套引擎，不再使用单独的更大模型
 
 ### 5.5 数据存储
 
@@ -134,10 +134,10 @@ Windows / Teams 系统输出声音        麦克风（可选）
    识别管线（有界）                           PCM 命名管道
         │                                             │
         ▼                                             │
-   kiku-worker（whisper.cpp，常驻）                    │
+   字幕管线（本地 CTC 或分段 LLM API）              │
         │                                             │
         ▼                                             │
-   partial / candidate final                          │
+   partial / final（可带 S1、S2…）                     │
         │                                             │
         ▼                                             │
    稳定前缀 / Finalizer                                │
@@ -170,15 +170,16 @@ KikuCaption/
 │  │  ├─ kiku-config          # appsettings.json、settings.json、词典、DPAPI 密钥
 │  │  ├─ kiku-audio           # WASAPI 捕获、混音、电平、WAV
 │  │  ├─ kiku-recording       # FFmpeg 录屏与音画复用
-│  │  ├─ kiku-speech          # 识别客户端、Worker 协议、字幕稳定化、实时管线、会后校正
-│  │  ├─ kiku-ai              # 翻译队列、会议要点
+│  │  ├─ kiku-speech          # 两种字幕模式、字幕稳定化、说话人聚类、文件转写、会后校正
+│  │  ├─ kiku-sherpa          # sherpa-onnx：CTC、Silero VAD、说话人嵌入
+│  │  ├─ kiku-ai              # 翻译队列、会议要点、分段转写
 │  │  ├─ kiku-storage         # SQLite、导出、恢复、删除
 │  │  ├─ kiku-components      # 环境检查、模型下载
-│  │  ├─ kiku-asr / kiku-worker   # whisper.cpp 识别核心与常驻识别程序
+│  │  ├─ kiku-cli             # 命令行：转写、测试 ASR API、翻译
 │  │  └─ kiku-app             # Tauri 桌面程序（组合根）
 │  └─ ui/                     # Svelte 前端
-├─ scripts/                   # 构建、发布脚本
-├─ tools/                     # ffmpeg、kiku-worker、speech（构建产物，不入库）
+├─ scripts/                   # 构建、发布、fetch-sherpa-onnx.sh
+├─ tools/                     # ffmpeg、sherpa-onnx（构建/下载产物，不入库）
 ├─ licenses/
 └─ docs/
 ```
@@ -200,23 +201,9 @@ KikuCaption/
 
 录屏选项至少包含捕获类型（屏幕/窗口）、目标标识、输出路径、帧率、编码器偏好和是否包含会议音频。开始前必须探测 FFmpeg、编码器和目标窗口是否可用。
 
-### 8.3 语音识别与 Worker
+### 8.3 语音识别
 
-识别器接口提供初始化、识别一段音频和关闭；字幕稳定化独立于识别器，负责 partial/final 判定与停止时的 flush。
-
-主程序与 Worker 使用长期驻留进程，采用 stdin/stdout JSON Lines 控制协议（[`docs/Protocol.md`](docs/Protocol.md)）。`stdout` 只能输出协议消息，诊断信息写入 `stderr`。
-
-协议至少包含：
-
-- `initialize` / `ready`
-- `audio`
-- `partial`
-- `final_candidate`
-- `flush`
-- `error`
-- `shutdown`
-
-每条消息包含协议版本、会话 ID 和关联序号。音频消息必须限制最大大小，并验证 Base64/PCM 长度。Worker 崩溃时主程序应捕获退出状态和 `stderr`，保留已经落盘的数据，并允许有限次数重启。
+本地模式对当前一句做周期性整段重识别，稳定前缀与 final 判定在 `kiku-speech` 内完成，不经过外部进程。API 模式由 VAD 切段，每段一次请求，失败的段记为错误而不丢掉已经落盘的字幕。识别异常时保留已经写入 SQLite 的 final。诊断信息写入日志，不占用字幕输出。
 
 ### 8.4 存储与导出
 
@@ -236,24 +223,16 @@ SQLite 至少包含 `MeetingSession`、`TranscriptSegment` 和 `TranslationJob`�
 
 ## 9. 渐进字幕设计
 
-Whisper 不是原生流式识别模型。V1 使用滑动音频窗口、重叠上下文、Stable Prefix 和 Finalizer 模拟渐进字幕。
+本地 CTC 对当前一句做周期性整段重识别，比较连续结果的稳定前缀，再决定 partial 与 final。CTC 足够快（4 线程时 RTF 约 0.05），不需要滑动窗口重叠。
 
-- partial 刷新建议间隔：500～1000 ms。
-- 推理音频窗口建议：2～6 秒，根据实测 RTF 调整。
-- 相邻窗口 overlap：约 1～2 秒。
-- 比较最近 2～3 次候选文本，提取重复稳定前缀。
+- partial 刷新间隔由 `appsettings.json` 的 `PartialIntervalMs` 控制（默认 2000 ms）。
+- 单句最长 `MaxSentenceSeconds`（默认 12 秒）。Parakeet CTC 导出在约 25 秒以上会变差，不要把更长的缓冲整段送入模型。
 - UI 中 final 使用正常亮色，partial 使用较淡颜色。
-- partial 只存在内存/UI 中，是否写入调试追踪必须默认关闭。
+- partial 只存在内存/UI 中，不写入 SQLite。
 
-Finalizer 综合判断：
+一句在静音、稳定前缀重复、达到最大句长或用户停止时结束。算法在 `kiku-speech`，不写入界面代码。
 
-1. VAD 检测到语音结束或连续静音约 500～800 ms；
-2. 文本以合适标点结束；
-3. 稳定前缀连续多次不变；
-4. 达到最大句长或最大等待时间；
-5. 用户停止时调用 `Flush`。
-
-算法必须位于 `kiku-speech`，不得写入界面代码。需要使用固定文本序列和预录音频进行可重复测试，重点避免 overlap 导致重复句子或漏词。
+API 模式不产生逐字 partial：VAD 检测到有人在说话时给出占位提示，该段请求返回后按时间顺序写入 final。
 
 ## 10. UI 范围
 
@@ -285,13 +264,20 @@ Finalizer 综合判断：
 ```json
 {
   "Speech": {
-    "Engine": "Whisper",
-    "Model": "small",
-    "ComputeType": "int8",
     "Language": "ja",
-    "BeamSize": 1,
-    "WindowSeconds": 4,
-    "OverlapSeconds": 1.5
+    "PartialIntervalMs": 2000,
+    "SilenceFinalMs": 700,
+    "StableRepeatCount": 2,
+    "MaxSentenceSeconds": 12,
+    "MaxWaitSeconds": 20,
+    "ModelDirectory": "",
+    "VadThreshold": 0.5,
+    "VadMinSilenceMs": 500,
+    "VadMinSpeechMs": 250,
+    "VadMaxSpeechSeconds": 15,
+    "SpeakerThreshold": 0.6,
+    "MaxSpeakers": 8,
+    "NumThreads": 4
   },
   "Translation": {
     "Enabled": false,
@@ -351,8 +337,8 @@ Meetings/
 - partial、音频、视频、API Key 不得写入普通日志。
 - HTTP 只允许 HTTPS；不得关闭 TLS 证书验证。
 - 翻译请求超时、重试和错误响应不得泄露凭据。
-- 识别 Worker 的输入输出视为不可信边界：限制消息大小、验证字段和协议版本。
-- FFmpeg 与识别 Worker 子进程参数必须使用结构化参数列表，避免字符串拼接造成命令注入。
+- API 模式发出的音频片段视为会离开本机的数据；本地模式与声纹不外发。
+- FFmpeg 子进程参数必须使用结构化参数列表，避免字符串拼接造成命令注入。
 - 输出文件名和窗口标题不得未经清理直接成为路径。
 - 依赖版本应固定或锁定，并记录来源和许可证。
 
@@ -365,19 +351,19 @@ Meetings/
 | 项目 | 目标预算 |
 |---|---:|
 | 主程序及运行依赖 | ≤ 0.5 GB |
-| 语音识别程序（kiku-worker） | ≤ 2.5 GB |
-| Whisper `small` 模型 | ≤ 1.5 GB |
+| sherpa-onnx 运行库（`tools/sherpa-onnx`） | ≤ 0.1 GB |
+| Parakeet CTC int8 + VAD + 说话人模型 | ≤ 1.5 GB |
 | FFmpeg 与辅助工具 | ≤ 0.3 GB |
 | 日志、缓存、升级余量 | ≤ 1.2 GB |
 | 预留空间 | ≥ 4.0 GB |
 | 合计上限 | < 10 GB |
 
-不得同时捆绑多个大型 Whisper 模型。若允许切换 `base`，应按需下载并显示占用，或由用户明确选择替换 `small`，避免静默增加安装体积。模型下载必须支持完整性校验。
+不得随安装包捆绑大型识别模型。模型按需下载并显示占用，下载必须校验 SHA-256 与文件大小。
 
 ### 14.2 运行性能目标
 
-- i5-1335、16 GB RAM、无独显环境下，`small` 量化模型的持续 RTF 应小于 1.0。
-- 如实测无法稳定实时，应先报告数据，再建议用户切换 `base`、增大更新间隔或调整线程数；不得擅自降低功能或更换默认模型。
+- i5-1335、16 GB RAM、无独显环境下，Parakeet CTC int8（4 线程）的持续 RTF 应小于 1.0。
+- 如实测无法稳定实时，应先报告数据，再建议用户改用 API 模式或调整线程数；不得擅自更换默认模型。
 - UI 主线程保持响应；不得同步等待识别、FFmpeg 或翻译。
 - CPU 不应因无限重试、忙轮询或无界队列长期满载。
 - 录屏默认 15 FPS；Quick Sync 可用则优先使用，但必须有软件编码回退路径。
@@ -388,8 +374,8 @@ Meetings/
 日志默认写入 `logs/app-yyyyMMdd.log`，按天滚动并按保留天数清理。记录：
 
 - 应用版本、操作系统版本和非敏感配置摘要
-- FFmpeg 与识别 Worker 启动/停止、退出码
-- Whisper 模型加载时间
+- FFmpeg 启动/停止、退出码；sherpa-onnx 运行库加载结果
+- 本地模型加载时间
 - 音频设备状态和格式变化
 - 单次推理耗时、RTF、队列深度
 - 翻译耗时、状态码类别、重试次数（不记录请求正文与密钥）
@@ -406,8 +392,8 @@ Meetings/
 1. 目标 Teams 窗口关闭或被最小化导致捕获失败。
 2. 默认输出设备切换、设备断开或音频格式改变。
 3. FFmpeg 不存在、版本不兼容、编码器不可用或异常退出。
-4. 识别程序缺失、文件不完整或模型不存在。
-5. Whisper Worker 启动失败、协议损坏、超时或运行中崩溃。
+4. sherpa-onnx 运行库缺失、版本不符或模型不存在。
+5. 本地模型加载失败，或 API 模式请求超时、认证失败、返回无法使用的内容。
 6. 识别速度落后、通道满、内存持续升高。
 7. 翻译 API 超时、401/403、429、5xx、网络断开或返回空结果。
 8. SQLite 被锁、文件写入失败或输出目录失去访问权限。
@@ -417,7 +403,7 @@ Meetings/
 处理原则：
 
 - 原始 final 字幕优先保存，翻译失败不能回滚原文。
-- Worker 可采用有限次数、指数退避重启；不得无限重启。
+- 识别失败不得无限重试到占满 CPU；API 模式的重试次数有上限。
 - FFmpeg 异常退出后保留现有文件并报告是否可修复。
 - 停止流程按顺序取消新输入、flush 音频/字幕、完成持久化、停止子进程并关闭会话。
 - 任何降级行为都必须在 UI 和日志中明确显示。

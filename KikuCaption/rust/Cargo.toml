@@ -1,8 +1,6 @@
 [workspace]
 resolver = "3"
 members = [
-  "crates/kiku-asr",
-  "crates/kiku-worker",
   "crates/kiku-core",
   "crates/kiku-storage",
   "crates/kiku-config",
@@ -11,6 +9,7 @@ members = [
   "crates/kiku-recording",
   "crates/kiku-speech",
   "crates/kiku-sherpa",
+  "crates/kiku-cli",
   "crates/kiku-components",
   "crates/kiku-app",
 ]
@@ -22,7 +21,6 @@ license = "MIT"
 publish = false
 
 [workspace.dependencies]
-whisper-rs = "0.16.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 base64 = "0.22"

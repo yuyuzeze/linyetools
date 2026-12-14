@@ -1,13 +1,15 @@
 # 开发说明（Rust + Tauri 2 + Svelte）
 
 KikuCaption 由 Rust（Tauri 2）后端与 Svelte 5 前端组成，源码位于 `rust/`。数据格式与旧版本保持一致，
-已有用户数据可直接沿用。
+已有用户数据可直接沿用。识别在进程内完成：sherpa-onnx 提供本地 CTC、Silero VAD 与说话人嵌入；
+不再有独立的识别子进程。
 
 | 项目 | 实测 |
 |---|---|
 | 主程序 | `KikuCaption.exe` 约 11 MB + `WebView2Loader.dll` |
-| 发布包（含 FFmpeg、kiku-worker） | 文件夹 35.6 MB / zip 14.1 MB |
-| 主进程内存（空闲） | 约 30–40 MB（另有系统共享的 WebView2 进程） |
+| sherpa-onnx 运行库 `tools/sherpa-onnx` | 22.0 MB（`sherpa-onnx-c-api.dll` 5.0 MB + `onnxruntime.dll` 17.0 MB，2026-12-14） |
+| 发布包（2026-12-12，当时含 kiku-worker） | 文件夹 35.6 MB / zip 14.1 MB。换成 `tools/sherpa-onnx` 后的目录与 zip 待重新打包后填写 |
+| 主进程内存（空闲、未加载模型） | 约 30–40 MB（另有系统共享的 WebView2 进程） |
 
 ## 1. 功能范围
 
@@ -15,28 +17,33 @@ KikuCaption 由 Rust（Tauri 2）后端与 Svelte 5 前端组成，源码位于 
 
 - 会议：预检、开始/停止、屏幕或窗口录制（FFmpeg）、系统声音 + 麦克风混音、实时字幕、SQLite 实时保存、
   JSON/TXT/SRT 导出、崩溃恢复、退出时先安全停止会议。
+- 两种字幕模式：本地 Parakeet CTC（默认），或按 VAD 切段后调用多模态 LLM API。两种模式都可以标说话人（S1、S2…）。
 - 翻译：持久化翻译队列（并发 2）、会议中开关翻译、译文实时补到时间线与浮窗。
-- 会议要点（摘要）生成、会后校正（手动，或按设置在会议结束后自动运行，可取消）。
+- 会议要点（摘要）生成、会后校正（手动，或按设置在会议结束后自动运行，可取消；与实时字幕用同一套引擎）。
 - 历史会议、删除（隔离后删除）、回放窗口（点击字幕跳转、倍速、字幕偏移、搜索）。
 - 字幕浮窗（透明、置顶、鼠标穿透、拖动）、托盘（开始/停止、浮窗、最小化/关闭到托盘）。
-- 页面：首页、音频（设备、麦克风电平、系统声音录 WAV、WAV 识别）、词典、设置（常用/字幕/翻译/关于）、
+- 页面：首页、音频（设备、麦克风电平、系统声音录 WAV、WAV 识别）、词典、设置（常用/字幕/翻译/语音识别/关于）、
   环境（依赖检查、模型下载）。
+- 命令行 `kiku-cli`：转写 WAV、测试 ASR API、翻译一句文本（见第 10 节）。
 - 界面三语（简中/English/日本語），文案在 `rust/ui/src/strings.ts`。
 
 已知限制见第 9 节。
 
 ## 2. 用户数据
 
-文件格式与位置沿用旧版本（字段名、时间格式、数据库结构都保持兼容，相关测试见 `kiku-storage/tests/fixtures/dotnet-v4`）：
+文件格式与位置沿用旧版本（字段名、时间格式、数据库结构都保持兼容；schema 从 v4 迁到 v5 时为字幕段补上 `Speaker`，
+相关测试见 `kiku-storage/tests/fixtures/dotnet-v4`）：
 
 | 数据 | 位置 |
 |---|---|
 | 用户设置 | `%LOCALAPPDATA%\KikuCaption\settings.json`（PascalCase 字段） |
-| API Key（DPAPI，当前用户） | `%LOCALAPPDATA%\KikuCaption\secrets\` |
+| 翻译 API Key 与 Endpoint（DPAPI，当前用户） | `%LOCALAPPDATA%\KikuCaption\secrets\translation.key`、`translation.endpoint` |
+| ASR API Key 与 Endpoint（DPAPI，另一套 entropy） | `%LOCALAPPDATA%\KikuCaption\secrets\asr.key`、`asr.endpoint` |
 | 专业术语词典 | `%LOCALAPPDATA%\KikuCaption\dictionaries.json` |
 | 管理员默认配置（可选） | 程序目录 `appsettings.json`（缺省时使用内置默认值；参考样例 `rust/crates/kiku-config/appsettings.json`） |
 | 会议输出与数据库 | 默认 `<程序目录>\Meetings\`，数据库 `kikucaption.db` |
-| 模型 | `<程序目录>\models\whisper-cpp\ggml-*.bin` |
+| 模型 | `<程序目录>\models\sherpa\`（Parakeet CTC、`silero_vad.onnx`、说话人模型） |
+| sherpa-onnx 运行库 | `<程序目录>\tools\sherpa-onnx\` |
 | 日志 | `<程序目录>\logs\app-YYYYMMDD.log`（按 `LogRetentionDays` 清理） |
 
 另外产生：WebView2 用户数据目录 `%LOCALAPPDATA%\com.linye.kikucaption\`（界面缓存，可删除）。
@@ -52,11 +59,11 @@ rust/
 │  ├─ kiku-storage         # SQLite、导出（txt/srt/json）、崩溃恢复、安全删除、会话记录器
 │  ├─ kiku-audio           # WASAPI 采集（回环/麦克风）、混音分发、电平表、WAV 读写
 │  ├─ kiku-recording       # FFmpeg 录屏，音频经私有命名管道送入
-│  ├─ kiku-speech          # 识别客户端：worker 进程、字幕稳定、实时管线、会后校正
-│  ├─ kiku-ai              # OpenAI 兼容 API：翻译队列、会议要点
-│  ├─ kiku-components      # 环境检查、GGML 模型目录与下载、worker 试加载
-│  ├─ kiku-asr             # whisper.cpp 识别核心（whisper-rs）——由识别优化工作单独维护
-│  ├─ kiku-worker          # 常驻识别进程 kiku-worker.exe（JSON Lines 协议 v1）——同上
+│  ├─ kiku-speech          # 两种字幕模式、字幕稳定、说话人聚类、文件转写、会后校正
+│  ├─ kiku-sherpa          # sherpa-onnx C API（运行时加载）：CTC、Silero VAD、说话人嵌入
+│  ├─ kiku-ai              # OpenAI 兼容 API：翻译队列、会议要点、分段转写
+│  ├─ kiku-components      # 环境检查、sherpa 模型目录与下载
+│  ├─ kiku-cli             # 命令行 kiku-cli（转写 / 测试 ASR API / 翻译）
 │  └─ kiku-app             # Tauri 2 桌面程序 KikuCaption.exe
 └─ ui/                     # Svelte 5 前端（Vite 构建到 ui/dist，编译时嵌入 exe）
 ```
@@ -78,17 +85,20 @@ rust/
 
 ```text
 KikuCaption.exe ─┬─ WebView2（主窗口；浮窗与回放窗口按需创建、关闭即释放）
-                 ├─ kiku-worker.exe（whisper.cpp，或 speech.exe）── JSON Lines（stdin/stdout）
+                 ├─ sherpa-onnx（进程内，tools/sherpa-onnx 的 DLL：本地 CTC、Silero VAD、说话人嵌入）
                  └─ ffmpeg.exe（录屏；会后校正时抽取音频）
 ```
 
-所有子进程都以无控制台窗口方式启动（`CREATE_NO_WINDOW`）。
+FFmpeg 以无控制台窗口方式启动（`CREATE_NO_WINDOW`）。sherpa-onnx 不是子进程，由 `kiku-sherpa` 在运行时加载。
 
 会议数据流：
 
 ```text
 WASAPI 回环 + 麦克风 ─► 混音器（16 kHz mono i16，按时钟出帧）─┬─► FFmpeg 命名管道 ─► meeting.mp4
-                                                             └─► 识别管线 ─► partial / final 字幕
+                                                             └─► 字幕管线
+                                                                   ├─ 本地 CTC：当前句周期性整段重识别 → 稳定前缀 → final
+                                                                   └─ LLM API：Silero VAD 切段 → 每段一次请求 → 按段顺序出 final
+                                                                 可选：本机声纹聚类 → S1、S2…（只在内存中）
 final 字幕 ─► SQLite + 导出（防抖）─► 事件 caption ─► 前端
           └─► 翻译队列（开启时）─► 事件 translation ─► 前端时间线 / 浮窗
 ```
@@ -112,20 +122,26 @@ final 字幕 ─► SQLite + 导出（防抖）─► 事件 caption ─► 前�
 
 `caption`、`translation`、`session`、`meeting`、`meeting-deleted`、`session-fault`、`preflight`、`settings-changed`、
 `overlay-visible`、`model-progress`、`summary-progress`、`correction`、`playback-open`。类型定义见 `api.ts` 的 `Events`。
+`caption` 与历史/时间线字幕可以带 `speaker`（`"S1"` 等）。
 
 ## 6. 构建与运行
 
-需要：Windows 11、Node.js、MSYS2 UCRT64（`mingw-w64-ucrt-x86_64-rust`、`gcc`、`cmake`、`ninja`、`clang`）。
+需要：Windows 11、Node.js、MSYS2 UCRT64（`mingw-w64-ucrt-x86_64-rust`、`gcc`）。
 Cargo 统一通过 `scripts/cargo-ucrt.sh` 调用（可在 Git Bash 或 PowerShell 中运行，内部切换到 UCRT64，
-目标为 `x86_64-pc-windows-gnu`）。
+目标为 `x86_64-pc-windows-gnu`）。sherpa-onnx 不参与链接，运行库用脚本下载：
 
 ```bash
+scripts/fetch-sherpa-onnx.sh          # 当前平台；也可 linux-x64 / osx-arm64 / osx-x64
 cd rust/ui && npm install && npm run build && cd ../..   # 前端（修改 UI 后都要重新构建）
-scripts/cargo-ucrt.sh build --release -p kiku-app          # -> rust/target/release/KikuCaption.exe
+scripts/cargo-ucrt.sh build --release -p kiku-app          # -> rust/target/x86_64-pc-windows-gnu/release/KikuCaption.exe
+scripts/cargo-ucrt.sh build --release -p kiku-cli          # -> 同目录的 kiku-cli.exe
 ```
 
+`fetch-sherpa-onnx.sh` 下载 sherpa-onnx 2.0.4 的预编译 C API（与 `kiku_sherpa::SHERPA_ONNX_VERSION` 一致），
+校验 SHA-256 后只保留运行库，并删除压缩包。Windows 用静态 CRT 的 “MT” 构建，不需要 Visual C++ 运行库。
+
 `KikuCaption.exe` 运行时需要同目录的 `WebView2Loader.dll`（构建时自动放到输出目录）。开发时直接运行
-`rust/target/release/KikuCaption.exe`；程序目录即 exe 所在目录，所以 `models/`、`tools/`、`Meetings/` 也在那里查找。
+构建产物；程序目录即 exe 所在目录，所以 `models/`、`tools/`、`Meetings/` 也在那里查找。
 
 > 若启动失败且日志/标准错误中出现 WebView2 `0x800700AA`，说明上次异常退出留下了占用用户数据目录的
 > `msedgewebview2.exe`，结束命令行含 `com.linye.kikucaption` 的这些进程后重试。
@@ -133,27 +149,19 @@ scripts/cargo-ucrt.sh build --release -p kiku-app          # -> rust/target/rele
 ## 7. 测试
 
 ```bash
-scripts/cargo-ucrt.sh test --workspace --exclude kiku-asr --exclude kiku-worker
-scripts/cargo-ucrt.sh clippy --no-deps --workspace --exclude kiku-asr --exclude kiku-worker --tests -- -D warnings
+scripts/cargo-ucrt.sh test --workspace
+scripts/cargo-ucrt.sh clippy --no-deps --workspace --tests -- -D warnings
+scripts/cargo-ucrt.sh test -p kiku-cli
+scripts/cargo-ucrt.sh clippy --no-deps -p kiku-cli --tests -- -D warnings
 cd rust/ui && npm run check      # svelte-check（TypeScript + Svelte）
 ```
 
-`kiku-asr` / `kiku-worker` 依赖的 whisper-rs-sys 需要打补丁才能用 GNU 工具链编译（它对所有 Windows 目标都加了
-MSVC 专用的 `/utf-8` 参数）。`scripts/build-kiku-worker.sh [--test]` 会自动打补丁，但它**同时会覆盖安装**
-`tools/kiku-worker`。只想跑测试时，在 UCRT64 中先确保补丁目录 `rust/target/patched/whisper-rs-sys` 已存在，然后：
+需要真实设备、FFmpeg 或 sherpa 模型的测试默认跳过，用环境变量打开：`KIKU_REAL_AUDIO=1`（WASAPI）、
+`KIKU_REAL_FFMPEG=1`、`KIKU_SHERPA_REAL=1`（需要 `tools/sherpa-onnx` 与 `asr-bench` 里的模型；
+`kiku-cli` 会转写 `136_5min.wav` 的前 30 秒）。
 
-```bash
-export LIBCLANG_PATH=$(cygpath -w /ucrt64/bin) CMAKE_GENERATOR=Ninja
-cd rust && cargo test --release -p kiku-asr -p kiku-worker \
-  --config "patch.crates-io.whisper-rs-sys.path='$(cygpath -m target/patched/whisper-rs-sys)'"
-```
-
-需要真实设备或程序的测试默认跳过，用环境变量打开：`KIKU_REAL_AUDIO=1`（WASAPI）、`KIKU_REAL_FFMPEG=1`、
-`KIKU_REAL_WORKER=1`（需要 kiku-worker 与模型）。
-
-2026-12-12 实测：工作区 145 个测试全部通过（kiku-app 9、kiku-ai 15、kiku-audio 6、kiku-components 25、
-kiku-config 9、kiku-core 17、kiku-recording 11、kiku-speech 28、kiku-storage 13、kiku-asr 6、kiku-worker 6），
-clippy `-D warnings` 无告警，svelte-check 0 错误。
+2026-12-12 实测（当时仍含 whisper 相关 crate）：工作区 145 个测试全部通过。那些 crate 已经从产品中移除，
+数字只作当时的记录。本次 `kiku-cli` 的测试与 clippy 结果见 [Verification.md](Verification.md)。
 
 ## 8. 发布
 
@@ -164,12 +172,40 @@ clippy `-D warnings` 无告警，svelte-check 0 错误。
 
 脚本依次构建前端和 `kiku-app`（`--target x86_64-pc-windows-gnu`），组装
 `publish\KikuCaption-<版本>-<edition>-rust-x86_64-pc-windows-gnu\` 与 zip、SHA-256。包内含 `KikuCaption.exe`、
-`WebView2Loader.dll`、`tools/ffmpeg`、`tools/kiku-worker`、README、用户文档与许可证；不含模型、`appsettings.json`、
-会议、日志、设置和密钥。WebView2 Runtime 由 Windows 11 自带。
+`WebView2Loader.dll`、`tools/ffmpeg`、`tools/sherpa-onnx`、README、用户文档与许可证；不含模型、`appsettings.json`、
+会议、日志、设置和密钥。模型在「环境」页下载到 `models/sherpa`。WebView2 Runtime 由 Windows 11 自带。
 
 ## 9. 已知限制与待办
 
-- **speech.cpp 引擎未打包**：发布包只含 `kiku-worker`（whisper.cpp）。若默认引擎改为 speech.cpp，需要把
-  `speech.exe` 与其模型加入发布脚本。
+- **本地模型目前是日语 Parakeet CTC**。中文或英文实时字幕请用 LLM API 模式，或等目录里增加对应的 CTC 模型。
+- **Parakeet CTC 导出在约 25 秒以上的缓冲区上会变差**。VAD 最长约 15 秒，渐进管线单句最长 12 秒，正常字幕不会喂到这个长度。
 - **WAV 识别没有文件选择对话框**：音频页可输入路径、把文件拖进窗口或使用刚录的 WAV（未引入 dialog 插件以控制体积）。
 - **窗口位置不保存**：只保存时间线宽度。
+
+## 10. 命令行 kiku-cli
+
+`kiku-cli` 与桌面版共用 `kiku-speech` / `kiku-sherpa` / `kiku-ai`，不启动界面。进度写到标准错误，转写结果写到标准输出或 `--out`。密钥不会打印；API Key 优先用环境变量，避免出现在进程命令行里。
+
+```bash
+# 本机 CTC。WAV 必须是 16 kHz、单声道、s16。其他格式先转换：
+#   ffmpeg -i INPUT -ar 16000 -ac 1 -c:a pcm_s16le clip.wav
+kiku-cli transcribe clip.wav --mode local --language ja --format txt --out transcript.txt
+
+# 不标说话人；srt / json 的说话人写法与桌面版导出相同
+kiku-cli transcribe clip.wav --mode local --no-speakers --format srt
+
+# ASR API（按 VAD 切段）。也可用 --use-app-settings 读桌面版 settings.json 与 DPAPI 密钥
+KIKU_ASR_ENDPOINT=https://example/v1/chat/completions \
+KIKU_ASR_MODEL=asr-model \
+KIKU_ASR_API_KEY=... \
+KIKU_ASR_AUTH_MODE=Bearer \
+  kiku-cli transcribe clip.wav --mode api --language ja
+
+kiku-cli test-api --language ja
+kiku-cli translate "本日の会議を始めます。" --from ja --to zh
+```
+
+路径默认：运行库 `<exe 目录>/tools/sherpa-onnx`（没有则 `./tools/sherpa-onnx`），模型 `<exe 目录>/models/sherpa`。
+可用 `--runtime-dir`、`--model-dir`，以及 `--model` / `--tokens` / `--vad` / `--speaker-model` 单独覆盖。
+翻译的环境变量是 `KIKU_TRANSLATION_ENDPOINT`、`KIKU_TRANSLATION_MODEL`、`KIKU_TRANSLATION_API_KEY`。
+参数优先于环境变量，环境变量优先于 `--use-app-settings`。
