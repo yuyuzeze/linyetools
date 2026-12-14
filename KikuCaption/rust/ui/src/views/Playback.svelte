@@ -3,6 +3,7 @@
   import { onMount, tick } from "svelte";
   import { convertFileSrc } from "@tauri-apps/api/core";
   import { api, clock, dateTime, errorText, on, type Meeting, type Segment } from "../api";
+  import SpeakerBadge from "../components/SpeakerBadge.svelte";
   import { langName, setLang, t } from "../i18n.svelte";
 
   let { initialSession }: { initialSession: string | null } = $props();
@@ -134,7 +135,7 @@
           <button class="seg" class:current={s.id === currentId} data-id={s.id} onclick={() => seek(s)} disabled={!source}>
             <span class="time">{clock(s.startMs)}</span>
             <span class="body">
-              <span>{s.text}</span>
+              <span><SpeakerBadge speaker={s.speaker} />{s.text}</span>
               {#if s.translation}<span class="tr">{s.translation}</span>{/if}
             </span>
           </button>

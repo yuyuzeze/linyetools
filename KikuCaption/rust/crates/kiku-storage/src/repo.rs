@@ -1,6 +1,6 @@
-//! SQLite session/segment/job store, schema-compatible with the .NET `SqliteTranscriptRepository`
-//! (schema version 4, tracked with `PRAGMA user_version`). One connection behind a mutex: a desktop
-//! app with low write concurrency.
+//! SQLite session/segment/job store, tracked with `PRAGMA user_version`. Versions 1–4 are the .NET
+//! `SqliteTranscriptRepository` schemas; v5 adds `TranscriptSegment.Speaker`. One connection behind
+//! a mutex: a desktop app with low write concurrency.
 
 use crate::StorageError;
 use kiku_core::time::{duration_to_ticks, now_utc, parse_iso, ticks_to_duration, to_iso, Instant};
@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use uuid::Uuid;
 
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 5;
 
 const CREATE_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS MeetingSession (
@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS TranscriptSegment (
     Confidence     REAL,
     CreatedAt      TEXT NOT NULL,
     UpdatedAt      TEXT NOT NULL,
+    Speaker        TEXT NULL,
     FOREIGN KEY (SessionId) REFERENCES MeetingSession(Id)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS IX_Segment_Session_Seq
@@ -94,12 +95,17 @@ ALTER TABLE TranslationJob ADD COLUMN Model TEXT NOT NULL DEFAULT '';
 ALTER TABLE MeetingSession ADD COLUMN TranslationModel TEXT;
 "#;
 
+/// Speaker label ("S1", ...) from local voiceprint clustering; NULL for older rows.
+const MIGRATE_V4_V5: &str = r#"
+ALTER TABLE TranscriptSegment ADD COLUMN Speaker TEXT NULL;
+"#;
+
 const SESSION_COLUMNS: &str = "Id, StartedAt, EndedAt, RecognitionLanguage, OutputDirectory, RecordingPath, State, \
      TranslationEnabled, TranslationSource, TranslationTarget, TranslationModel, \
      (SELECT COUNT(*) FROM TranscriptSegment WHERE SessionId = MeetingSession.Id) AS SegCount";
 
 const SEGMENT_COLUMNS: &str =
-    "Id, SessionId, SequenceNumber, StartTicks, EndTicks, Language, Text, Translation, Status, Confidence, CreatedAt";
+    "Id, SessionId, SequenceNumber, StartTicks, EndTicks, Language, Text, Translation, Status, Confidence, CreatedAt, Speaker";
 
 const JOB_COLUMNS: &str = "Id, SessionId, SegmentId, State, AttemptCount, NextAttemptAt, LastErrorCode, CreatedAt, \
      UpdatedAt, SourceLanguage, TargetLanguage, PromptVersion, Model";
@@ -168,14 +174,14 @@ impl TranscriptStore {
         self.with(|c| {
             c.execute(
                 "INSERT INTO TranscriptSegment
-                    (Id, SessionId, SequenceNumber, StartTicks, EndTicks, Language, Text, Translation, Status, Confidence, CreatedAt, UpdatedAt)
+                    (Id, SessionId, SequenceNumber, StartTicks, EndTicks, Language, Text, Translation, Status, Confidence, CreatedAt, UpdatedAt, Speaker)
                  VALUES
                     (?1, ?2,
                      (SELECT COALESCE(MAX(SequenceNumber), 0) + 1 FROM TranscriptSegment WHERE SessionId = ?2),
-                     ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                     ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
                  ON CONFLICT(Id) DO UPDATE SET
                     StartTicks = ?3, EndTicks = ?4, Language = ?5, Text = ?6,
-                    Translation = ?7, Status = ?8, Confidence = ?9, UpdatedAt = ?11",
+                    Translation = ?7, Status = ?8, Confidence = ?9, UpdatedAt = ?11, Speaker = ?12",
                 params![
                     id_n(&s.id),
                     id_n(&s.session_id),
@@ -188,6 +194,7 @@ impl TranscriptStore {
                     s.confidence,
                     to_iso(&s.created_at),
                     now,
+                    s.speaker,
                 ],
             )
             .map_err(|e| constraint(e, "字幕写入违反约束（会话不存在或外键错误）。"))?;
@@ -436,7 +443,7 @@ fn open(path: &Path) -> Result<Connection> {
 
 /// Explicit, transactional migrations; data is preserved and a failure never rebuilds the file.
 fn migrate(c: &mut Connection, mut from: i64) -> Result<()> {
-    let steps: [(i64, &str); 3] = [(1, MIGRATE_V1_V2), (2, MIGRATE_V2_V3), (3, MIGRATE_V3_V4)];
+    let steps: [(i64, &str); 4] = [(1, MIGRATE_V1_V2), (2, MIGRATE_V2_V3), (3, MIGRATE_V3_V4), (4, MIGRATE_V4_V5)];
     for (version, sql) in steps {
         if from != version {
             continue;
@@ -535,6 +542,7 @@ fn read_segment(r: &Row) -> RowResult<StoredSegment> {
     let sid = uuid_col(r, 1)?;
     let created = date_col(r, 10)?;
     let status: String = r.get(8)?;
+    let speaker: Option<String> = r.get(11)?;
     let build = || -> std::result::Result<StoredSegment, StorageError> {
         Ok(StoredSegment {
             segment: TranscriptSegment {
@@ -547,7 +555,7 @@ fn read_segment(r: &Row) -> RowResult<StoredSegment> {
                 translation: r.get(7)?,
                 status: status.parse().map_err(|_| StorageError::corrupt(format!("bad status {status:?}")))?,
                 confidence: r.get(9)?,
-                speaker: None,
+                speaker: speaker.filter(|s| !s.trim().is_empty()),
                 created_at: created?,
             },
             sequence_number: r.get(2)?,

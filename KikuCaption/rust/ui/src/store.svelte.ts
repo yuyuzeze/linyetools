@@ -13,6 +13,7 @@ export interface Entry {
   text: string;
   translation: string | null;
   translationState: TranslationState;
+  speaker: string | null;
 }
 
 class AppStore {
@@ -77,6 +78,7 @@ class TimelineStore {
   meeting = $state<Meeting | null>(null);
   entries = $state<Entry[]>([]);
   partial = $state("");
+  partialSpeaker = $state<string | null>(null);
   loading = $state(false);
 
   get isLive() {
@@ -87,14 +89,17 @@ class TimelineStore {
     this.meeting = meeting;
     this.entries = [];
     this.partial = "";
+    this.partialSpeaker = null;
   }
 
   caption(c: Caption) {
     if (c.kind === "partial") {
       this.partial = c.text;
+      this.partialSpeaker = c.speaker ?? null;
       return;
     }
     this.partial = "";
+    this.partialSpeaker = null;
     if (!c.text.trim() || !c.segmentId) return;
     this.entries.push({
       id: c.segmentId,
@@ -105,6 +110,7 @@ class TimelineStore {
       text: c.text,
       translation: null,
       translationState: c.translating ? "translating" : "none",
+      speaker: c.speaker ?? null,
     });
     if (this.meeting) this.meeting.segmentCount = this.entries.length;
   }
@@ -121,8 +127,9 @@ class TimelineStore {
     try {
       const detail = await api.meetingDetail(sessionId);
       this.meeting = detail.meeting;
-      this.entries = detail.segments.map((s: Segment) => ({ ...s }));
+      this.entries = detail.segments.map((s: Segment) => ({ ...s, speaker: s.speaker ?? null }));
       this.partial = "";
+      this.partialSpeaker = null;
     } finally {
       this.loading = false;
     }
@@ -132,6 +139,7 @@ class TimelineStore {
     this.meeting = null;
     this.entries = [];
     this.partial = "";
+    this.partialSpeaker = null;
   }
 }
 

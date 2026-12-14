@@ -3,10 +3,19 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
+/** How realtime captions are produced. Stored in settings.json as `CaptionMode`. */
+export type CaptionMode = "LocalCtc" | "LlmApi";
+
 /** settings.json (PascalCase, the format existing user data already uses). Only the fields the UI edits are typed. */
 export interface Settings {
   OutputDirectory: string | null;
   RecognitionLanguage: string;
+  /** `LocalCtc` (local Parakeet CTC) or `LlmApi` (multimodal chat completions). */
+  CaptionMode: CaptionMode;
+  /** Component catalog id, e.g. `parakeet-tdt_ctc-0.6b-ja`. */
+  LocalAsrModel: string;
+  /** Local voiceprint labels ("S1", "S2", …) in both caption modes. */
+  SpeakerLabels: boolean;
   FFmpegPath: string | null;
   CaptureType: string;
   CaptureTarget: string | null;
@@ -19,7 +28,6 @@ export interface Settings {
   EnableSpeechRecognition: boolean;
   SummaryOutputLanguage: string | null;
   AutoCorrectAfterMeeting: boolean;
-  PrewarmWhisperInBackground: boolean;
   TranslationEnabled: boolean;
   TranslationTargetLanguage: string;
   SubtitleFontSize: number;
@@ -69,6 +77,8 @@ export interface Segment {
   text: string;
   translation: string | null;
   translationState: TranslationState;
+  /** "S1", "S2", … when speaker labels are on. */
+  speaker?: string | null;
 }
 
 export interface Caption {
@@ -79,6 +89,8 @@ export interface Caption {
   endMs: number;
   createdAt: string | null;
   translating: boolean;
+  /** "S1", "S2", … when the line has a speaker. */
+  speaker?: string | null;
 }
 
 export interface TranslationEvent {
@@ -110,12 +122,17 @@ export interface DependencyCheck {
   skipped: boolean;
 }
 
+/** One catalog entry from `model_status` (camelCase). `which` for download is `componentId`. */
 export interface ModelStatus {
+  componentId: string;
+  kind: "LocalAsrModel" | "VadModel" | "SpeakerModel" | string;
+  nameKey: string;
   installed: boolean;
   sizeBytes: number;
+  totalBytes: number;
   path: string | null;
+  /** `None` | `StructureVerified` (present, size differs) | `Verified` (pinned size). */
   verificationLevel: string;
-  version: string | null;
 }
 
 export interface InstallProgress {
@@ -164,6 +181,19 @@ export interface TranslationConfig {
   maxRetries: number;
   targetLanguage: string;
   keySet: boolean;
+}
+
+/** Multimodal ASR API (`asr_api_config`). Separate from translation; endpoint and key are secrets. */
+export interface AsrApiConfig {
+  endpoint: string;
+  model: string;
+  authMode: string;
+  headerName: string;
+  proxy: string;
+  timeoutSeconds: number;
+  maxRetries: number;
+  maxConcurrency: number;
+  hasKey: boolean;
 }
 
 export interface SummaryStats {
@@ -228,7 +258,7 @@ export const api = {
 
   environment: () => invoke<{ checks: DependencyCheck[]; overall: string }>("environment"),
   modelStatus: () => invoke<ModelStatus[]>("model_status"),
-  downloadModel: (which: "small" | "medium") => invoke<void>("download_model", { which }),
+  downloadModel: (which: string) => invoke<void>("download_model", { which }),
   cancelDownload: () => invoke<void>("cancel_download"),
 
   devices: () => invoke<Devices>("audio_devices"),
@@ -248,6 +278,12 @@ export const api = {
   testTranslation: () => invoke<string>("test_translation"),
   saveApiKey: (key: string) => invoke<void>("save_api_key", { key }),
   clearApiKey: () => invoke<void>("clear_api_key"),
+
+  asrApiConfig: () => invoke<AsrApiConfig>("asr_api_config"),
+  saveAsrApiConfig: (config: AsrApiConfig) => invoke<void>("save_asr_api_config", { config }),
+  testAsrApi: () => invoke<string>("test_asr_api"),
+  saveAsrApiKey: (key: string) => invoke<void>("save_asr_api_key", { key }),
+  clearAsrApiKey: () => invoke<void>("clear_asr_api_key"),
 };
 
 export interface Events {

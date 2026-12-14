@@ -27,6 +27,8 @@ tools/speech/*
 !tools/speech/.gitkeep
 tools/kiku-worker/*
 !tools/kiku-worker/.gitkeep
+tools/sherpa-onnx/*
+!tools/sherpa-onnx/.gitkeep
 
 # Rust build output
 /rust/target/

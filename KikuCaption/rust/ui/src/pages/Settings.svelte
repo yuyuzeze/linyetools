@@ -1,21 +1,37 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, errorText, type Settings, type TranslationConfig } from "../api";
+  import { api, errorText, type AsrApiConfig, type ModelStatus, type Settings, type TranslationConfig } from "../api";
   import { langName, setLang, t } from "../i18n.svelte";
   import { app } from "../store.svelte";
 
-  type Tab = "general" | "subtitle" | "translation" | "about";
+  type Tab = "general" | "subtitle" | "translation" | "speech" | "about";
   let tab = $state<Tab>("general");
 
+  const DEFAULT_LOCAL_MODEL = "parakeet-tdt_ctc-0.6b-ja";
+
+  /** Older settings files omit the caption fields; fill the same defaults the backend uses. */
+  function withCaptionDefaults(s: Settings): Settings {
+    const mode = s.CaptionMode === "LlmApi" ? "LlmApi" : "LocalCtc";
+    const model = typeof s.LocalAsrModel === "string" && s.LocalAsrModel.trim() ? s.LocalAsrModel.trim() : DEFAULT_LOCAL_MODEL;
+    return { ...s, CaptionMode: mode, LocalAsrModel: model, SpeakerLabels: s.SpeakerLabels !== false };
+  }
+
   // Each tab edits a draft; Save writes it.
-  let draft = $state<Settings>({ ...app.settings! });
+  let draft = $state<Settings>(withCaptionDefaults({ ...app.settings! }));
   let saving = $state(false);
   let status = $state<{ text: string; kind: "ok" | "bad" } | null>(null);
-  let mediumInstalled = $state(false);
+  let models = $state<ModelStatus[]>([]);
 
   let tr = $state<TranslationConfig | null>(null);
   let apiKey = $state("");
   let testStatus = $state<{ text: string; kind: "ok" | "warn" | "bad" | "" } | null>(null);
+
+  let asr = $state<AsrApiConfig | null>(null);
+  let asrKey = $state("");
+  let asrStatus = $state<{ text: string; kind: "ok" | "warn" | "bad" | "" } | null>(null);
+  let asrError = $state("");
+
+  const localModels = $derived(models.filter((m) => m.kind === "LocalAsrModel"));
 
   const fonts = ["Segoe UI, Microsoft YaHei UI", "Microsoft YaHei UI", "Yu Gothic UI", "Meiryo", "Consolas"];
 
@@ -36,10 +52,19 @@
 
   onMount(async () => {
     try {
-      mediumInstalled = (await api.modelStatus())[1]?.installed ?? false;
+      models = await api.modelStatus();
+    } catch {
+      models = [];
+    }
+    try {
       tr = await api.translationConfig();
     } catch (e) {
       app.fail(e);
+    }
+    try {
+      asr = await api.asrApiConfig();
+    } catch (e) {
+      asrError = errorText(e);
     }
   });
 
@@ -47,8 +72,10 @@
     saving = true;
     status = null;
     try {
-      await api.saveSettings(draft);
-      app.settings = { ...draft };
+      const next = withCaptionDefaults(draft);
+      draft = next;
+      await api.saveSettings(next);
+      app.settings = { ...next };
       setLang(draft.UiLanguage);
       status = { text: t("Settings.Saved"), kind: "ok" };
     } catch (e) {
@@ -65,7 +92,7 @@
     try {
       await api.saveTranslationConfig(tr);
       // The backend also saved the translation fields into settings.json.
-      app.settings = await api.settings();
+      app.settings = withCaptionDefaults(await api.settings());
       draft = { ...app.settings };
       testStatus = { text: t("Tr.SettingsSaved"), kind: "ok" };
     } catch (e) {
@@ -120,12 +147,68 @@
 
   const sameLanguage = $derived(!!tr && draft.RecognitionLanguage.toLowerCase() === tr.targetLanguage.toLowerCase());
   const previewBackground = $derived(`rgba(20, 22, 20, ${draft.SubtitleOpacity})`);
+
+  async function saveAsr() {
+    if (!asr) return;
+    saving = true;
+    asrStatus = null;
+    try {
+      await api.saveAsrApiConfig(asr);
+      app.settings = withCaptionDefaults(await api.settings());
+      draft = { ...app.settings };
+      asrStatus = { text: t("Asr.SettingsSaved"), kind: "ok" };
+    } catch (e) {
+      asrStatus = { text: `${t("Asr.SettingsSaveFailed")} ${errorText(e)}`, kind: "bad" };
+    } finally {
+      saving = false;
+    }
+  }
+
+  async function saveAsrKey() {
+    try {
+      await api.saveAsrApiKey(asrKey);
+      asrKey = "";
+      if (asr) asr.hasKey = true;
+      asrStatus = { text: t("Asr.KeyConfigured"), kind: "ok" };
+    } catch (e) {
+      asrStatus = { text: errorText(e), kind: "bad" };
+    }
+  }
+
+  async function clearAsrKey() {
+    try {
+      await api.clearAsrApiKey();
+      if (asr) asr.hasKey = false;
+      asrStatus = { text: t("Asr.KeyNotConfigured"), kind: "warn" };
+    } catch (e) {
+      asrStatus = { text: errorText(e), kind: "bad" };
+    }
+  }
+
+  async function testAsr() {
+    asrStatus = { text: t("Asr.Test.Testing"), kind: "" };
+    try {
+      const result = await api.testAsrApi();
+      asrStatus = result.trim() ? { text: `${t("Asr.Test.Success")} ${result}`, kind: "ok" } : { text: t("Asr.Test.Empty"), kind: "warn" };
+    } catch (e) {
+      const code = errorText(e);
+      const keys: Record<string, string> = {
+        Auth: "Asr.Test.Auth",
+        RateLimited: "Asr.Test.RateLimited",
+        ServiceUnavailable: "Asr.Test.Unavailable",
+        Timeout: "Asr.Test.Timeout",
+        Network: "Asr.Test.Network",
+        InvalidConfig: "Asr.Test.InvalidConfig",
+      };
+      asrStatus = { text: t(keys[code] ?? "Asr.Test.Failed"), kind: "bad" };
+    }
+  }
 </script>
 
 <div class="page">
   <h1>{t("Settings.Title")}</h1>
   <div class="tabs" role="tablist">
-    {#each [["general", "Settings.Tab.General"], ["subtitle", "Settings.Tab.Subtitle"], ["translation", "Settings.Tab.Translation"], ["about", "Settings.Tab.About"]] as [id, key]}
+    {#each [["general", "Settings.Tab.General"], ["subtitle", "Settings.Tab.Subtitle"], ["translation", "Settings.Tab.Translation"], ["speech", "Settings.Tab.Speech"], ["about", "Settings.Tab.About"]] as [id, key]}
       <button role="tab" class="tab" class:on={tab === id} aria-selected={tab === id} onclick={() => (tab = id as Tab)}>{t(key)}</button>
     {/each}
   </div>
@@ -155,16 +238,32 @@
         <label class="check"><input type="checkbox" bind:checked={draft.EnableSpeechRecognition} /> {t("General.EnableSpeechRecognition")}</label>
         <span>{t("General.EnableSpeechRecognitionHint")}</span>
       </div>
-      <div class="field">
-        <label class="check">
-          <input type="checkbox" bind:checked={draft.AutoCorrectAfterMeeting} disabled={!mediumInstalled && !draft.AutoCorrectAfterMeeting} />
-          {t("General.AutoCorrectAfterMeeting")}
+      <label class="field">
+        <span>{t("Caption.Mode")}</span>
+        <select bind:value={draft.CaptionMode}>
+          <option value="LocalCtc">{t("Caption.Mode.LocalCtc")}</option>
+          <option value="LlmApi">{t("Caption.Mode.LlmApi")}</option>
+        </select>
+        <span>{t("Caption.ModeHint")}</span>
+      </label>
+      {#if draft.CaptionMode === "LocalCtc"}
+        <label class="field">
+          <span>{t("Caption.LocalModel")}</span>
+          <select bind:value={draft.LocalAsrModel}>
+            {#each localModels.length ? localModels : [{ componentId: DEFAULT_LOCAL_MODEL, nameKey: "Models.ParakeetJa" }] as m (m.componentId)}
+              <option value={m.componentId}>{t(m.nameKey)}</option>
+            {/each}
+          </select>
+          <span>{t("Caption.LocalModelHint")}</span>
         </label>
-        <span>{t("General.AutoCorrectHint")} {mediumInstalled ? t("General.AutoCorrectModelReady") : t("General.AutoCorrectModelMissing")}</span>
+      {/if}
+      <div class="field">
+        <label class="check"><input type="checkbox" bind:checked={draft.SpeakerLabels} /> {t("Caption.SpeakerLabels")}</label>
+        <span>{t("Caption.SpeakerLabelsHint")}</span>
       </div>
       <div class="field">
-        <label class="check"><input type="checkbox" bind:checked={draft.PrewarmWhisperInBackground} /> {t("General.PrewarmWhisper")}</label>
-        <span>{t("General.PrewarmWhisperHint")}</span>
+        <label class="check"><input type="checkbox" bind:checked={draft.AutoCorrectAfterMeeting} /> {t("General.AutoCorrectAfterMeeting")}</label>
+        <span>{t("General.AutoCorrectHint")}</span>
       </div>
       <label class="check"><input type="checkbox" bind:checked={draft.TranslationEnabled} /> {t("General.DefaultTranslationEnabled")}</label>
       <label class="field">
@@ -297,6 +396,55 @@
           <button class="primary" disabled={saving} onclick={saveTranslation}>{t("Tr.SaveSettings")}</button>
         </div>
       </section>
+    {:else}
+      <p class="muted">{t("Common.Loading")}</p>
+    {/if}
+  {:else if tab === "speech"}
+    {#if asr}
+      <section class="card form">
+        <p class="small muted">{t("Asr.Intro")}</p>
+        {#if draft.CaptionMode !== "LlmApi"}
+          <p class="notice small">{t("Asr.NotActive")}</p>
+        {/if}
+        <label class="field">
+          <span>{t("Asr.Endpoint")}</span>
+          <input bind:value={asr.endpoint} placeholder="https://" />
+        </label>
+        <div class="grid2">
+          <label class="field"><span>{t("Asr.Model")}</span><input bind:value={asr.model} /></label>
+          <label class="field">
+            <span>{t("Asr.AuthMode")}</span>
+            <select bind:value={asr.authMode}>
+              <option value="Bearer">{t("Auth.Bearer")}</option>
+              <option value="ApiKeyHeader">{t("Auth.ApiKeyHeader")}</option>
+              <option value="None">{t("Auth.None")}</option>
+            </select>
+          </label>
+          <label class="field"><span>{t("Asr.HeaderName")}</span><input bind:value={asr.headerName} disabled={asr.authMode === "None"} /></label>
+          <label class="field"><span>{t("Asr.Proxy")}</span><input bind:value={asr.proxy} /></label>
+          <label class="field"><span>{t("Asr.Timeout")}</span><input type="number" min="5" max="600" bind:value={asr.timeoutSeconds} /></label>
+          <label class="field"><span>{t("Asr.MaxRetries")}</span><input type="number" min="0" max="10" bind:value={asr.maxRetries} /></label>
+          <label class="field"><span>{t("Asr.MaxConcurrency")}</span><input type="number" min="1" max="8" bind:value={asr.maxConcurrency} /></label>
+        </div>
+
+        <div class="key card">
+          <span class="chip {asr.hasKey ? 'ok' : 'warn'}">{asr.hasKey ? t("Asr.KeyConfigured") : t("Asr.KeyNotConfigured")}</span>
+          <div class="row">
+            <input class="grow" type="password" autocomplete="off" bind:value={asrKey} placeholder={t("Asr.KeyPlaceholder")} />
+            <button disabled={!asrKey.trim()} onclick={saveAsrKey}>{t("Asr.SaveKey")}</button>
+            <button class="danger" disabled={!asr.hasKey} onclick={clearAsrKey}>{t("Asr.ClearKey")}</button>
+          </div>
+        </div>
+
+        <div class="row">
+          {#if asrStatus}<span class="small {asrStatus.kind === 'bad' ? 'bad' : asrStatus.kind === 'warn' ? 'warnc' : 'muted'}">{asrStatus.text}</span>{/if}
+          <span class="spacer"></span>
+          <button onclick={testAsr}>{t("Asr.TestConnection")}</button>
+          <button class="primary" disabled={saving} onclick={saveAsr}>{t("Asr.SaveSettings")}</button>
+        </div>
+      </section>
+    {:else if asrError}
+      <p class="notice bad small">{asrError}</p>
     {:else}
       <p class="muted">{t("Common.Loading")}</p>
     {/if}

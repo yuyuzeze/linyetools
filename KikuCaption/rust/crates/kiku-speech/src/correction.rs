@@ -1,10 +1,14 @@
-//! A second recognition pass after recording has stopped. It never changes SQLite or the live
+//! A second recognition pass after recording has stopped, built on [`transcribe_file_pcm`]
+//! (local CTC model or the ASR API, optional speaker labels). It never changes SQLite or the live
 //! transcript; the only outputs are `corrected-transcript.json`, `.txt` and `.srt`.
 
-use crate::{SpeechError, SpeechOptions, SpeechRecognizer, SAMPLE_RATE};
+use crate::engines::VadFactory;
+use crate::file::{transcribe_file_pcm, FileBackend, FileCaption, FileProgress};
+use crate::speaker::SpeakerConfig;
+use crate::{SpeechError, SAMPLE_RATE};
 use async_trait::async_trait;
+use kiku_core::id_n;
 use kiku_core::time::{now_local, to_iso};
-use kiku_core::{id_n, TranscriptUpdateKind};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -14,25 +18,14 @@ use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-const CHUNK_SAMPLES: usize = SAMPLE_RATE as usize * 10;
-
 #[derive(Debug, Clone)]
 pub struct CorrectionRequest {
     pub session_id: Uuid,
     pub media_path: PathBuf,
     pub output_directory: PathBuf,
     pub language: String,
-    /// Absolute GGML path. The worker loads this file and does not download anything.
-    pub model_path: PathBuf,
-    pub base: SpeechOptions,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct CorrectedCaption {
-    pub start: Duration,
-    pub end: Duration,
-    pub text: String,
-    pub confidence: Option<f64>,
+    /// Recorded in the JSON export: the local model id or the API model name.
+    pub model: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -120,81 +113,64 @@ impl<E: MeetingAudioExtractor> PostMeetingCorrection<E> {
         Self { extractor, gate: Mutex::new(()) }
     }
 
+    /// Extracts the recording's audio, transcribes it with [`transcribe_file_pcm`] and writes the
+    /// corrected exports. One run at a time per service.
     pub async fn run(
         &self,
-        recognizer: &mut dyn SpeechRecognizer,
         request: &CorrectionRequest,
+        engine: CorrectionEngine,
         cancel: &CancellationToken,
+        progress: FileProgress,
     ) -> Result<CorrectionResult, CorrectionError> {
         let _guard = self.gate.lock().await;
         if cancel.is_cancelled() {
             return Err(CorrectionError::Cancelled);
         }
-        if !request.model_path.is_file() {
-            return Err(CorrectionError::Message("The local whisper.cpp medium model (ggml-medium*.bin) is not installed.".into()));
-        }
         std::fs::create_dir_all(&request.output_directory).map_err(|e| CorrectionError::Message(e.to_string()))?;
         let temp = request.output_directory.join(format!(".correction-{}.wav", id_n(&request.session_id)));
-        let outcome = self.run_inner(recognizer, request, &temp, cancel).await;
+        let outcome = self.run_inner(request, engine, &temp, cancel, progress).await;
         let _ = std::fs::remove_file(&temp);
         outcome
     }
 
     async fn run_inner(
         &self,
-        recognizer: &mut dyn SpeechRecognizer,
         request: &CorrectionRequest,
+        engine: CorrectionEngine,
         temp: &Path,
         cancel: &CancellationToken,
+        progress: FileProgress,
     ) -> Result<CorrectionResult, CorrectionError> {
         self.extractor.extract(&request.media_path, temp, cancel).await?;
         let pcm = read_pcm16_mono(temp)?;
-        let mut options = request.base.clone();
-        options.model = request.model_path.display().to_string();
-        options.device = "cpu".into();
-        options.compute_type = "int8".into();
-        options.beam_size = options.beam_size.max(2);
-        options.language = request.language.clone();
-        options.initialize_timeout = Duration::from_secs(15 * 60);
-        recognizer.initialize(&options).await?;
-
-        let mut captions = Vec::new();
-        let mut offset = Duration::ZERO;
-        for chunk in pcm.chunks(CHUNK_SAMPLES) {
-            if cancel.is_cancelled() {
-                recognizer.shutdown().await;
-                return Err(CorrectionError::Cancelled);
-            }
-            let updates = recognizer.recognize(chunk).await?;
-            for update in updates {
-                if update.kind != TranscriptUpdateKind::FinalCandidate || update.text.trim().is_empty() {
-                    continue;
-                }
-                let start = offset + update.start;
-                let end = offset + update.end;
-                captions.push(CorrectedCaption {
-                    start,
-                    end: if end < start { start } else { end },
-                    text: update.text.trim().to_string(),
-                    confidence: update.confidence,
-                });
-            }
-            offset += Duration::from_secs_f64(chunk.len() as f64 / f64::from(SAMPLE_RATE));
-        }
-        recognizer.shutdown().await;
+        let _ = std::fs::remove_file(temp);
+        let captions =
+            match transcribe_file_pcm(&pcm, engine.vad, engine.backend, engine.speakers, cancel.clone(), progress).await {
+                Ok(captions) => captions,
+                Err(_) if cancel.is_cancelled() => return Err(CorrectionError::Cancelled),
+                Err(e) => return Err(e.into()),
+            };
         export(request, &captions)
     }
 }
 
-pub fn export(request: &CorrectionRequest, captions: &[CorrectedCaption]) -> Result<CorrectionResult, CorrectionError> {
+/// What transcribes the recording.
+#[derive(Clone)]
+pub struct CorrectionEngine {
+    pub vad: VadFactory,
+    pub backend: FileBackend,
+    pub speakers: Option<SpeakerConfig>,
+}
+
+/// Writes `corrected-transcript.json`, `.txt` and `.srt` (speaker labels included when present).
+pub fn export(request: &CorrectionRequest, captions: &[FileCaption]) -> Result<CorrectionResult, CorrectionError> {
     let json_path = request.output_directory.join("corrected-transcript.json");
     let text_path = request.output_directory.join("corrected-transcript.txt");
     let srt_path = request.output_directory.join("corrected-transcript.srt");
     let doc = JsonDoc {
         session_id: id_n(&request.session_id),
         language: request.language.clone(),
-        model: "medium",
-        compute_type: "int8",
+        model: request.model.clone(),
         created_at: to_iso(&now_local()),
         segments: captions
             .iter()
@@ -204,7 +180,7 @@ pub fn export(request: &CorrectionRequest, captions: &[CorrectedCaption]) -> Res
                 start: round3(c.start),
                 end: round3(c.end),
                 text: c.text.clone(),
-                confidence: c.confidence,
+                speaker: c.speaker.clone(),
             })
             .collect(),
     };
@@ -212,12 +188,18 @@ pub fn export(request: &CorrectionRequest, captions: &[CorrectedCaption]) -> Res
     let mut txt = String::new();
     let mut srt = String::new();
     for (i, caption) in captions.iter().enumerate() {
-        txt.push('[');
-        txt.push_str(&clock(caption.start));
-        txt.push_str("] ");
-        txt.push_str(&caption.text);
-        txt.push('\n');
-        srt.push_str(&format!("{}\r\n{} --> {}\r\n{}\r\n\r\n", i + 1, srt_time(caption.start), srt_time(caption.end), caption.text));
+        let (txt_label, srt_label) = match caption.speaker.as_deref() {
+            Some(s) => (format!("[{s}] "), format!("{s}: ")),
+            None => (String::new(), String::new()),
+        };
+        txt.push_str(&format!("[{}] {txt_label}{}\n", clock(caption.start), caption.text));
+        srt.push_str(&format!(
+            "{}\r\n{} --> {}\r\n{srt_label}{}\r\n\r\n",
+            i + 1,
+            srt_time(caption.start),
+            srt_time(caption.end),
+            caption.text
+        ));
     }
     write_atomic(&json_path, json.as_bytes())?;
     write_atomic(&text_path, txt.as_bytes())?;
@@ -230,8 +212,7 @@ pub fn export(request: &CorrectionRequest, captions: &[CorrectedCaption]) -> Res
 struct JsonDoc {
     session_id: String,
     language: String,
-    model: &'static str,
-    compute_type: &'static str,
+    model: String,
     created_at: String,
     segments: Vec<JsonSeg>,
 }
@@ -243,7 +224,8 @@ struct JsonSeg {
     start: f64,
     end: f64,
     text: String,
-    confidence: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    speaker: Option<String>,
 }
 
 fn round3(value: Duration) -> f64 {
@@ -265,8 +247,9 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), CorrectionError> {
     std::fs::rename(&tmp, path).map_err(|e| CorrectionError::Message(e.to_string()))
 }
 
-/// 16 kHz mono PCM s16le. Other layouts are rejected so a stereo file cannot be read as captions.
-fn read_pcm16_mono(path: &Path) -> Result<Vec<i16>, CorrectionError> {
+/// Reads a 16 kHz mono PCM s16le WAV. Other layouts are rejected so a stereo file cannot be read
+/// as captions.
+pub fn read_pcm16_mono(path: &Path) -> Result<Vec<i16>, CorrectionError> {
     let bytes = std::fs::read(path).map_err(|e| CorrectionError::Message(e.to_string()))?;
     if bytes.len() < 44 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
         return Err(CorrectionError::Message("Correction audio is not a WAV file.".into()));
@@ -323,88 +306,108 @@ pub fn write_test_wav(path: &Path, samples: &[i16]) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kiku_core::TranscriptUpdate;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use crate::api::tests::ThresholdVad;
+    use crate::OfflineTranscriber;
+    use std::sync::Arc;
 
     struct CopyExtractor;
 
     #[async_trait]
     impl MeetingAudioExtractor for CopyExtractor {
         async fn extract(&self, media: &Path, wav: &Path, _: &CancellationToken) -> Result<(), CorrectionError> {
-            tokio::fs::copy(media, wav).await.map_err(|e| CorrectionError::Message(e.to_string()))?;
+            std::fs::copy(media, wav).map_err(|e| CorrectionError::Message(e.to_string()))?;
             Ok(())
         }
     }
 
-    struct FakeRecognizer {
-        calls: AtomicUsize,
+    struct Fixed;
+    impl OfflineTranscriber for Fixed {
+        fn transcribe(&self, _: &[f32]) -> Result<String, SpeechError> {
+            Ok("  こんにちは  ".into())
+        }
     }
 
-    #[async_trait]
-    impl SpeechRecognizer for FakeRecognizer {
-        async fn initialize(&mut self, options: &SpeechOptions) -> Result<(), SpeechError> {
-            assert!(options.model.contains("ggml-medium"));
-            assert_eq!(options.compute_type, "int8");
-            assert!(options.beam_size >= 2);
-            Ok(())
+    fn request(dir: &Path, media: PathBuf) -> CorrectionRequest {
+        CorrectionRequest {
+            session_id: Uuid::nil(),
+            media_path: media,
+            output_directory: dir.to_path_buf(),
+            language: "ja".into(),
+            model: "parakeet-tdt_ctc-0.6b-ja".into(),
         }
-        async fn recognize(&mut self, pcm: &[i16]) -> Result<Vec<TranscriptUpdate>, SpeechError> {
-            let n = self.calls.fetch_add(1, Ordering::Relaxed);
-            if n > 0 {
-                return Ok(vec![]);
-            }
-            let _ = pcm;
-            Ok(vec![
-                TranscriptUpdate {
-                    session_id: Uuid::nil(),
-                    kind: TranscriptUpdateKind::Partial,
-                    start: Duration::from_millis(100),
-                    end: Duration::from_millis(200),
-                    text: "ignore".into(),
-                    confidence: None,
-                    sequence: 1,
-                },
-                TranscriptUpdate {
-                    session_id: Uuid::nil(),
-                    kind: TranscriptUpdateKind::FinalCandidate,
-                    start: Duration::from_millis(500),
-                    end: Duration::from_millis(1500),
-                    text: "  こんにちは  ".into(),
-                    confidence: Some(0.5),
-                    sequence: 2,
-                },
-            ])
-        }
-        async fn shutdown(&mut self) {}
     }
 
     #[tokio::test]
-    async fn correction_exports_finals_only_and_deletes_the_temp_wav() {
+    async fn correction_transcribes_the_recording_and_deletes_the_temp_wav() {
         let dir = tempfile::tempdir().unwrap();
         let wav = dir.path().join("source.wav");
-        write_test_wav(&wav, &[0, 1, -1, 2]).unwrap();
-        let model = dir.path().join("ggml-medium-q8_0.bin");
-        std::fs::write(&model, b"model").unwrap();
+        let mut pcm = vec![0i16; 8_000];
+        pcm.extend(std::iter::repeat_n(500, 16_000));
+        pcm.extend(std::iter::repeat_n(0, 8_000));
+        write_test_wav(&wav, &pcm).unwrap();
         let service = PostMeetingCorrection::new(CopyExtractor);
-        let request = CorrectionRequest {
-            session_id: Uuid::nil(),
-            media_path: wav,
-            output_directory: dir.path().to_path_buf(),
-            language: "ja".into(),
-            model_path: model,
-            base: SpeechOptions { beam_size: 1, ..SpeechOptions::default() },
-        };
-        let mut recognizer = FakeRecognizer { calls: AtomicUsize::new(0) };
-        let result = service.run(&mut recognizer, &request, &CancellationToken::new()).await.unwrap();
+        let engine = CorrectionEngine { vad: ThresholdVad::factory(), backend: FileBackend::Local(Arc::new(Fixed)), speakers: None };
+        let request = request(dir.path(), wav);
+        let result = service.run(&request, engine, &CancellationToken::new(), Arc::new(|_| {})).await.unwrap();
         assert_eq!(result.segment_count, 1);
-        let text = std::fs::read_to_string(&result.text_path).unwrap();
-        assert_eq!(text, "[00:00:00] こんにちは\n");
+        assert_eq!(std::fs::read_to_string(&result.text_path).unwrap(), "[00:00:00] こんにちは\n");
         let srt = std::fs::read_to_string(&result.srt_path).unwrap();
-        assert!(srt.contains("00:00:00,500 --> 00:00:01,500"));
+        assert_eq!(srt, "1\r\n00:00:00,500 --> 00:00:01,500\r\nこんにちは\r\n\r\n");
         let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&result.json_path).unwrap()).unwrap();
-        assert_eq!(json["model"], "medium");
+        assert_eq!(json["model"], "parakeet-tdt_ctc-0.6b-ja");
         assert_eq!(json["segments"][0]["text"], "こんにちは");
+        assert!(json["segments"][0].get("speaker").is_none());
         assert!(!dir.path().join(format!(".correction-{}.wav", id_n(&Uuid::nil()))).exists());
+    }
+
+    #[test]
+    fn exports_include_speaker_labels() {
+        let dir = tempfile::tempdir().unwrap();
+        let caption = |s: u64, text: &str, speaker: Option<&str>| FileCaption {
+            start: Duration::from_secs(s),
+            end: Duration::from_secs(s + 2),
+            text: text.into(),
+            speaker: speaker.map(str::to_string),
+        };
+        let captions = [caption(1, "はい", Some("S1")), caption(65, "どうも", Some("S2")), caption(70, "x", None)];
+        let result = export(&request(dir.path(), PathBuf::new()), &captions).unwrap();
+        assert_eq!(result.segment_count, 3);
+        assert_eq!(
+            std::fs::read_to_string(&result.text_path).unwrap(),
+            "[00:00:01] [S1] はい\n[00:01:05] [S2] どうも\n[00:01:10] x\n"
+        );
+        let srt = std::fs::read_to_string(&result.srt_path).unwrap();
+        assert!(srt.starts_with("1\r\n00:00:01,000 --> 00:00:03,000\r\nS1: はい\r\n\r\n2\r\n"));
+        assert!(srt.ends_with("00:01:10,000 --> 00:01:12,000\r\nx\r\n\r\n"));
+        let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&result.json_path).unwrap()).unwrap();
+        assert_eq!(json["segments"][1]["speaker"], "S2");
+        assert_eq!(json["segments"][1]["sequenceNumber"], 2);
+        assert_eq!(json["segments"][1]["start"], 65.0);
+    }
+
+    #[tokio::test]
+    async fn cancellation_is_reported_as_cancelled() {
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("source.wav");
+        write_test_wav(&wav, &[500; 32_000]).unwrap();
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        let engine = CorrectionEngine { vad: ThresholdVad::factory(), backend: FileBackend::Local(Arc::new(Fixed)), speakers: None };
+        let err = PostMeetingCorrection::new(CopyExtractor)
+            .run(&request(dir.path(), wav), engine, &cancel, Arc::new(|_| {}))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, CorrectionError::Cancelled));
+    }
+
+    #[test]
+    fn wav_reader_rejects_non_wav_and_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("a.wav");
+        write_test_wav(&wav, &[1, -2, 3]).unwrap();
+        assert_eq!(read_pcm16_mono(&wav).unwrap(), vec![1, -2, 3]);
+        std::fs::write(&wav, b"not a wav file at all, definitely not one........").unwrap();
+        assert!(read_pcm16_mono(&wav).is_err());
     }
 
     #[test]

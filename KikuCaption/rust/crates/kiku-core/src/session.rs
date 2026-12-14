@@ -1,7 +1,7 @@
-//! The meeting lifecycle. The state machine is pure: it holds no audio, worker or database.
+//! The meeting lifecycle. The state machine is pure: it holds no audio, recognizer or database.
 //! Capabilities are snapshotted once at start so a settings change cannot alter a running meeting.
 
-use crate::SessionState;
+use crate::{CaptionMode, SessionState};
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
 
@@ -16,6 +16,9 @@ pub enum PreflightSeverity {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PreflightCheck {
+    /// Stable key for the UI (`Preflight.<code>` / `Preflight.Fail.<code>`), e.g. `LocalAsrModel`.
+    pub code: String,
+    /// Chinese label, kept for logs and as a fallback.
     pub name: String,
     pub severity: PreflightSeverity,
     pub detail: String,
@@ -25,8 +28,19 @@ pub struct PreflightCheck {
 #[derive(Debug, Clone)]
 pub struct PreflightInputs {
     pub speech_recognition_requested: bool,
-    pub speech_worker_ok: bool,
-    pub model_ok: bool,
+    pub caption_mode: CaptionMode,
+    /// The sherpa-onnx runtime libraries are present (needed by both caption modes).
+    pub sherpa_runtime_ok: bool,
+    /// The selected local CTC model is installed (`LocalCtc`).
+    pub local_model_ok: bool,
+    /// The Silero VAD model is installed (`LlmApi`).
+    pub vad_model_ok: bool,
+    /// Endpoint and model are configured (`LlmApi`).
+    pub asr_api_config_ok: bool,
+    /// The ASR API key decrypts, or the auth mode needs no key (`LlmApi`).
+    pub asr_api_key_readable: bool,
+    pub speaker_labels_requested: bool,
+    pub speaker_model_ok: bool,
     pub sqlite_ok: bool,
     pub wasapi_device_ok: bool,
     pub output_writable: bool,
@@ -46,8 +60,14 @@ impl Default for PreflightInputs {
     fn default() -> Self {
         Self {
             speech_recognition_requested: true,
-            speech_worker_ok: false,
-            model_ok: false,
+            caption_mode: CaptionMode::LocalCtc,
+            sherpa_runtime_ok: false,
+            local_model_ok: false,
+            vad_model_ok: false,
+            asr_api_config_ok: false,
+            asr_api_key_readable: false,
+            speaker_labels_requested: false,
+            speaker_model_ok: false,
             sqlite_ok: false,
             wasapi_device_ok: false,
             output_writable: false,
@@ -71,6 +91,8 @@ pub struct PreflightReport {
     pub checks: Vec<PreflightCheck>,
     pub recording_available: bool,
     pub translation_available: bool,
+    /// Speech is on, labels were requested, and the speaker model and runtime are present.
+    pub speaker_labels_available: bool,
 }
 
 impl PreflightReport {
@@ -84,47 +106,86 @@ impl PreflightReport {
 }
 
 pub fn evaluate_preflight(inputs: &PreflightInputs) -> PreflightReport {
-    let mut checks = vec![
-        required_or_skip("语音识别程序", inputs.speech_worker_ok, "缺少 kiku-worker（请重新安装）", inputs.speech_recognition_requested),
-        required_or_skip("Whisper small 模型", inputs.model_ok, "模型未下载（环境页可一键下载）", inputs.speech_recognition_requested),
-        required("SQLite 可打开", inputs.sqlite_ok, "数据库无法打开"),
-        required("系统音频输出设备", inputs.wasapi_device_ok, "未检测到 WASAPI 输出设备"),
-        required("输出目录可写", inputs.output_writable, "输出目录不可写（请选择用户可写目录）"),
+    let mut checks = speech_checks(inputs);
+    checks.extend([
+        required("Sqlite", "SQLite 可打开", inputs.sqlite_ok, "数据库无法打开"),
+        required("AudioDevice", "系统音频输出设备", inputs.wasapi_device_ok, "未检测到 WASAPI 输出设备"),
+        required("OutputDirectory", "输出目录可写", inputs.output_writable, "输出目录不可写（请选择用户可写目录）"),
         required(
+            "DiskSpace",
             "磁盘空间充足",
             inputs.disk_ok,
             &format!("可用 {:.1} GB < 需 {:.1} GB", inputs.free_disk_gb, inputs.required_disk_gb),
         ),
-    ];
+    ]);
     let recording_available = inputs.ffmpeg_ok && inputs.ffprobe_ok && inputs.encoder_ok && inputs.capture_target_ok;
-    checks.push(warnable("FFmpeg / ffprobe", inputs.ffmpeg_ok && inputs.ffprobe_ok, "未找到 FFmpeg/ffprobe（可仅字幕，不录屏）"));
-    checks.push(warnable("视频编码器探测", inputs.encoder_ok, "编码器不可用（可仅字幕）"));
-    checks.push(warnable("捕获目标有效", inputs.capture_target_ok, "所选捕获目标无效（请重新选择）"));
+    checks.push(warnable("FFmpeg", "FFmpeg / ffprobe", inputs.ffmpeg_ok && inputs.ffprobe_ok, "未找到 FFmpeg/ffprobe（可仅字幕，不录屏）"));
+    checks.push(warnable("Encoder", "视频编码器探测", inputs.encoder_ok, "编码器不可用（可仅字幕）"));
+    checks.push(warnable("CaptureTarget", "捕获目标有效", inputs.capture_target_ok, "所选捕获目标无效（请重新选择）"));
 
     let mut translation_available = false;
     if inputs.translation_enabled {
         let ok = inputs.translation_config_ok && inputs.dpapi_key_readable;
         translation_available = ok;
-        checks.push(warnable("翻译配置 + 密钥", ok, "翻译配置或密钥不可用（将只保存原文）"));
+        checks.push(warnable("Translation", "翻译配置 + 密钥", ok, "翻译配置或密钥不可用（将只保存原文）"));
     }
 
-    PreflightReport { checks, recording_available, translation_available }
+    let speaker_labels_available = inputs.speech_recognition_requested
+        && inputs.speaker_labels_requested
+        && inputs.sherpa_runtime_ok
+        && inputs.speaker_model_ok;
+    PreflightReport { checks, recording_available, translation_available, speaker_labels_available }
 }
 
-fn required(name: &str, ok: bool, fail: &str) -> PreflightCheck {
-    PreflightCheck { name: name.into(), severity: if ok { PreflightSeverity::Pass } else { PreflightSeverity::Block }, detail: if ok { "通过" } else { fail }.into() }
-}
-
-fn required_or_skip(name: &str, ok: bool, fail: &str, needed: bool) -> PreflightCheck {
-    if needed {
-        required(name, ok, fail)
-    } else {
-        PreflightCheck { name: name.into(), severity: PreflightSeverity::Skip, detail: "当前录制模式不需要".into() }
+/// Recognition prerequisites for the selected caption mode; skipped rows when recording only.
+fn speech_checks(inputs: &PreflightInputs) -> Vec<PreflightCheck> {
+    let needed = inputs.speech_recognition_requested;
+    let mut checks = vec![required_or_skip(
+        "SherpaRuntime",
+        "语音识别运行库",
+        inputs.sherpa_runtime_ok,
+        "缺少 sherpa-onnx 运行库（请重新安装）",
+        needed,
+    )];
+    match inputs.caption_mode {
+        CaptionMode::LocalCtc => checks.push(required_or_skip(
+            "LocalAsrModel",
+            "本地识别模型",
+            inputs.local_model_ok,
+            "本地识别模型未下载（环境页可一键下载）",
+            needed,
+        )),
+        CaptionMode::LlmApi => {
+            checks.push(required_or_skip("VadModel", "语音活动检测模型", inputs.vad_model_ok, "VAD 模型未下载（环境页可一键下载）", needed));
+            checks.push(required_or_skip(
+                "AsrApi",
+                "语音识别 API 配置 + 密钥",
+                inputs.asr_api_config_ok && inputs.asr_api_key_readable,
+                "语音识别 API 未配置或密钥不可用",
+                needed,
+            ));
+        }
     }
+    if needed && inputs.speaker_labels_requested {
+        checks.push(warnable("SpeakerModel", "说话人模型", inputs.speaker_model_ok, "说话人模型未下载（字幕不显示说话人）"));
+    }
+    checks
 }
 
-fn warnable(name: &str, ok: bool, fail: &str) -> PreflightCheck {
-    PreflightCheck { name: name.into(), severity: if ok { PreflightSeverity::Pass } else { PreflightSeverity::Warn }, detail: if ok { "通过" } else { fail }.into() }
+fn check(code: &str, name: &str, severity: PreflightSeverity, detail: &str) -> PreflightCheck {
+    PreflightCheck { code: code.into(), name: name.into(), severity, detail: detail.into() }
+}
+
+fn required(code: &str, name: &str, ok: bool, fail: &str) -> PreflightCheck {
+    if ok { check(code, name, PreflightSeverity::Pass, "通过") } else { check(code, name, PreflightSeverity::Block, fail) }
+}
+
+fn required_or_skip(code: &str, name: &str, ok: bool, fail: &str, needed: bool) -> PreflightCheck {
+    if needed { required(code, name, ok, fail) } else { check(code, name, PreflightSeverity::Skip, "当前录制模式不需要") }
+}
+
+fn warnable(code: &str, name: &str, ok: bool, fail: &str) -> PreflightCheck {
+    if ok { check(code, name, PreflightSeverity::Pass, "通过") } else { check(code, name, PreflightSeverity::Warn, fail) }
 }
 
 /// What one meeting will do. Translation and correction both require recognition.
@@ -135,6 +196,8 @@ pub struct SessionCapabilities {
     pub speech_recognition_enabled: bool,
     pub translation_enabled: bool,
     pub post_meeting_correction_enabled: bool,
+    /// Speaker labels (local voiceprints) for this meeting; requires recognition.
+    pub speaker_labels_enabled: bool,
 }
 
 impl SessionCapabilities {
@@ -149,7 +212,14 @@ impl SessionCapabilities {
             speech_recognition_enabled,
             translation_enabled: speech_recognition_enabled && translation_effective,
             post_meeting_correction_enabled: speech_recognition_enabled && post_meeting_correction_requested,
+            speaker_labels_enabled: false,
         }
+    }
+
+    /// Turns speaker labels on when available (see [`PreflightReport::speaker_labels_available`]).
+    pub fn with_speaker_labels(mut self, available: bool) -> Self {
+        self.speaker_labels_enabled = self.speech_recognition_enabled && available;
+        self
     }
 
     pub fn is_recording_only(self) -> bool {
@@ -351,11 +421,10 @@ mod tests {
         assert!(full.translation_enabled && full.post_meeting_correction_enabled);
     }
 
-    #[test]
-    fn preflight_blocks_on_missing_model_and_skips_speech_when_recording_only() {
-        let mut inputs = PreflightInputs {
-            speech_worker_ok: true,
-            model_ok: false,
+    fn ready_local() -> PreflightInputs {
+        PreflightInputs {
+            sherpa_runtime_ok: true,
+            local_model_ok: true,
             sqlite_ok: true,
             wasapi_device_ok: true,
             output_writable: true,
@@ -365,9 +434,19 @@ mod tests {
             encoder_ok: true,
             capture_target_ok: true,
             ..PreflightInputs::default()
-        };
+        }
+    }
+
+    fn severity(report: &PreflightReport, code: &str) -> Option<PreflightSeverity> {
+        report.checks.iter().find(|c| c.code == code).map(|c| c.severity)
+    }
+
+    #[test]
+    fn preflight_blocks_on_missing_model_and_skips_speech_when_recording_only() {
+        let mut inputs = PreflightInputs { local_model_ok: false, ..ready_local() };
         let blocked = evaluate_preflight(&inputs);
         assert!(blocked.has_blocking());
+        assert_eq!(severity(&blocked, "LocalAsrModel"), Some(PreflightSeverity::Block));
         assert!(blocked.recording_available);
 
         inputs.speech_recognition_requested = false;
@@ -376,26 +455,53 @@ mod tests {
         assert!(!report.has_blocking());
         assert!(report.has_warnings());
         assert!(!report.recording_available);
-        assert!(report.checks.iter().any(|c| c.name == "Whisper small 模型" && c.severity == PreflightSeverity::Skip));
+        assert_eq!(severity(&report, "LocalAsrModel"), Some(PreflightSeverity::Skip));
+        assert_eq!(severity(&report, "SherpaRuntime"), Some(PreflightSeverity::Skip));
+    }
+
+    #[test]
+    fn local_mode_needs_runtime_and_model_but_not_vad_or_api() {
+        let report = evaluate_preflight(&ready_local());
+        assert!(!report.has_blocking() && !report.has_warnings());
+        assert_eq!(severity(&report, "VadModel"), None);
+        assert_eq!(severity(&report, "AsrApi"), None);
+        let no_runtime = evaluate_preflight(&PreflightInputs { sherpa_runtime_ok: false, ..ready_local() });
+        assert_eq!(severity(&no_runtime, "SherpaRuntime"), Some(PreflightSeverity::Block));
+    }
+
+    #[test]
+    fn api_mode_needs_vad_and_a_configured_api_but_no_local_model() {
+        let base = PreflightInputs { caption_mode: CaptionMode::LlmApi, local_model_ok: false, ..ready_local() };
+        let missing = evaluate_preflight(&base);
+        assert_eq!(severity(&missing, "LocalAsrModel"), None);
+        assert_eq!(severity(&missing, "VadModel"), Some(PreflightSeverity::Block));
+        assert_eq!(severity(&missing, "AsrApi"), Some(PreflightSeverity::Block));
+        let no_key = PreflightInputs { vad_model_ok: true, asr_api_config_ok: true, ..base.clone() };
+        assert!(evaluate_preflight(&no_key).has_blocking());
+        let ready = PreflightInputs { asr_api_key_readable: true, ..no_key };
+        assert!(!evaluate_preflight(&ready).has_blocking());
+    }
+
+    #[test]
+    fn a_missing_speaker_model_only_warns_and_disables_labels() {
+        let wanted = PreflightInputs { speaker_labels_requested: true, ..ready_local() };
+        let report = evaluate_preflight(&wanted);
+        assert!(!report.has_blocking());
+        assert_eq!(severity(&report, "SpeakerModel"), Some(PreflightSeverity::Warn));
+        assert!(!report.speaker_labels_available);
+        let ok = evaluate_preflight(&PreflightInputs { speaker_model_ok: true, ..wanted });
+        assert!(ok.speaker_labels_available && !ok.has_warnings());
+        let caps = SessionCapabilities::compute(true, true, false, false).with_speaker_labels(ok.speaker_labels_available);
+        assert!(caps.speaker_labels_enabled);
+        assert!(!SessionCapabilities::compute(true, false, false, false).with_speaker_labels(true).speaker_labels_enabled);
+        let off = evaluate_preflight(&ready_local());
+        assert_eq!(severity(&off, "SpeakerModel"), None);
+        assert!(!off.speaker_labels_available);
     }
 
     #[test]
     fn translation_failure_is_a_warning() {
-        let inputs = PreflightInputs {
-            speech_worker_ok: true,
-            model_ok: true,
-            sqlite_ok: true,
-            wasapi_device_ok: true,
-            output_writable: true,
-            disk_ok: true,
-            ffmpeg_ok: true,
-            ffprobe_ok: true,
-            encoder_ok: true,
-            capture_target_ok: true,
-            translation_enabled: true,
-            translation_config_ok: false,
-            ..PreflightInputs::default()
-        };
+        let inputs = PreflightInputs { translation_enabled: true, translation_config_ok: false, ..ready_local() };
         let report = evaluate_preflight(&inputs);
         assert!(!report.has_blocking());
         assert!(!report.translation_available);

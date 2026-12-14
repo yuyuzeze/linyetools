@@ -1,6 +1,7 @@
-//! Model files: a pinned GGML catalog, an HTTPS downloader that verifies before it publishes,
-//! and a runtime load check that asks `kiku-worker --check-model` whether whisper.cpp accepts
-//! the file. Nothing here starts a recognition session.
+//! Downloadable components: a pinned catalog of sherpa-onnx models (local recognition, VAD,
+//! speaker embeddings), an HTTPS downloader that verifies every file before it publishes it, and
+//! environment probes (FFmpeg, the sherpa-onnx runtime, installed models). Nothing here loads a
+//! model or starts a recognition session.
 
 mod catalog;
 mod coordinator;
@@ -8,16 +9,17 @@ mod download;
 mod http;
 mod probes;
 mod progress;
-mod runtime;
 mod security;
 mod usage;
 
-pub use catalog::{model_directory, ModelCatalog, ModelCatalogEntry, ModelRole};
+pub use catalog::{model_directory, ComponentFile, ComponentKind, ModelCatalog, ModelCatalogEntry, PARAKEET_JA, SILERO_VAD, SPEAKER_CAMPPLUS};
 pub use coordinator::{InstallError, ModelDownloadCoordinator, ModelDownloadOptions, ModelInstallStatus, VerificationLevel};
 pub use download::{DownloadError, DownloadResult, DownloadSpec, SecureDownloader};
 pub use http::{ChunkReader, RawHttpTransport, RawResponse, ReqwestTransport};
-pub use probes::{check_environment, classify_tool, run_version, version_token, EnvironmentFacts, ToolRun};
+pub use probes::{
+    check_environment, classify_tool, probe_sherpa_runtime, run_version, sherpa_runtime_dir, version_token, EnvironmentFacts,
+    SherpaRuntimeProbe, ToolRun, SHERPA_RUNTIME_FILES,
+};
 pub use progress::{InstallProgress, PHASE_DOWNLOADING, PHASE_VERIFYING};
-pub use runtime::{ModelRuntimeLoadResult, ModelRuntimeLoader, NativeModelRuntimeLoader};
 pub use security::{is_allowed_url, is_contained_within, is_safe_relative_install_path, is_valid_sha256, sanitize_url};
 pub use usage::{ModelLease, ModelUsageRegistry};

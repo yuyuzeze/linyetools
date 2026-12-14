@@ -1,5 +1,5 @@
-//! Per-model reference count. A model is in use while its count is above zero, so a download
-//! cannot replace a file the worker still has open. Small and medium are counted separately.
+//! Per-component reference count. A model is in use while its count is above zero, so a download
+//! cannot replace a file a recognizer still has open. Each catalog id is counted separately.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -72,16 +72,16 @@ mod tests {
     #[test]
     fn leases_are_independent_and_idempotent() {
         let registry = Arc::new(ModelUsageRegistry::new());
-        let a = registry.acquire("whisper-small");
-        let b = registry.acquire("Whisper-Small");
-        let medium = registry.acquire("whisper-medium");
-        assert!(registry.is_in_use("whisper-small"));
-        assert!(registry.is_in_use("whisper-medium"));
+        let a = registry.acquire("parakeet-tdt_ctc-0.6b-ja");
+        let b = registry.acquire("Parakeet-TDT_CTC-0.6b-ja");
+        let vad = registry.acquire("silero-vad");
+        assert!(registry.is_in_use("parakeet-tdt_ctc-0.6b-ja"));
+        assert!(registry.is_in_use("silero-vad"));
         drop(a);
-        assert!(registry.is_in_use("whisper-small"));
+        assert!(registry.is_in_use("parakeet-tdt_ctc-0.6b-ja"));
         b.release();
-        assert!(!registry.is_in_use("whisper-small"));
-        drop(medium);
-        assert!(!registry.is_in_use("whisper-medium"));
+        assert!(!registry.is_in_use("parakeet-tdt_ctc-0.6b-ja"));
+        drop(vad);
+        assert!(!registry.is_in_use("silero-vad"));
     }
 }

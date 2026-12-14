@@ -1,4 +1,5 @@
-//! A minimal OpenAI-compatible Chat Completions client shared by translation and summaries.
+//! A minimal OpenAI-compatible Chat Completions client shared by translation, summaries and API
+//! transcription (text or multimodal content parts).
 //!
 //! The endpoint is the full request URL (no vendor URL shape is assumed); `api-version` is appended
 //! only when configured; HTTPS is enforced; the response body is size-capped; failures map to
@@ -83,8 +84,14 @@ impl Default for ApiSettings {
 }
 
 impl ApiSettings {
+    /// Translation requests. Capped at 5 minutes, matching the translation settings UI.
     pub fn timeout(&self) -> Duration {
-        Duration::from_secs(self.timeout_seconds.clamp(1, 300) as u64)
+        clamped_timeout(self.timeout_seconds, 300)
+    }
+
+    /// ASR segment requests. `AsrApiTimeoutSeconds` is allowed up to 10 minutes.
+    pub fn asr_timeout(&self) -> Duration {
+        clamped_timeout(self.timeout_seconds, 600)
     }
     pub fn effective_max_retries(&self) -> u32 {
         self.max_retries.clamp(0, 10) as u32
@@ -95,6 +102,10 @@ impl ApiSettings {
     pub fn effective_queue_length(&self) -> usize {
         self.max_queue_length.clamp(1, 100_000)
     }
+}
+
+fn clamped_timeout(seconds: i32, max: i32) -> Duration {
+    Duration::from_secs(seconds.clamp(1, max) as u64)
 }
 
 pub type SharedSettings = Arc<RwLock<ApiSettings>>;
@@ -110,6 +121,29 @@ impl KeySource for kiku_config::SecretStore {
             return Err("未配置 API Key。".into());
         }
         self.read_api_key().map_err(|_| "读取 API Key 失败（密文可能损坏）。".to_string())
+    }
+}
+
+/// A [`KeySource`] backed by a closure, e.g. the ASR key in the app:
+/// `FnKeySource::new(move || secrets.read_asr_api_key().map_err(|_| "…".into()))`.
+/// The closure is called once per request; it must not log the key.
+pub struct FnKeySource<F>(F);
+
+impl<F> FnKeySource<F>
+where
+    F: Fn() -> Result<String, String> + Send + Sync,
+{
+    pub fn new(read: F) -> Self {
+        Self(read)
+    }
+}
+
+impl<F> KeySource for FnKeySource<F>
+where
+    F: Fn() -> Result<String, String> + Send + Sync,
+{
+    fn api_key(&self) -> Result<String, String> {
+        (self.0)()
     }
 }
 
@@ -153,13 +187,103 @@ pub fn backoff_delay(attempt: u32, retry_after: Option<Duration>, jitter01: f64,
     }
 }
 
+/// Runs `op` (given the 0-based attempt number) and retries retryable failures up to
+/// `max_retries` times with [`backoff_delay`] (random jitter). Non-retryable errors return at once.
+pub async fn with_retries<T, F, Fut>(max_retries: u32, base: Duration, max: Duration, what: &str, mut op: F) -> Result<T, ApiError>
+where
+    F: FnMut(u32) -> Fut,
+    Fut: std::future::Future<Output = Result<T, ApiError>>,
+{
+    let mut attempt = 0u32;
+    loop {
+        match op(attempt).await {
+            Err(e) if e.code.is_retryable() && attempt < max_retries => {
+                attempt += 1;
+                let delay = backoff_delay(attempt, e.retry_after, rand::random::<f64>(), base, max);
+                tracing::warn!(code = %e.code, attempt, delay_ms = delay.as_millis() as u64, what, "{what} request failed; retrying");
+                tokio::time::sleep(delay).await;
+            }
+            other => return other,
+        }
+    }
+}
+
+/// One element of a multimodal user message.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ContentPart<'a> {
+    Text(&'a str),
+    /// `{"type":"input_audio","input_audio":{"data":<base64>,"format":<format>}}`.
+    InputAudio { base64: &'a str, format: &'a str },
+}
+
+/// The user message: a plain string (translation, summaries) or content parts (audio).
+#[derive(Debug, Clone, PartialEq)]
+pub enum UserContent<'a> {
+    Text(&'a str),
+    Parts(Vec<ContentPart<'a>>),
+}
+
+impl UserContent<'_> {
+    fn to_json(&self) -> serde_json::Value {
+        match self {
+            Self::Text(t) => json!(t),
+            Self::Parts(parts) => parts
+                .iter()
+                .map(|p| match p {
+                    ContentPart::Text(t) => json!({ "type": "text", "text": t }),
+                    ContentPart::InputAudio { base64, format } => {
+                        json!({ "type": "input_audio", "input_audio": { "data": base64, "format": format } })
+                    }
+                })
+                .collect(),
+        }
+    }
+}
+
 pub struct ChatRequest<'a> {
     pub model: &'a str,
     pub system: &'a str,
-    pub user: &'a str,
+    pub user: UserContent<'a>,
     pub max_tokens: u32,
+    pub temperature: f64,
+    /// Omitted from the body when `None`.
+    pub top_p: Option<f64>,
     pub timeout: Duration,
     pub max_response_bytes: usize,
+}
+
+impl<'a> ChatRequest<'a> {
+    /// A text request with the translation/summary sampling (temperature 0.2, top_p 0.9).
+    pub fn text(model: &'a str, system: &'a str, user: &'a str, max_tokens: u32, timeout: Duration, max_response_bytes: usize) -> Self {
+        Self {
+            model,
+            system,
+            user: UserContent::Text(user),
+            max_tokens,
+            temperature: 0.2,
+            top_p: Some(0.9),
+            timeout,
+            max_response_bytes,
+        }
+    }
+
+    /// The JSON request body (non-streaming).
+    pub fn body(&self) -> serde_json::Value {
+        let mut body = json!({
+            "model": self.model,
+            "messages": [
+                { "role": "system", "content": self.system },
+                { "role": "user", "content": self.user.to_json() },
+            ],
+            "temperature": self.temperature,
+            "max_tokens": self.max_tokens,
+            "stream": false,
+        });
+        if let Some(p) = self.top_p {
+            body["top_p"] = json!(p);
+        }
+        body
+    }
 }
 
 pub struct ChatClient {
@@ -214,17 +338,7 @@ impl ChatClient {
         if !s.api_version.trim().is_empty() {
             url.query_pairs_mut().append_pair("api-version", s.api_version.trim());
         }
-        let body = json!({
-            "model": req.model,
-            "messages": [
-                { "role": "system", "content": req.system },
-                { "role": "user", "content": req.user },
-            ],
-            "temperature": 0.2,
-            "top_p": 0.9,
-            "max_tokens": req.max_tokens,
-            "stream": false,
-        });
+        let body = req.body();
         let mut rb = self
             .client(&s.proxy)?
             .post(url)
@@ -358,6 +472,92 @@ mod tests {
             Some("code=ratelimit,type=tokens")
         );
         assert_eq!(safe_error_detail("x"), None);
+    }
+
+    #[test]
+    fn text_request_body_is_unchanged() {
+        let req = ChatRequest::text("m", "sys", "hello", 100, Duration::from_secs(5), 1024);
+        assert_eq!(
+            req.body(),
+            json!({
+                "model": "m",
+                "messages": [{ "role": "system", "content": "sys" }, { "role": "user", "content": "hello" }],
+                "temperature": 0.2, "top_p": 0.9, "max_tokens": 100, "stream": false,
+            })
+        );
+    }
+
+    #[test]
+    fn content_parts_body() {
+        let req = ChatRequest {
+            user: UserContent::Parts(vec![ContentPart::Text("do it"), ContentPart::InputAudio { base64: "QUJD", format: "wav" }]),
+            temperature: 0.0,
+            top_p: None,
+            ..ChatRequest::text("m", "sys", "", 10, Duration::from_secs(5), 1024)
+        };
+        let body = req.body();
+        assert_eq!(body["temperature"], json!(0.0));
+        assert!(body.get("top_p").is_none());
+        assert_eq!(
+            body["messages"][1]["content"],
+            json!([
+                { "type": "text", "text": "do it" },
+                { "type": "input_audio", "input_audio": { "data": "QUJD", "format": "wav" } },
+            ])
+        );
+    }
+
+    #[test]
+    fn fn_key_source_calls_the_closure() {
+        let k = FnKeySource::new(|| Ok("k".to_string()));
+        assert_eq!(k.api_key().unwrap(), "k");
+        let missing = FnKeySource::new(|| Err("none".to_string()));
+        assert_eq!(missing.api_key().unwrap_err(), "none");
+    }
+
+    #[tokio::test]
+    async fn retries_only_retryable_errors() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        let ms = Duration::from_millis(1);
+        let calls = AtomicU32::new(0);
+        let r: Result<u32, ApiError> = with_retries(2, ms, ms, "test", |attempt| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            async move {
+                if attempt < 2 { Err(ApiError::new(TranslationErrorCode::ServiceUnavailable, "x")) } else { Ok(attempt) }
+            }
+        })
+        .await;
+        assert_eq!(r.unwrap(), 2);
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+
+        calls.store(0, Ordering::SeqCst);
+        let r: Result<(), ApiError> = with_retries(2, ms, ms, "test", |_| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            async { Err(ApiError::new(TranslationErrorCode::RateLimited, "x")) }
+        })
+        .await;
+        assert_eq!(r.unwrap_err().code, TranslationErrorCode::RateLimited);
+        assert_eq!(calls.load(Ordering::SeqCst), 3, "1 try + 2 retries");
+
+        calls.store(0, Ordering::SeqCst);
+        let r: Result<(), ApiError> = with_retries(5, ms, ms, "test", |_| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            async { Err(ApiError::new(TranslationErrorCode::Auth, "x")) }
+        })
+        .await;
+        assert_eq!(r.unwrap_err().code, TranslationErrorCode::Auth);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn asr_timeout_reaches_ten_minutes() {
+        let at = |seconds| ApiSettings { timeout_seconds: seconds, ..ApiSettings::default() };
+        assert_eq!(at(60).timeout(), Duration::from_secs(60));
+        assert_eq!(at(60).asr_timeout(), Duration::from_secs(60));
+        assert_eq!(at(600).timeout(), Duration::from_secs(300));
+        assert_eq!(at(600).asr_timeout(), Duration::from_secs(600));
+        assert_eq!(at(900).asr_timeout(), Duration::from_secs(600));
+        assert_eq!(at(0).asr_timeout(), Duration::from_secs(1));
     }
 
     #[test]

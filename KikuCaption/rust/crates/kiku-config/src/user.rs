@@ -2,15 +2,32 @@
 //! with PascalCase keys exactly like the .NET `UserSettingsStore`, so either version can read it.
 //! Unknown keys are ignored; missing keys take their defaults.
 
-use serde::{Deserialize, Serialize};
+use kiku_core::CaptionMode;
+use serde::{Deserialize, Deserializer, Serialize};
 use std::path::{Path, PathBuf};
+
+/// Catalog id of the default local CTC model (Parakeet TDT-CTC 0.6B ja, int8).
+pub const DEFAULT_LOCAL_ASR_MODEL: &str = "parakeet-tdt_ctc-0.6b-ja";
+
+/// Authentication modes shared by the translation and ASR APIs.
+pub const AUTH_MODES: [&str; 3] = ["Bearer", "ApiKeyHeader", "None"];
+
+pub const ASR_API_TIMEOUT_SECONDS: std::ops::RangeInclusive<i32> = 5..=600;
+pub const ASR_API_MAX_RETRIES: std::ops::RangeInclusive<i32> = 0..=10;
+pub const ASR_API_MAX_CONCURRENCY: std::ops::RangeInclusive<i32> = 1..=8;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
 pub struct UserSettings {
     pub output_directory: Option<String>,
     pub recognition_language: String,
-    pub whisper_model_path: Option<String>,
+    /// `LocalCtc` (default) or `LlmApi`; an unknown value loads as the default.
+    #[serde(deserialize_with = "lenient_caption_mode")]
+    pub caption_mode: CaptionMode,
+    /// Component catalog id of the local CTC model.
+    pub local_asr_model: String,
+    /// Local voiceprint clustering ("S1", "S2", ...) in both caption modes.
+    pub speaker_labels: bool,
     #[serde(rename = "FFmpegPath")]
     pub ffmpeg_path: Option<String>,
     pub capture_type: String,
@@ -25,7 +42,6 @@ pub struct UserSettings {
     pub enable_speech_recognition: bool,
     pub summary_output_language: Option<String>,
     pub auto_correct_after_meeting: bool,
-    pub prewarm_whisper_in_background: bool,
     pub translation_enabled: bool,
     pub translation_model: String,
     pub translation_api_version: String,
@@ -35,6 +51,16 @@ pub struct UserSettings {
     pub translation_target_language: String,
     pub translation_timeout_seconds: i32,
     pub translation_max_retries: i32,
+    /// Multimodal LLM used by the `LlmApi` caption mode. Its endpoint and key are secrets
+    /// ([`crate::SecretStore`]), separate from the translation ones.
+    pub asr_api_model: String,
+    /// Bearer | ApiKeyHeader | None.
+    pub asr_api_auth_mode: String,
+    pub asr_api_header_name: String,
+    pub asr_api_proxy: String,
+    pub asr_api_timeout_seconds: i32,
+    pub asr_api_max_retries: i32,
+    pub asr_api_max_concurrency: i32,
     pub subtitle_font_size: f64,
     pub subtitle_opacity: f64,
     pub timeline_width: f64,
@@ -60,7 +86,9 @@ impl Default for UserSettings {
         Self {
             output_directory: None,
             recognition_language: "ja".into(),
-            whisper_model_path: None,
+            caption_mode: CaptionMode::LocalCtc,
+            local_asr_model: DEFAULT_LOCAL_ASR_MODEL.into(),
+            speaker_labels: true,
             ffmpeg_path: None,
             capture_type: "screen".into(),
             capture_target: None,
@@ -74,7 +102,6 @@ impl Default for UserSettings {
             enable_speech_recognition: true,
             summary_output_language: None,
             auto_correct_after_meeting: true,
-            prewarm_whisper_in_background: false,
             translation_enabled: false,
             translation_model: String::new(),
             translation_api_version: String::new(),
@@ -84,6 +111,13 @@ impl Default for UserSettings {
             translation_target_language: "zh".into(),
             translation_timeout_seconds: 30,
             translation_max_retries: 3,
+            asr_api_model: String::new(),
+            asr_api_auth_mode: "Bearer".into(),
+            asr_api_header_name: "Authorization".into(),
+            asr_api_proxy: String::new(),
+            asr_api_timeout_seconds: 60,
+            asr_api_max_retries: 2,
+            asr_api_max_concurrency: 2,
             subtitle_font_size: 26.0,
             subtitle_opacity: 0.85,
             timeline_width: 430.0,
@@ -103,6 +137,57 @@ impl Default for UserSettings {
             subtitle_partial_opacity: 0.6,
         }
     }
+}
+
+fn lenient_caption_mode<'de, D: Deserializer<'de>>(d: D) -> Result<CaptionMode, D::Error> {
+    Ok(Option::<String>::deserialize(d)?.map(|s| CaptionMode::parse_or_default(&s)).unwrap_or_default())
+}
+
+impl UserSettings {
+    /// Problems a settings page should report before saving (empty when valid).
+    pub fn validate(&self) -> Vec<&'static str> {
+        let mut e = Vec::new();
+        if self.local_asr_model.trim().is_empty() {
+            e.push("LocalAsrModel is required.");
+        }
+        if !AUTH_MODES.contains(&self.asr_api_auth_mode.as_str()) {
+            e.push("AsrApiAuthMode must be Bearer, ApiKeyHeader or None.");
+        }
+        if self.asr_api_auth_mode != "None" && self.asr_api_header_name.trim().is_empty() {
+            e.push("AsrApiHeaderName is required unless AsrApiAuthMode is None.");
+        }
+        if !ASR_API_TIMEOUT_SECONDS.contains(&self.asr_api_timeout_seconds) {
+            e.push("AsrApiTimeoutSeconds must be between 5 and 600.");
+        }
+        if !ASR_API_MAX_RETRIES.contains(&self.asr_api_max_retries) {
+            e.push("AsrApiMaxRetries must be between 0 and 10.");
+        }
+        if !ASR_API_MAX_CONCURRENCY.contains(&self.asr_api_max_concurrency) {
+            e.push("AsrApiMaxConcurrency must be between 1 and 8.");
+        }
+        e
+    }
+
+    /// Repairs out-of-range values from a hand-edited or older file instead of rejecting it.
+    pub fn normalize(&mut self) {
+        let defaults = Self::default();
+        if self.local_asr_model.trim().is_empty() {
+            self.local_asr_model = defaults.local_asr_model;
+        }
+        if !AUTH_MODES.contains(&self.asr_api_auth_mode.as_str()) {
+            self.asr_api_auth_mode = defaults.asr_api_auth_mode;
+        }
+        if self.asr_api_header_name.trim().is_empty() {
+            self.asr_api_header_name = defaults.asr_api_header_name;
+        }
+        self.asr_api_timeout_seconds = clamp(self.asr_api_timeout_seconds, &ASR_API_TIMEOUT_SECONDS);
+        self.asr_api_max_retries = clamp(self.asr_api_max_retries, &ASR_API_MAX_RETRIES);
+        self.asr_api_max_concurrency = clamp(self.asr_api_max_concurrency, &ASR_API_MAX_CONCURRENCY);
+    }
+}
+
+fn clamp(value: i32, range: &std::ops::RangeInclusive<i32>) -> i32 {
+    value.clamp(*range.start(), *range.end())
 }
 
 /// The per-user data directory: `%LOCALAPPDATA%\KikuCaption`.
@@ -151,7 +236,10 @@ impl UserSettingsStore {
             }
         };
         match serde_json::from_str::<Option<UserSettings>>(text.trim_start_matches('\u{feff}')) {
-            Ok(Some(settings)) => Loaded { settings, was_reset: false, first_launch: false },
+            Ok(Some(mut settings)) => {
+                settings.normalize();
+                Loaded { settings, was_reset: false, first_launch: false }
+            }
             Ok(None) => Loaded { settings: UserSettings::default(), was_reset: true, first_launch: false },
             Err(_) => {
                 let stamp = chrono::Local::now().format("%Y%m%d%H%M%S");
@@ -205,6 +293,70 @@ mod tests {
         store.save(&l.settings).unwrap();
         let text = std::fs::read_to_string(store.path()).unwrap();
         assert!(text.contains("\"RecognitionLanguage\": \"zh\"") && text.contains("\"FFmpegPath\""), "{text}");
+    }
+
+    #[test]
+    fn old_whisper_settings_still_load_with_the_new_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = UserSettingsStore::new(dir.path(), dir.path()).unwrap();
+        std::fs::write(
+            store.path(),
+            r#"{"WhisperModelPath": "C:\\models\\ggml-small.bin", "PrewarmWhisperInBackground": true, "TranslationModel": "gpt"}"#,
+        )
+        .unwrap();
+        let l = store.load();
+        assert!(!l.was_reset);
+        assert_eq!(l.settings.translation_model, "gpt");
+        assert_eq!(l.settings.caption_mode, CaptionMode::LocalCtc);
+        assert_eq!(l.settings.local_asr_model, DEFAULT_LOCAL_ASR_MODEL);
+        assert!(l.settings.speaker_labels);
+        assert_eq!((l.settings.asr_api_timeout_seconds, l.settings.asr_api_max_retries, l.settings.asr_api_max_concurrency), (60, 2, 2));
+        store.save(&l.settings).unwrap();
+        let text = std::fs::read_to_string(store.path()).unwrap();
+        assert!(!text.contains("Whisper"), "{text}");
+        assert!(text.contains("\"CaptionMode\": \"LocalCtc\"") && text.contains("\"AsrApiMaxConcurrency\": 2"), "{text}");
+    }
+
+    #[test]
+    fn asr_api_fields_round_trip_and_bad_values_are_repaired() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = UserSettingsStore::new(dir.path(), dir.path()).unwrap();
+        std::fs::write(
+            store.path(),
+            r#"{"CaptionMode": "LlmApi", "SpeakerLabels": false, "AsrApiModel": "gpt-4o-audio", "AsrApiAuthMode": "ApiKeyHeader",
+                "AsrApiHeaderName": "api-key", "AsrApiTimeoutSeconds": 0, "AsrApiMaxConcurrency": 99, "LocalAsrModel": ""}"#,
+        )
+        .unwrap();
+        let s = store.load().settings;
+        assert_eq!(s.caption_mode, CaptionMode::LlmApi);
+        assert!(!s.speaker_labels);
+        assert_eq!((s.asr_api_model.as_str(), s.asr_api_auth_mode.as_str(), s.asr_api_header_name.as_str()), ("gpt-4o-audio", "ApiKeyHeader", "api-key"));
+        assert_eq!((s.asr_api_timeout_seconds, s.asr_api_max_concurrency), (5, 8));
+        assert_eq!(s.local_asr_model, DEFAULT_LOCAL_ASR_MODEL);
+        assert!(s.validate().is_empty());
+
+        std::fs::write(store.path(), r#"{"CaptionMode": "SpeechCpp"}"#).unwrap();
+        let l = store.load();
+        assert!(!l.was_reset);
+        assert_eq!(l.settings.caption_mode, CaptionMode::LocalCtc);
+    }
+
+    #[test]
+    fn validate_reports_each_bad_asr_field() {
+        let bad = UserSettings {
+            asr_api_auth_mode: "Basic".into(),
+            asr_api_timeout_seconds: 1000,
+            asr_api_max_retries: -1,
+            asr_api_max_concurrency: 0,
+            local_asr_model: " ".into(),
+            ..UserSettings::default()
+        };
+        assert_eq!(bad.validate().len(), 5);
+        assert!(UserSettings::default().validate().is_empty());
+        let no_header = UserSettings { asr_api_header_name: String::new(), ..UserSettings::default() };
+        assert_eq!(no_header.validate().len(), 1);
+        let none = UserSettings { asr_api_auth_mode: "None".into(), ..no_header };
+        assert!(none.validate().is_empty());
     }
 
     #[test]

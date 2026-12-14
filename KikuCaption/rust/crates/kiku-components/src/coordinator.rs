@@ -1,52 +1,52 @@
-//! One-click GGML install: HTTPS, pinned size and SHA-256, then `kiku-worker --check-model`.
-//! Logs carry model ids only, never the URL.
+//! One-click component install: every file of a catalog entry over HTTPS, each with its pinned
+//! size and SHA-256. Files already on disk with the right hash are kept, so a retry after a failure
+//! or a cancellation only fetches what is missing. Logs carry component ids only, never the URL.
 
-use crate::catalog::{ModelCatalog, ModelCatalogEntry};
+use crate::catalog::{ComponentKind, ModelCatalog, ModelCatalogEntry};
 use crate::download::{DownloadError, DownloadSpec, SecureDownloader};
 use crate::progress::{InstallProgress, PHASE_DOWNLOADING, PHASE_VERIFYING};
-use crate::runtime::{ModelRuntimeLoadResult, ModelRuntimeLoader};
-use crate::security::is_allowed_url;
 use crate::usage::ModelUsageRegistry;
 use serde::Serialize;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
-/// Files smaller than this are treated as absent (a partial or a placeholder).
-pub const DEFAULT_MIN_MODEL_BYTES: u64 = 10_000_000;
-
 #[derive(Debug, Clone)]
 pub struct ModelDownloadOptions {
     pub enabled: bool,
-    pub base_url: String,
     pub max_redirects: u32,
 }
 
 impl Default for ModelDownloadOptions {
     fn default() -> Self {
-        Self {
-            enabled: true,
-            base_url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/".into(),
-            max_redirects: 5,
-        }
+        Self { enabled: true, max_redirects: 5 }
     }
 }
 
+/// What the environment page shows for one catalog entry (`model_status`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelInstallStatus {
+    pub component_id: String,
+    pub kind: ComponentKind,
+    pub name_key: String,
     pub installed: bool,
+    /// Bytes of the entry's files currently on disk.
     pub size_bytes: u64,
+    /// Download size of the whole entry.
+    pub total_bytes: u64,
+    /// The install directory (or the single file).
     pub path: Option<String>,
     pub verification_level: VerificationLevel,
-    pub version: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum VerificationLevel {
+    /// Not (completely) on disk.
     None,
+    /// Every file is present, but at least one differs in size from the catalog (placed by hand).
     StructureVerified,
-    RuntimeVerified,
-    Failed,
+    /// Every file is present with its pinned size (hashes were checked when downloading).
+    Verified,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -73,75 +73,75 @@ impl InstallError {
 pub struct ModelDownloadCoordinator {
     catalog: ModelCatalog,
     downloader: SecureDownloader,
-    runtime: Arc<dyn ModelRuntimeLoader>,
     usage: Arc<ModelUsageRegistry>,
     options: ModelDownloadOptions,
-    min_model_bytes: u64,
 }
 
 impl ModelDownloadCoordinator {
-    pub fn new(
-        catalog: ModelCatalog,
-        downloader: SecureDownloader,
-        runtime: Arc<dyn ModelRuntimeLoader>,
-        usage: Arc<ModelUsageRegistry>,
-        options: ModelDownloadOptions,
-    ) -> Self {
-        Self { catalog, downloader, runtime, usage, options, min_model_bytes: DEFAULT_MIN_MODEL_BYTES }
+    pub fn new(catalog: ModelCatalog, downloader: SecureDownloader, usage: Arc<ModelUsageRegistry>, options: ModelDownloadOptions) -> Self {
+        Self { catalog, downloader, usage, options }
     }
 
-    pub fn with_min_bytes(mut self, min_model_bytes: u64) -> Self {
-        self.min_model_bytes = min_model_bytes;
-        self
+    pub fn catalog(&self) -> &ModelCatalog {
+        &self.catalog
     }
 
     pub fn remote_configured(&self) -> bool {
-        self.options.enabled && is_allowed_url(&self.options.base_url, false)
+        self.options.enabled
     }
 
-    /// Presence and size only. No network, and no worker process.
+    /// Presence and size only: no network and no hashing.
     pub fn status(&self, entry: &ModelCatalogEntry) -> ModelInstallStatus {
-        let Some(path) = self.catalog.installed_path(entry) else {
-            return ModelInstallStatus {
-                installed: false,
-                size_bytes: 0,
-                path: self.catalog.download_path(entry).map(|p| p.display().to_string()),
-                verification_level: VerificationLevel::None,
-                version: None,
-            };
-        };
-        let size = match std::fs::metadata(&path) {
-            Ok(meta) => meta.len(),
-            Err(_) => {
-                return ModelInstallStatus {
-                    installed: false,
-                    size_bytes: 0,
-                    path: Some(path.display().to_string()),
-                    verification_level: VerificationLevel::None,
-                    version: None,
-                };
+        let mut on_disk = 0u64;
+        let mut all_present = true;
+        let mut all_pinned = true;
+        for file in &entry.files {
+            match self.catalog.file_path(entry, file).and_then(|p| std::fs::metadata(p).ok()).filter(|m| m.is_file() && m.len() > 0) {
+                Some(meta) => {
+                    on_disk += meta.len();
+                    all_pinned &= meta.len() == file.size_bytes;
+                }
+                None => all_present = false,
             }
-        };
-        if size < self.min_model_bytes {
-            return ModelInstallStatus {
-                installed: false,
-                size_bytes: size,
-                path: Some(path.display().to_string()),
-                verification_level: VerificationLevel::None,
-                version: None,
-            };
         }
-        let pinned = path.file_name().is_some_and(|n| n.eq_ignore_ascii_case(entry.file_name.as_str())) && size == entry.size_bytes;
-        let version = path.file_stem().map(|s| s.to_string_lossy().into_owned());
+        let path = match entry.files.as_slice() {
+            [single] => self.catalog.file_path(entry, single),
+            _ => self.catalog.install_dir(entry),
+        };
+        let verification_level = match (all_present, all_pinned) {
+            (false, _) => VerificationLevel::None,
+            (true, false) => VerificationLevel::StructureVerified,
+            (true, true) => VerificationLevel::Verified,
+        };
         ModelInstallStatus {
-            installed: true,
-            size_bytes: size,
-            path: Some(path.display().to_string()),
-            verification_level: if pinned { VerificationLevel::RuntimeVerified } else { VerificationLevel::StructureVerified },
-            version,
+            component_id: entry.component_id.clone(),
+            kind: entry.kind,
+            name_key: entry.name_key.clone(),
+            installed: all_present,
+            size_bytes: on_disk,
+            total_bytes: entry.total_bytes(),
+            path: path.map(|p| p.display().to_string()),
+            verification_level,
         }
     }
 
+    /// Status of every catalog entry, in catalog order.
+    pub fn statuses(&self) -> Vec<ModelInstallStatus> {
+        ModelCatalog::entries().iter().map(|e| self.status(e)).collect()
+    }
+
+    /// Installs the entry with this catalog id.
+    pub async fn install_by_id(
+        &self,
+        component_id: &str,
+        progress: &(dyn Fn(InstallProgress) + Send + Sync),
+        cancel: &CancellationToken,
+    ) -> Result<(), InstallError> {
+        let entry = ModelCatalog::find(component_id).ok_or_else(|| InstallError::failed("unknown-component", "Unknown component id."))?;
+        self.install(&entry, progress, cancel).await
+    }
+
+    /// Downloads every file in order. Progress covers the whole entry (all files together).
     pub async fn install(
         &self,
         entry: &ModelCatalogEntry,
@@ -149,162 +149,170 @@ impl ModelDownloadCoordinator {
         cancel: &CancellationToken,
     ) -> Result<(), InstallError> {
         if !self.remote_configured() {
-            return Err(InstallError::failed("no-source", "Model download is disabled or has no HTTPS source."));
+            return Err(InstallError::failed("no-source", "Component download is disabled."));
         }
-        let destination = self.catalog.download_path(entry).ok_or_else(|| InstallError::failed("no-model-dir", "The model directory is unknown."))?;
+        if self.catalog.install_dir(entry).is_none() {
+            return Err(InstallError::failed("no-model-dir", "The model directory is unknown."));
+        }
         if self.usage.is_in_use(&entry.component_id) {
             return Err(InstallError::failed("in-use", "The model is in use; stop recognition first."));
         }
 
-        let url = format!("{}/{}", self.options.base_url.trim_end_matches('/'), entry.file_name);
-        tracing::info!(id = %entry.component_id, "downloading model");
-        progress(InstallProgress::new(PHASE_DOWNLOADING, 0, Some(entry.size_bytes)));
-        let spec = DownloadSpec {
-            url,
-            expected_sha256: entry.sha256.clone(),
-            expected_size_bytes: Some(entry.size_bytes),
-            destination: destination.clone(),
-            max_bytes: entry.size_bytes,
-            allow_insecure_http: false,
-        };
-        let forward = |p: InstallProgress| progress(InstallProgress::new(PHASE_DOWNLOADING, p.completed_bytes, p.total_bytes));
-        if let Err(error) = self.downloader.download(&spec, &forward, cancel).await {
-            return Err(map_download(error));
+        let total = entry.total_bytes();
+        tracing::info!(id = %entry.component_id, files = entry.files.len(), "downloading component");
+        progress(InstallProgress::new(PHASE_DOWNLOADING, 0, Some(total)));
+        let mut done = 0u64;
+        for file in &entry.files {
+            let destination = self.catalog.file_path(entry, file).ok_or_else(|| InstallError::failed("no-model-dir", "The model directory is unknown."))?;
+            let spec = DownloadSpec {
+                url: file.url.clone(),
+                expected_sha256: file.sha256.clone(),
+                expected_size_bytes: Some(file.size_bytes),
+                destination,
+                max_bytes: file.size_bytes,
+                allow_insecure_http: false,
+            };
+            let before = done;
+            let forward = move |p: InstallProgress| progress(InstallProgress::new(PHASE_DOWNLOADING, before + p.completed_bytes, Some(total)));
+            self.downloader.download(&spec, &forward, cancel).await.map_err(map_download)?;
+            done += file.size_bytes;
         }
-
-        progress(InstallProgress::new(PHASE_VERIFYING, entry.size_bytes, Some(entry.size_bytes)));
-        match self.runtime.try_load(&destination, cancel).await {
-            Ok(ModelRuntimeLoadResult::Failed) => {
-                let _ = std::fs::remove_file(&destination);
-                Err(InstallError::failed("runtime-load", "whisper.cpp could not load the downloaded model."))
-            }
-            Ok(ModelRuntimeLoadResult::Loaded | ModelRuntimeLoadResult::RuntimeUnavailable) => {
-                tracing::info!(id = %entry.component_id, "model installed");
-                Ok(())
-            }
-            Err(DownloadError::Cancelled) => Err(InstallError::Cancelled),
-            Err(other) => Err(map_download(other)),
-        }
+        progress(InstallProgress::new(PHASE_VERIFYING, total, Some(total)));
+        tracing::info!(id = %entry.component_id, "component installed");
+        Ok(())
     }
 }
 
 fn map_download(error: DownloadError) -> InstallError {
     match error {
         DownloadError::Cancelled => InstallError::Cancelled,
-        DownloadError::Validation { code, .. } => InstallError::failed(code, "The downloaded model failed validation."),
+        DownloadError::Validation { code, .. } => InstallError::failed(code, "The downloaded file failed validation."),
         DownloadError::Redirect { code, message } => InstallError::failed(code, message),
-        DownloadError::Status(_) | DownloadError::Transport(_) => InstallError::failed("network", "The model could not be downloaded."),
-        DownloadError::Io(_) => InstallError::failed("io", "The model could not be written to disk."),
+        DownloadError::Status(_) | DownloadError::Transport(_) => InstallError::failed("network", "The file could not be downloaded."),
+        DownloadError::Io(_) => InstallError::failed("io", "The file could not be written to disk."),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::catalog::ComponentFile;
     use crate::download::hex_lower;
-    use crate::http::ScriptedTransport;
-    use async_trait::async_trait;
+    use crate::http::{Scripted, ScriptedTransport};
     use sha2::{Digest, Sha256};
+    use std::sync::Mutex;
 
-    struct ScriptedLoader {
-        result: ModelRuntimeLoadResult,
-    }
-
-    #[async_trait]
-    impl ModelRuntimeLoader for ScriptedLoader {
-        async fn try_load(&self, _: &std::path::Path, _: &CancellationToken) -> Result<ModelRuntimeLoadResult, DownloadError> {
-            Ok(self.result)
-        }
-    }
-
-    fn entry_for(body: &[u8], file_name: &str) -> ModelCatalogEntry {
-        ModelCatalogEntry {
-            component_id: "whisper-small".into(),
-            size: "small".into(),
-            file_name: file_name.into(),
+    fn file(name: &str, body: &[u8]) -> ComponentFile {
+        ComponentFile {
+            name: name.into(),
+            url: format!("https://example.com/{name}"),
             sha256: hex_lower(&Sha256::digest(body)),
             size_bytes: body.len() as u64,
-            role: crate::catalog::ModelRole::Realtime,
-            name_key: "Models.Small".into(),
         }
     }
 
-    fn coordinator(dir: &std::path::Path, body: Vec<u8>, loader: ModelRuntimeLoadResult) -> (ModelDownloadCoordinator, ModelCatalogEntry) {
-        let entry = entry_for(&body, "ggml-small-q8_0.bin");
-        let catalog = ModelCatalog::new(Some(dir.to_path_buf()));
-        let downloader = SecureDownloader::new(Arc::new(ScriptedTransport::bytes(body)), 5);
-        let coordinator = ModelDownloadCoordinator::new(
-            catalog,
-            downloader,
-            Arc::new(ScriptedLoader { result: loader }),
-            Arc::new(ModelUsageRegistry::new()),
-            ModelDownloadOptions::default(),
+    fn two_file_entry(a: &[u8], b: &[u8]) -> ModelCatalogEntry {
+        ModelCatalogEntry {
+            component_id: "test-model".into(),
+            kind: ComponentKind::LocalAsrModel,
+            name_key: "Models.Test".into(),
+            install_dir: "test-model".into(),
+            model_type: Some("nemo_ctc".into()),
+            files: vec![file("model.onnx", a), file("tokens.txt", b)],
+        }
+    }
+
+    fn ok(body: &[u8]) -> Scripted {
+        Scripted { status: 200, content_length: Some(body.len() as u64), location: None, body: body.to_vec(), cancel_after_first: false }
+    }
+
+    fn coordinator(dir: &std::path::Path, responses: Vec<Scripted>, usage: Arc<ModelUsageRegistry>, options: ModelDownloadOptions) -> ModelDownloadCoordinator {
+        ModelDownloadCoordinator::new(
+            ModelCatalog::new(Some(dir.to_path_buf())),
+            SecureDownloader::new(Arc::new(ScriptedTransport::new(responses)), 5),
+            usage,
+            options,
         )
-        .with_min_bytes(1);
-        (coordinator, entry)
     }
 
     #[tokio::test]
-    async fn install_verifies_then_loads() {
+    async fn installs_every_file_with_whole_entry_progress() {
         let dir = tempfile::tempdir().unwrap();
-        let (coordinator, entry) = coordinator(dir.path(), b"ggml".to_vec(), ModelRuntimeLoadResult::Loaded);
-        assert!(!coordinator.status(&entry).installed);
-        coordinator.install(&entry, &|_| {}, &CancellationToken::new()).await.unwrap();
-        let status = coordinator.status(&entry);
+        let entry = two_file_entry(b"onnx-bytes", b"tok");
+        let c = coordinator(dir.path(), vec![ok(b"onnx-bytes"), ok(b"tok")], Arc::new(ModelUsageRegistry::new()), ModelDownloadOptions::default());
+        assert_eq!(c.status(&entry).verification_level, VerificationLevel::None);
+
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let sink = seen.clone();
+        c.install(&entry, &move |p| sink.lock().unwrap().push(p), &CancellationToken::new()).await.unwrap();
+
+        let status = c.status(&entry);
         assert!(status.installed);
-        assert_eq!(status.verification_level, VerificationLevel::RuntimeVerified);
-        assert!(dir.path().join("ggml-small-q8_0.bin").is_file());
+        assert_eq!(status.verification_level, VerificationLevel::Verified);
+        assert_eq!((status.size_bytes, status.total_bytes), (13, 13));
+        assert_eq!(status.path.as_deref(), Some(dir.path().join("test-model").display().to_string().as_str()));
+        assert_eq!(std::fs::read(dir.path().join("test-model").join("tokens.txt")).unwrap(), b"tok");
+
+        let seen = seen.lock().unwrap();
+        assert!(seen.iter().all(|p| p.total_bytes == Some(13)));
+        assert!(seen.windows(2).all(|w| w[0].completed_bytes <= w[1].completed_bytes));
+        assert_eq!(seen.last().unwrap().phase_key, PHASE_VERIFYING);
+        assert!(seen.iter().any(|p| p.phase_key == PHASE_DOWNLOADING && p.completed_bytes == 13));
     }
 
     #[tokio::test]
-    async fn a_failed_load_deletes_the_file() {
+    async fn a_bad_second_file_leaves_the_entry_not_installed_and_a_retry_reuses_the_first() {
         let dir = tempfile::tempdir().unwrap();
-        let (coordinator, entry) = coordinator(dir.path(), b"ggml".to_vec(), ModelRuntimeLoadResult::Failed);
-        let err = coordinator.install(&entry, &|_| {}, &CancellationToken::new()).await.unwrap_err();
-        assert_eq!(err.code(), "runtime-load");
-        assert!(!dir.path().join("ggml-small-q8_0.bin").exists());
+        let entry = two_file_entry(b"onnx-bytes", b"tok");
+        let usage = Arc::new(ModelUsageRegistry::new());
+        let c = coordinator(dir.path(), vec![ok(b"onnx-bytes"), ok(b"XYZ")], usage.clone(), ModelDownloadOptions::default());
+        let err = c.install(&entry, &|_| {}, &CancellationToken::new()).await.unwrap_err();
+        assert_eq!(err.code(), "sha256");
+        assert!(!c.status(&entry).installed);
+        assert!(dir.path().join("test-model").join("model.onnx").is_file());
+
+        // Only the missing file is fetched again: the transport has a single response.
+        let retry = coordinator(dir.path(), vec![ok(b"tok")], usage, ModelDownloadOptions::default());
+        retry.install(&entry, &|_| {}, &CancellationToken::new()).await.unwrap();
+        assert!(retry.status(&entry).installed);
     }
 
     #[tokio::test]
-    async fn in_use_and_disabled_source_are_rejected() {
+    async fn in_use_disabled_and_unknown_are_rejected() {
         let dir = tempfile::tempdir().unwrap();
         let usage = Arc::new(ModelUsageRegistry::new());
-        let _lease = usage.acquire("whisper-small");
-        let entry = ModelCatalogEntry::small();
-        let coordinator = ModelDownloadCoordinator::new(
-            ModelCatalog::new(Some(dir.path().to_path_buf())),
-            SecureDownloader::new(Arc::new(ScriptedTransport::bytes(vec![1])), 5),
-            Arc::new(ScriptedLoader { result: ModelRuntimeLoadResult::Loaded }),
-            usage,
+        let _lease = usage.acquire(crate::catalog::SILERO_VAD);
+        let c = coordinator(dir.path(), vec![ok(b"x")], usage, ModelDownloadOptions::default());
+        let cancel = CancellationToken::new();
+        assert_eq!(c.install_by_id("silero-vad", &|_| {}, &cancel).await.unwrap_err().code(), "in-use");
+        assert_eq!(c.install_by_id("whisper-small", &|_| {}, &cancel).await.unwrap_err().code(), "unknown-component");
+
+        let disabled = coordinator(dir.path(), vec![ok(b"x")], Arc::new(ModelUsageRegistry::new()), ModelDownloadOptions { enabled: false, ..Default::default() });
+        assert!(!disabled.remote_configured());
+        assert_eq!(disabled.install_by_id("silero-vad", &|_| {}, &cancel).await.unwrap_err().code(), "no-source");
+
+        let nowhere = ModelDownloadCoordinator::new(
+            ModelCatalog::new(None),
+            SecureDownloader::new(Arc::new(ScriptedTransport::new(vec![ok(b"x")])), 5),
+            Arc::new(ModelUsageRegistry::new()),
             ModelDownloadOptions::default(),
         );
-        assert_eq!(coordinator.install(&entry, &|_| {}, &CancellationToken::new()).await.unwrap_err().code(), "in-use");
-
-        let disabled = ModelDownloadCoordinator::new(
-            ModelCatalog::new(Some(dir.path().to_path_buf())),
-            SecureDownloader::new(Arc::new(ScriptedTransport::bytes(vec![1])), 5),
-            Arc::new(ScriptedLoader { result: ModelRuntimeLoadResult::Loaded }),
-            Arc::new(ModelUsageRegistry::new()),
-            ModelDownloadOptions { enabled: false, ..ModelDownloadOptions::default() },
-        );
-        assert!(!disabled.remote_configured());
-        assert_eq!(disabled.install(&entry, &|_| {}, &CancellationToken::new()).await.unwrap_err().code(), "no-source");
+        assert_eq!(nowhere.install_by_id("silero-vad", &|_| {}, &cancel).await.unwrap_err().code(), "no-model-dir");
     }
 
     #[test]
-    fn a_foreign_ggml_file_is_present_but_not_runtime_verified() {
+    fn statuses_cover_the_catalog_and_hand_placed_files_are_structure_verified() {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("ggml-small.bin"), vec![1u8; 32]).unwrap();
-        let coordinator = ModelDownloadCoordinator::new(
-            ModelCatalog::new(Some(dir.path().to_path_buf())),
-            SecureDownloader::new(Arc::new(ScriptedTransport::bytes(vec![1])), 5),
-            Arc::new(ScriptedLoader { result: ModelRuntimeLoadResult::Loaded }),
-            Arc::new(ModelUsageRegistry::new()),
-            ModelDownloadOptions::default(),
-        )
-        .with_min_bytes(1);
-        let status = coordinator.status(&ModelCatalogEntry::small());
-        assert!(status.installed);
-        assert_eq!(status.verification_level, VerificationLevel::StructureVerified);
+        std::fs::write(dir.path().join("silero_vad.onnx"), vec![1u8; 32]).unwrap();
+        let c = coordinator(dir.path(), Vec::new(), Arc::new(ModelUsageRegistry::new()), ModelDownloadOptions::default());
+        let all = c.statuses();
+        let ids: Vec<&str> = all.iter().map(|s| s.component_id.as_str()).collect();
+        assert_eq!(ids, ["parakeet-tdt_ctc-0.6b-ja", "silero-vad", "speaker-campplus"]);
+        let vad = &all[1];
+        assert!(vad.installed);
+        assert_eq!(vad.verification_level, VerificationLevel::StructureVerified);
+        assert_eq!(vad.path.as_deref(), Some(dir.path().join("silero_vad.onnx").display().to_string().as_str()));
+        assert!(!all[0].installed && !all[2].installed);
+        assert_eq!(all[0].total_bytes, 655_542_604 + 28_557);
     }
 }

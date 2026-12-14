@@ -25,6 +25,17 @@ pub fn prompt_supported(version: i32) -> bool {
     matches!(version, 1 | 2)
 }
 
+/// The prompt version to stamp for a language pair. Version 1 is a fixed Japanese→Chinese prompt,
+/// so it is used only for ja→zh; every other pair needs the language-aware [`PROMPT_VERSION`].
+/// (Callers must not hard-code `1`: a zh→ja or ja→en test would otherwise ask for Chinese output.)
+pub fn prompt_version_for(source: &str, target: &str) -> i32 {
+    if source.eq_ignore_ascii_case("ja") && target.eq_ignore_ascii_case("zh") {
+        1
+    } else {
+        PROMPT_VERSION
+    }
+}
+
 /// The system message for a job's recorded prompt version; `None` for an unknown version (never a
 /// silent upgrade). The caption is always a separate user message.
 pub fn build_system_prompt(version: i32, source: &str, target: &str) -> Option<String> {
@@ -118,14 +129,14 @@ impl Translator for ChatClient {
         tracing::info!(model = %req.model, src = %req.source_language, tgt = %req.target_language, v = req.prompt_version, "translating");
         let content = self
             .complete(
-                &ChatRequest {
-                    model: &req.model,
-                    system: &system,
-                    user: &req.text,
-                    max_tokens: (len as u32 * 2 + 64).min(2048),
+                &ChatRequest::text(
+                    &req.model,
+                    &system,
+                    &req.text,
+                    (len as u32 * 2 + 64).min(2048),
                     timeout,
-                    max_response_bytes: MAX_TRANSLATION_RESPONSE_BYTES,
-                },
+                    MAX_TRANSLATION_RESPONSE_BYTES,
+                ),
                 false,
             )
             .await?;
@@ -493,5 +504,21 @@ fn handle_failure(inner: &Inner, job: TranslationJob, segment_id: Uuid, e: ApiEr
         };
         update(inner, &failed, e.code, None);
         tracing::warn!(code = %e.code, attempts, "translation permanently failed");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prompt_version_matches_the_language_pair() {
+        assert_eq!(prompt_version_for("ja", "zh"), 1);
+        assert_eq!(prompt_version_for("JA", "ZH"), 1);
+        for (s, t) in [("zh", "ja"), ("ja", "en"), ("en", "zh"), ("zh", "en")] {
+            let v = prompt_version_for(s, t);
+            assert_eq!(v, PROMPT_VERSION, "{s}->{t}");
+            assert!(build_system_prompt(v, s, t).unwrap().contains(&language_name(t)));
+        }
     }
 }

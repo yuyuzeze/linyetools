@@ -5,7 +5,7 @@ use crate::{SpeechError, SpeechOptions, SpeechRecognizer};
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
-/// Picks the backend for a set of options (whisper.cpp or speech.cpp).
+/// Creates the (uninitialized) recognizer for a set of options, e.g. a [`crate::LocalCtcRecognizer`].
 pub type RecognizerFactory = Arc<dyn Fn(&SpeechOptions) -> Box<dyn SpeechRecognizer> + Send + Sync>;
 
 pub struct SpeechRecognizerPrewarmer {
@@ -83,7 +83,7 @@ mod tests {
     #[async_trait]
     impl SpeechRecognizer for Fake {
         async fn initialize(&mut self, o: &SpeechOptions) -> Result<(), SpeechError> {
-            if o.model == "bad" { Err(SpeechError::new("model_not_found", "x")) } else { Ok(()) }
+            if o.local_model == "bad" { Err(SpeechError::new("model_not_found", "x")) } else { Ok(()) }
         }
         async fn recognize(&mut self, _: &[i16]) -> Result<Vec<TranscriptUpdate>, SpeechError> {
             Ok(Vec::new())
@@ -115,7 +115,7 @@ mod tests {
         let _r = p.acquire(&zh).await.unwrap();
         assert_eq!((created.load(Ordering::SeqCst), shut.load(Ordering::SeqCst)), (3, 1));
 
-        let bad = SpeechOptions { model: "bad".into(), ..ja };
+        let bad = SpeechOptions { local_model: "bad".into(), ..ja };
         assert_eq!(p.prewarm(&bad).await.unwrap_err().code, "model_not_found");
         assert_eq!(shut.load(Ordering::SeqCst), 2);
         assert!(!p.is_warm().await);

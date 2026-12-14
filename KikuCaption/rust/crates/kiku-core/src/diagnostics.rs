@@ -13,13 +13,22 @@ pub enum EnvironmentCheckStatus {
     Error = 3,
 }
 
+/// What a check is about. The UI shows `Env.Dep.<variant>`, so renaming a variant needs a string.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DependencyKind {
     AppRuntime,
     FFmpeg,
     DiskSpace,
-    WhisperWorker,
-    WhisperModel,
+    /// The sherpa-onnx shared runtime in `<app>/tools/sherpa-onnx`.
+    SherpaRuntime,
+    /// The selected local CTC recognition model.
+    LocalAsrModel,
+    /// Silero VAD (segments audio for the LLM API mode).
+    VadModel,
+    /// The speaker-embedding model behind speaker labels.
+    SpeakerModel,
+    /// The multimodal LLM API used by the LLM API caption mode.
+    AsrApi,
     FFprobe,
     AudioOutputDevice,
     OutputDirectory,

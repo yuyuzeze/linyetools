@@ -18,6 +18,11 @@ pub fn i16_to_f32(pcm: &[i16]) -> Vec<f32> {
     pcm.iter().map(|&s| s as f32 / 32768.0).collect()
 }
 
+/// Inverse of [`i16_to_f32`] (exact for samples produced by it; clamps anything else).
+pub fn f32_to_i16(samples: &[f32]) -> Vec<i16> {
+    samples.iter().map(|&x| (x * 32768.0).round().clamp(-32768.0, 32767.0) as i16).collect()
+}
+
 /// A loaded local model that recognizes one complete 16 kHz mono buffer.
 /// Implementations are CPU-bound and blocking: call them from `spawn_blocking`.
 pub trait OfflineTranscriber: Send + Sync {

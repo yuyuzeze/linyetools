@@ -1,7 +1,7 @@
 //! Meeting summaries: one request over the confirmed captions, parsed into sections and rendered to
 //! Markdown in the meeting folder (`meeting-summary*.md`), in zh / ja / en.
 
-use crate::chat::{backoff_delay, ApiError, ChatClient, ChatRequest};
+use crate::chat::{with_retries, ApiError, ChatClient, ChatRequest};
 use kiku_core::time::{now_local, Instant};
 use kiku_core::TranslationErrorCode;
 use serde::{Deserialize, Serialize};
@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use uuid::Uuid;
 
-pub const PROMPT_VERSION: i32 = 1;
+/// 2: segments may carry neutral speaker labels (`[S1] …`).
+pub const PROMPT_VERSION: i32 = 2;
 const MAX_ITEMS: usize = 200;
 const MAX_STRING: usize = 4000;
 
@@ -34,6 +35,8 @@ pub struct SummarySegment {
     pub start: Duration,
     pub end: Duration,
     pub text: String,
+    /// Neutral label from local voiceprint clustering ("S1", "S2", ...); never a real name.
+    pub speaker: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -121,17 +124,17 @@ fn language_name(code: &str) -> &'static str {
     }
 }
 
-pub fn build_map_system(t: MeetingType, lang: &str) -> String {
+pub fn build_map_system(t: MeetingType, lang: &str, speaker_labels: bool) -> String {
     let intro = match t {
         MeetingType::SinglePresenter => "You extract meeting notes from one segment of a single-presenter session's subtitles.",
         MeetingType::GroupDiscussion => "You extract meeting notes from one segment of a multi-participant discussion's subtitles.",
     };
     let na = not_specified(lang);
+    let speakers = if speaker_labels { SPEAKER_RULES_LABELLED } else { SPEAKER_RULES_UNLABELLED };
     format!(
         "{intro}\nRules:\n\
 - Use ONLY facts stated in the provided content. Do not add outside knowledge or guesses.\n\
-- Never identify, name, number, or label speakers. Do not infer roles (host, presenter, asker, owner).\n\
-- Do not attribute statements to any person. Do not infer identity from tone.\n\
+{speakers}\
 - Only record an owner or due date if the content explicitly states it; otherwise use \"{na}\".\n\
 - Never fabricate names, owners, or dates.\n\
 - Keep product names, APIs, code, and English technical terms as written.\n\
@@ -144,6 +147,40 @@ Schema: {{\"overview\":string, \"topics\":string[], \"keyPoints\":string[], \"de
 \"risks\":string[], \"processSteps\":string[], \"conclusions\":string[]}}",
         language_name(lang)
     )
+}
+
+const SPEAKER_RULES_UNLABELLED: &str = "\
+- Never identify, name, number, or label speakers. Do not infer roles (host, presenter, asker, owner).\n\
+- Do not attribute statements to any person. Do not infer identity from tone.\n";
+
+const SPEAKER_RULES_LABELLED: &str = "\
+- Some lines start with a neutral speaker label such as [S1] or [S2], assigned automatically by voice clustering (it may be imperfect). \
+You may use these labels to tell speakers apart (e.g. \"S1 proposed ...\", \"S2 disagreed ...\") when that helps.\n\
+- Never guess real names, roles (host, presenter, manager, customer), genders, or identities behind the labels, and never invent labels that do not appear in the content. Do not infer identity from tone.\n\
+- Lines without a label have an unknown speaker; do not attribute them to anyone.\n\
+- An owner may be a speaker label only when that speaker explicitly takes on the task.\n";
+
+/// True for the neutral labels the clustering produces: `S` followed by 1–3 digits.
+pub fn is_neutral_speaker_label(label: &str) -> bool {
+    let digits = label.strip_prefix('S').unwrap_or("");
+    (1..=3).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// The user message: one caption per line, prefixed with `[S1] ` when it has a neutral label.
+/// Any other label value is dropped so nothing but the neutral form reaches the model.
+pub fn build_user_content(ordered: &[SummarySegment]) -> (String, bool) {
+    let mut labelled = false;
+    let lines: Vec<String> = ordered
+        .iter()
+        .map(|s| match s.speaker.as_deref().map(str::trim).filter(|l| is_neutral_speaker_label(l)) {
+            Some(label) => {
+                labelled = true;
+                format!("[{label}] {}", s.text)
+            }
+            None => s.text.clone(),
+        })
+        .collect();
+    (lines.join("\n"), labelled)
 }
 
 // ----- response parsing -----
@@ -254,32 +291,16 @@ pub async fn generate(
 
     let mut ordered = request.segments.clone();
     ordered.sort_by_key(|s| s.sequence);
-    let user = ordered.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join("\n");
-    let system = build_map_system(request.meeting_type, &request.output_language);
-    tracing::info!(session = %request.session_id, segments = ordered.len(), chars = user.chars().count(), model = %request.model, "summary request");
+    let (user, labelled) = build_user_content(&ordered);
+    let system = build_map_system(request.meeting_type, &request.output_language, labelled);
+    tracing::info!(session = %request.session_id, segments = ordered.len(), chars = user.chars().count(), labelled, model = %request.model, "summary request");
     progress(SummaryPhase::Mapping);
 
-    let chat = ChatRequest {
-        model: &request.model,
-        system: &system,
-        user: &user,
-        max_tokens: 2000,
-        timeout: options.timeout,
-        max_response_bytes: options.max_response_bytes,
-    };
-    let mut attempt = 0u32;
-    let content = loop {
-        match client.complete(&chat, true).await {
-            Ok(c) => break c,
-            Err(e) if e.code.is_retryable() && attempt < options.max_retries => {
-                attempt += 1;
-                let delay = backoff_delay(attempt, e.retry_after, rand::random::<f64>(), Duration::from_secs(1), Duration::from_secs(60));
-                tracing::warn!(code = %e.code, attempt, delay_s = delay.as_secs(), "summary request failed; retrying");
-                tokio::time::sleep(delay).await;
-            }
-            Err(e) => return Err(e),
-        }
-    };
+    let chat = ChatRequest::text(&request.model, &system, &user, 2000, options.timeout, options.max_response_bytes);
+    let content = with_retries(options.max_retries, Duration::from_secs(1), Duration::from_secs(60), "summary", |_| {
+        client.complete(&chat, true)
+    })
+    .await?;
     let sections = match parse_sections(&content) {
         Some(s) => s,
         None => {
@@ -531,6 +552,49 @@ mod tests {
         assert!(md.contains("## 会议概述\n\n- 概 述\n\n"));
         assert!(md.contains("| a\\|b | 未明确 | 明天 |"));
         assert!(md.contains("## 决定事项\n\n未提取到相关内容。\n\n"));
+    }
+
+    fn seg(sequence: i64, text: &str, speaker: Option<&str>) -> SummarySegment {
+        SummarySegment {
+            sequence,
+            start: Duration::ZERO,
+            end: Duration::ZERO,
+            text: text.into(),
+            speaker: speaker.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn user_content_without_labels_is_plain_lines() {
+        let (user, labelled) = build_user_content(&[seg(1, "おはよう", None), seg(2, "始めます", None)]);
+        assert_eq!(user, "おはよう\n始めます");
+        assert!(!labelled);
+        let system = build_map_system(MeetingType::GroupDiscussion, "zh", labelled);
+        assert!(system.contains("Never identify, name, number, or label speakers"));
+        assert!(!system.contains("[S1]"));
+    }
+
+    #[test]
+    fn user_content_with_labels_prefixes_neutral_labels_only() {
+        let rows = [seg(1, "提案します", Some("S1")), seg(2, "反対です", Some(" S12 ")), seg(3, "不明", None), seg(4, "x", Some("Tanaka"))];
+        let (user, labelled) = build_user_content(&rows);
+        assert_eq!(user, "[S1] 提案します\n[S12] 反対です\n不明\nx");
+        assert!(labelled);
+        let system = build_map_system(MeetingType::GroupDiscussion, "en", labelled);
+        assert!(system.contains("neutral speaker label such as [S1]"));
+        assert!(system.contains("Never guess real names"));
+        assert!(!system.contains("Never identify, name, number, or label speakers"));
+        assert!(system.contains("Write all values in English"));
+    }
+
+    #[test]
+    fn neutral_label_shape() {
+        for ok in ["S1", "S9", "S100"] {
+            assert!(is_neutral_speaker_label(ok), "{ok}");
+        }
+        for bad in ["", "S", "s1", "S1a", "S1000", "Speaker 1", "田中"] {
+            assert!(!is_neutral_speaker_label(bad), "{bad}");
+        }
     }
 
     #[test]

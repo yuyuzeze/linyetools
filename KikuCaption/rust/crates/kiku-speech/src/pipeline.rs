@@ -6,12 +6,17 @@
 //! in exactly the length of a snapshot that was just decided on, so audio that arrived while an
 //! inference was running is never dropped and carries over into the next utterance.
 //!
-//! One recognition runs at a time and is never cancelled midway: cancelling would leave the
-//! worker's JSON Lines stream out of step with the next request. Stop therefore waits for the
-//! in-flight cycle, then runs one bounded final pass over whatever is still buffered.
+//! One recognition runs at a time and is never cancelled midway (a blocking model call cannot be
+//! interrupted). Stop therefore waits for the in-flight cycle, then runs one bounded final pass
+//! over whatever is still buffered.
+//!
+//! This is the local mode ([`crate::LocalCtcRecognizer`]). With a [`SpeakerConfig`], every
+//! finalized utterance is embedded and labelled ("S1", ...); all finals cut from one utterance
+//! share its label.
 
-use crate::options::{ModelPurpose, SpeechOptionsProvider};
+use crate::options::SpeechOptionsProvider;
 use crate::prewarm::{RecognizerFactory, SpeechRecognizerPrewarmer};
+use crate::speaker::{SpeakerConfig, SpeakerLabeler};
 use crate::stabilization::{
     caption_text, evaluate, FinalizeReason, FinalizerSignals, ProgressiveCaptionOptions, ShortFragmentGate,
     TranscriptStabilizer,
@@ -46,8 +51,14 @@ pub enum CaptionPipelineState {
 #[derive(Debug, Clone, PartialEq)]
 pub enum CaptionEvent {
     State(CaptionPipelineState),
+    /// Local mode: the live hypothesis. API mode: always both empty, meaning "speech detected /
+    /// a segment is being transcribed" (an activity indicator, no text).
     Partial { partial_text: String, stable_text: String },
-    Final { text: String, start: Duration, end: Duration, reason: FinalizeReason },
+    /// A finished caption. `speaker` is "S1", "S2", ... when speaker labels are enabled.
+    Final { text: String, start: Duration, end: Duration, reason: FinalizeReason, speaker: Option<String> },
+    /// API mode, non-fatal: one segment could not be transcribed (after the transcriber's own
+    /// retries) and was dropped; captioning continues. Emitted in segment order.
+    SegmentFailed { start: Duration, end: Duration, code: String, message: String },
     Faulted { message: String },
 }
 
@@ -68,6 +79,8 @@ pub struct CaptionMetrics {
     pub audio_discarded_seconds: f64,
     pub pending_audio_seconds: f64,
     pub empty_candidate_count: u64,
+    /// API mode: segments dropped after a failed request.
+    pub failed_segment_count: u64,
 }
 
 /// Complete-utterance buffer, guarded by one lock. Everything accumulated since the previous
@@ -129,11 +142,18 @@ pub struct RealtimeCaptionPipeline {
     options: ProgressiveCaptionOptions,
     factory: RecognizerFactory,
     prewarmer: Option<Arc<SpeechRecognizerPrewarmer>>,
+    speakers: Option<SpeakerConfig>,
 }
 
 impl RealtimeCaptionPipeline {
     pub fn new(factory: RecognizerFactory, options: ProgressiveCaptionOptions, provider: SpeechOptionsProvider) -> Self {
-        Self { provider, options, factory, prewarmer: None }
+        Self { provider, options, factory, prewarmer: None, speakers: None }
+    }
+
+    /// Labels every final with a speaker ("S1", ...). Without it `speaker` is always `None`.
+    pub fn with_speakers(mut self, speakers: SpeakerConfig) -> Self {
+        self.speakers = Some(speakers);
+        self
     }
 
     /// Takes the recognizer from the prewarmer (already loaded) instead of creating one.
@@ -157,9 +177,15 @@ impl RealtimeCaptionPipeline {
         let _ = events.send(CaptionEvent::State(CaptionPipelineState::Starting));
 
         // Full config plus ONLY this language's prompt and hotwords.
-        let speech_options = self.provider.for_language(language, ModelPurpose::Realtime);
+        let speech_options = self.provider.for_language(language);
         let recognizer: Box<dyn SpeechRecognizer> = match &self.prewarmer {
-            Some(prewarmer) => prewarmer.acquire(&speech_options).await?,
+            Some(prewarmer) => match prewarmer.acquire(&speech_options).await {
+                Ok(r) => r,
+                Err(e) => {
+                    let _ = events.send(CaptionEvent::State(CaptionPipelineState::Faulted));
+                    return Err(e);
+                }
+            },
             None => {
                 let mut r = (self.factory)(&speech_options);
                 if let Err(e) = r.initialize(&speech_options).await {
@@ -202,6 +228,7 @@ impl RealtimeCaptionPipeline {
             cancel: cancel.clone(),
             stabilizer: TranscriptStabilizer::new(&self.options, session_id, language),
             gate: ShortFragmentGate::default(),
+            speakers: self.speakers.as_ref().map(SpeakerLabeler::new),
             session_id,
             seq: 0,
             stable_unchanged: 0,
@@ -320,6 +347,7 @@ struct CaptionWorker {
     cancel: CancellationToken,
     stabilizer: TranscriptStabilizer,
     gate: ShortFragmentGate,
+    speakers: Option<SpeakerLabeler>,
     session_id: Uuid,
     seq: i64,
     stable_unchanged: u32,
@@ -438,7 +466,7 @@ impl CaptionWorker {
 
         let reason = evaluate(&self.options, &signals);
         if reason == FinalizeReason::None {
-            // Hallucination bound: Whisper saw the full utterance and found nothing, and the
+            // Hallucination bound: the model saw the full utterance and found nothing, and the
             // utterance was silent throughout. Consume it so an endless silence cannot grow the
             // buffer past the max-sentence / max-wait limits.
             if !loud
@@ -454,7 +482,7 @@ impl CaptionWorker {
 
         let now_ms = self.epoch.elapsed().as_millis() as u64;
         if self.gate.should_finalize(&self.options, reason, pending_runes, ends_with_punct, now_ms) {
-            self.finalize_current(reason, end_time, snapshot.len());
+            self.finalize_current(reason, end_time, snapshot).await;
         }
         Ok(())
     }
@@ -472,20 +500,34 @@ impl CaptionWorker {
         }
     }
 
-    /// Emits the finals for this snapshot, then removes exactly `snapshot_len` samples.
-    fn finalize_current(&mut self, reason: FinalizeReason, end_time: Duration, snapshot_len: usize) {
+    /// Emits the finals for this snapshot, then removes exactly `snapshot.len()` samples.
+    async fn finalize_current(&mut self, reason: FinalizeReason, end_time: Duration, snapshot: &[i16]) {
         // Captured before the removal recomputes the flag for whatever audio remains.
         let had_loud = lock(&self.shared.buffer).loud;
         let segments = self.stabilizer.flush(end_time);
         if had_loud {
-            for segment in segments {
-                self.emit_final(segment, reason);
-            }
+            self.emit_finals(segments, reason, Some(snapshot)).await;
         } else if !segments.is_empty() {
             tracing::debug!("suppressed a final from a silent utterance (hallucination guard)");
         }
-        self.remove_finalized_prefix(snapshot_len, end_time);
+        self.remove_finalized_prefix(snapshot.len(), end_time);
         self.after_decision();
+    }
+
+    /// Emits finals that all come from the utterance `audio` (one speaker label for all of them).
+    /// Without audio (stop without a final pass) the previous label is reused.
+    async fn emit_finals(&mut self, segments: Vec<TranscriptSegment>, reason: FinalizeReason, audio: Option<&[i16]>) {
+        if segments.iter().all(|s| s.text.is_empty()) {
+            return;
+        }
+        let speaker = match (self.speakers.as_mut(), audio) {
+            (Some(labeler), Some(pcm)) => labeler.label_pcm(pcm).await,
+            (Some(labeler), None) => labeler.label_pcm(&[]).await,
+            (None, _) => None,
+        };
+        for segment in segments {
+            self.emit_final(segment, reason, speaker.clone());
+        }
     }
 
     /// Resets per-utterance state after a decision.
@@ -509,7 +551,7 @@ impl CaptionWorker {
     }
 
     /// Emits one final, keeping timestamps monotonic (never before the previous final's end).
-    fn emit_final(&mut self, segment: TranscriptSegment, reason: FinalizeReason) {
+    fn emit_final(&mut self, segment: TranscriptSegment, reason: FinalizeReason, speaker: Option<String>) {
         if segment.text.is_empty() {
             return;
         }
@@ -522,16 +564,14 @@ impl CaptionWorker {
             m.final_count += 1;
             m.final_latency_ms = silence_ms;
         }
-        self.emit(CaptionEvent::Final { text: segment.text, start, end, reason });
+        self.emit(CaptionEvent::Final { text: segment.text, start, end, reason, speaker });
     }
 
-    fn flush_stabilizer_only(&mut self, end_time: Duration) {
+    async fn flush_stabilizer_only(&mut self, end_time: Duration) {
         let had_loud = lock(&self.shared.buffer).loud;
         let segments = self.stabilizer.flush(end_time);
         if had_loud {
-            for segment in segments {
-                self.emit_final(segment, FinalizeReason::FlushRequested);
-            }
+            self.emit_finals(segments, FinalizeReason::FlushRequested, None).await;
         }
     }
 
@@ -546,7 +586,7 @@ impl CaptionWorker {
             if len > 0 {
                 lock(&self.shared.buffer).discarded_samples += len as u64;
             }
-            self.flush_stabilizer_only(self.last_end);
+            self.flush_stabilizer_only(self.last_end).await;
             return;
         }
 
@@ -554,12 +594,12 @@ impl CaptionWorker {
             Ok(Ok(updates)) => final_text(&updates),
             Ok(Err(e)) => {
                 tracing::warn!(code = %e.code, "final recognition failed at stop; trailing audio stays buffered");
-                self.flush_stabilizer_only(self.last_end);
+                self.flush_stabilizer_only(self.last_end).await;
                 return;
             }
             Err(_) => {
                 tracing::warn!("final recognition timed out at stop; trailing audio stays buffered");
-                self.flush_stabilizer_only(self.last_end);
+                self.flush_stabilizer_only(self.last_end).await;
                 return;
             }
         };
@@ -573,9 +613,7 @@ impl CaptionWorker {
         let segments = self.stabilizer.flush(end_time);
         self.remove_finalized_prefix(len, end_time);
         if had_loud {
-            for segment in segments {
-                self.emit_final(segment, FinalizeReason::FlushRequested);
-            }
+            self.emit_finals(segments, FinalizeReason::FlushRequested, Some(snapshot.as_slice())).await;
         } else if !segments.is_empty() {
             tracing::debug!("suppressed a final from a silent trailing utterance (hallucination guard)");
         }
@@ -589,7 +627,7 @@ impl CaptionWorker {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::options::{EngineSelection, SpeechOptions};
+    use crate::options::SpeechOptions;
     use async_trait::async_trait;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -642,7 +680,7 @@ mod tests {
         let factory: RecognizerFactory = Arc::new(move |_| {
             Box::new(Counting { calls: c.clone(), shutdowns: s.clone(), sizes: z.clone(), text })
         });
-        let provider = SpeechOptionsProvider::new(SpeechOptions::default()).with_engine(EngineSelection::default());
+        let provider = SpeechOptionsProvider::new(SpeechOptions::default());
         (RealtimeCaptionPipeline::new(factory, options, provider), h)
     }
 
@@ -683,11 +721,46 @@ mod tests {
         let finals: Vec<_> = events
             .iter()
             .filter_map(|e| match e {
-                CaptionEvent::Final { text, reason, .. } => Some((text.clone(), *reason)),
+                CaptionEvent::Final { text, reason, speaker, .. } => Some((text.clone(), *reason, speaker.clone())),
                 _ => None,
             })
             .collect();
-        assert_eq!(finals, vec![("24000".to_string(), FinalizeReason::FlushRequested)]);
+        assert_eq!(finals, vec![("24000".to_string(), FinalizeReason::FlushRequested, None)]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn finals_carry_the_speaker_label_when_configured() {
+        let (p, _h) = pipeline(None, fast_options());
+        let p = p.with_speakers(SpeakerConfig::new(Arc::new(crate::speaker::tests::SignEmbedder)));
+        let (audio_tx, audio_rx) = mpsc::channel::<Result<Arc<[i16]>, String>>(8);
+        let (ev_tx, ev_rx) = mpsc::unbounded_channel();
+        let session = p.start(audio_rx, "ja", ev_tx).await.unwrap();
+        audio_tx.send(Ok(loud_chunk(24_000))).await.unwrap();
+        drop(audio_tx);
+        session.stop().await;
+        let speakers: Vec<_> = collect(ev_rx)
+            .await
+            .into_iter()
+            .filter_map(|e| match e {
+                CaptionEvent::Final { speaker, .. } => Some(speaker),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(speakers, vec![Some("S1".to_string())]);
+    }
+
+    #[tokio::test]
+    async fn local_model_load_failure_is_returned_from_start() {
+        use crate::local::{LocalCtcRecognizer, TranscriberLoader};
+        let loader: TranscriberLoader = Arc::new(|_| Err(SpeechError::new("model_not_found", "missing")));
+        let factory: RecognizerFactory = Arc::new(move |_| Box::new(LocalCtcRecognizer::new(loader.clone())));
+        let p = RealtimeCaptionPipeline::new(factory, fast_options(), SpeechOptionsProvider::new(SpeechOptions::default()));
+        let (_audio_tx, audio_rx) = mpsc::channel::<Result<Arc<[i16]>, String>>(8);
+        let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
+        let err = p.start(audio_rx, "ja", ev_tx).await.err().unwrap();
+        assert_eq!(err.code, "model_not_found");
+        assert_eq!(ev_rx.recv().await, Some(CaptionEvent::State(CaptionPipelineState::Starting)));
+        assert_eq!(ev_rx.recv().await, Some(CaptionEvent::State(CaptionPipelineState::Faulted)));
     }
 
     #[tokio::test(start_paused = true)]

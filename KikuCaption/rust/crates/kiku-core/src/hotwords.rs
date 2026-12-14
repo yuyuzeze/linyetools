@@ -1,4 +1,4 @@
-//! Bounds a recognition glossary before it reaches the worker or a prompt.
+//! Bounds a recognition glossary before it reaches a recognizer or a prompt.
 
 use std::collections::HashSet;
 

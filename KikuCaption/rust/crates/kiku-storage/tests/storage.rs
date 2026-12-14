@@ -76,6 +76,7 @@ fn reads_dotnet_database_and_reproduces_its_exports_byte_for_byte() {
 
     let segs = store.get_segments(sid).unwrap();
     assert_eq!(segs.len(), 6);
+    assert!(segs.iter().all(|s| s.segment.speaker.is_none()));
     assert_eq!(segs[2].segment.start, Duration::from_nanos(3_725_678_000_000));
     assert_eq!(segs[0].segment.status, TranscriptStatus::Translated);
 
@@ -242,7 +243,71 @@ fn recent_sessions_are_newest_first_and_limited() {
     assert!(recent[0].session.started_at > recent[1].session.started_at);
 }
 
+fn user_version(path: &Path) -> i64 {
+    rusqlite::Connection::open(path).unwrap().query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap()
+}
+
+#[test]
+fn migrates_the_dotnet_v4_database_to_v5_and_stores_speakers() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = copy_fixture_db(tmp.path());
+    assert_eq!(user_version(&path), 4);
+    let store = TranscriptStore::new(&path);
+    store.initialize().unwrap();
+    assert_eq!(user_version(&path), 5);
+    assert_eq!(SCHEMA_VERSION, 5);
+
+    let sid = Uuid::parse_str("11111111-2222-3333-4444-555555555555").unwrap();
+    let mut first = store.get_segments(sid).unwrap().remove(0);
+    assert_eq!(first.sequence_number, 1);
+    first.segment.speaker = Some("S2".into());
+    store.upsert_segment(&first.segment).unwrap();
+    drop(store);
+
+    // Reopening a v5 database runs no migration and keeps the label and the sequence number.
+    let reopened = TranscriptStore::new(&path);
+    let again = reopened.get_segments(sid).unwrap();
+    assert_eq!(again[0].segment.speaker.as_deref(), Some("S2"));
+    assert_eq!(again[0].sequence_number, 1);
+    assert_eq!(reopened.get_segment(first.segment.id).unwrap().unwrap().speaker.as_deref(), Some("S2"));
+    assert!(again[1..].iter().all(|s| s.segment.speaker.is_none()));
+}
+
 // ----- exporter edge cases -----
+
+#[test]
+fn speakers_are_exported_to_txt_srt_and_json_only_when_known() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = TranscriptStore::new(tmp.path().join("db.sqlite"));
+    let s = session(tmp.path(), "ja");
+    store.create_session(&s).unwrap();
+    let mut a = final_seg(s.id, "こんにちは", 1.0, 2.0);
+    a.speaker = Some("S1".into());
+    let mut b = final_seg(s.id, "はい", 3.0, 4.0);
+    b.translation = Some("是的".into());
+    b.status = TranscriptStatus::Translated;
+    b.speaker = Some("S2".into());
+    let c = final_seg(s.id, "不明", 5.0, 6.0);
+    for seg in [&a, &b, &c] {
+        store.upsert_segment(seg).unwrap();
+    }
+    let dir = PathBuf::from(&s.output_directory);
+    Exporter::new("t").export(&store, s.id, &dir).unwrap();
+
+    let txt = std::fs::read_to_string(dir.join("transcript.txt")).unwrap();
+    assert_eq!(txt, "[00:00:01] [S1] こんにちは\n[00:00:03] [S2] はい\n[00:00:05] 不明\n");
+    let srt = std::fs::read_to_string(dir.join("transcript.srt")).unwrap();
+    assert!(srt.contains("\r\nS1: こんにちは\r\n") && srt.contains("\r\nS2: はい\r\n"), "{srt}");
+    assert!(srt.contains("\r\n不明\r\n"), "{srt}");
+    // The translation file carries the translated text only.
+    let tr = std::fs::read_to_string(dir.join("translation.srt")).unwrap();
+    assert!(tr.contains("\r\n是的\r\n") && !tr.contains("S2"), "{tr}");
+
+    let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("transcript.json")).unwrap()).unwrap();
+    assert_eq!(json[0]["speaker"], "S1");
+    assert_eq!(json[1]["speaker"], "S2");
+    assert!(json[2].as_object().unwrap().get("speaker").is_none());
+}
 
 #[test]
 fn empty_session_exports_valid_empty_files_and_no_translation_srt() {

@@ -1,9 +1,10 @@
 //! Environment facts for the status page and for preflight. A missing tool is a result, not a panic.
 //! FFmpeg is located with the same resolver the recorder uses.
 
+use crate::catalog::{ModelCatalog, ModelCatalogEntry, SILERO_VAD, SPEAKER_CAMPPLUS};
 use kiku_core::diagnostics::{disk_status, DependencyCheck, DependencyKind, EnvironmentCheckStatus};
+use kiku_core::CaptionMode;
 use kiku_recording::resolve;
-use kiku_speech::whisper;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -101,6 +102,62 @@ pub fn run_version(exe: &Path, timeout: Duration) -> ToolRun {
     }
 }
 
+/// The sherpa-onnx shared libraries the app loads at run time, per platform.
+#[cfg(windows)]
+pub const SHERPA_RUNTIME_FILES: &[&str] = &["sherpa-onnx-c-api.dll", "onnxruntime.dll"];
+#[cfg(target_os = "macos")]
+pub const SHERPA_RUNTIME_FILES: &[&str] = &["libsherpa-onnx-c-api.dylib", "libonnxruntime.dylib"];
+#[cfg(all(unix, not(target_os = "macos")))]
+pub const SHERPA_RUNTIME_FILES: &[&str] = &["libsherpa-onnx-c-api.so", "libonnxruntime.so"];
+
+/// `<base>/tools/sherpa-onnx`.
+pub fn sherpa_runtime_dir(base: &Path) -> PathBuf {
+    base.join("tools").join("sherpa-onnx")
+}
+
+/// The runtime as found on disk. Nothing is loaded: this is a file check only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SherpaRuntimeProbe {
+    pub directory: PathBuf,
+    /// Required libraries that are absent (empty = complete).
+    pub missing: Vec<String>,
+    /// From `version.txt` (first line) or a `sherpa-onnx-v<version>…` file name, when present.
+    pub version: Option<String>,
+}
+
+impl SherpaRuntimeProbe {
+    pub fn is_complete(&self) -> bool {
+        self.missing.is_empty()
+    }
+}
+
+pub fn probe_sherpa_runtime(directory: &Path) -> SherpaRuntimeProbe {
+    let missing = SHERPA_RUNTIME_FILES
+        .iter()
+        .filter(|name| !directory.join(name).is_file())
+        .map(|name| name.to_string())
+        .collect();
+    SherpaRuntimeProbe { directory: directory.to_path_buf(), missing, version: runtime_version(directory) }
+}
+
+fn runtime_version(directory: &Path) -> Option<String> {
+    if let Ok(text) = std::fs::read_to_string(directory.join("version.txt")) {
+        let line = text.lines().next().unwrap_or("").trim().trim_start_matches('v');
+        if !line.is_empty() {
+            return Some(line.to_string());
+        }
+    }
+    std::fs::read_dir(directory).ok()?.flatten().find_map(|e| version_from_name(&e.file_name().to_string_lossy()))
+}
+
+/// `sherpa-onnx-v2.0.4-win-x64-…` → `2.0.4`.
+fn version_from_name(name: &str) -> Option<String> {
+    let rest = name.strip_prefix("sherpa-onnx-v")?;
+    let version: String = rest.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+    let version = version.trim_end_matches('.');
+    version.contains('.').then(|| version.to_string())
+}
+
 #[derive(Debug, Clone)]
 pub struct EnvironmentFacts {
     pub base_dir: PathBuf,
@@ -108,18 +165,26 @@ pub struct EnvironmentFacts {
     pub output_directory: PathBuf,
     pub database_path: PathBuf,
     pub minimum_free_gb: f64,
-    pub worker: Option<PathBuf>,
+    /// Usually [`sherpa_runtime_dir`]`(base_dir)`.
+    pub sherpa_runtime_dir: PathBuf,
+    /// `<app>/models/sherpa` (see [`crate::model_directory`]).
     pub model_directory: Option<PathBuf>,
+    pub caption_mode: CaptionMode,
+    /// Catalog id from the user settings (`LocalAsrModel`).
+    pub local_asr_model: String,
+    pub speaker_labels: bool,
     pub speech_required: bool,
     pub has_output_device: bool,
     pub translation_ready: bool,
+    /// LLM API endpoint, model and key are configured (only checked in `LlmApi` mode).
+    pub asr_api_ready: bool,
 }
 
 pub fn check_environment(facts: &EnvironmentFacts, launch_tools: bool) -> Vec<DependencyCheck> {
     let resolution = resolve::resolve(facts.ffmpeg_configured.as_deref(), &facts.base_dir);
     let ffmpeg = tool_row(DependencyKind::FFmpeg, "FFmpeg", resolution.ffmpeg.as_deref(), launch_tools, "ffmpeg version ");
     let ffprobe = tool_row(DependencyKind::FFprobe, "FFprobe", resolution.ffprobe.as_deref(), launch_tools, "ffprobe version ");
-    let checks = vec![
+    let mut checks = vec![
         DependencyCheck {
             kind: DependencyKind::AppRuntime,
             name: "Runtime".into(),
@@ -133,26 +198,101 @@ pub fn check_environment(facts: &EnvironmentFacts, launch_tools: bool) -> Vec<De
         disk_check(&facts.output_directory, facts.minimum_free_gb),
         output_check(&facts.output_directory),
         sqlite_check(&facts.database_path),
-        presence(DependencyKind::WhisperWorker, "kiku-worker", facts.worker.as_deref(), facts.speech_required, "EnvMsg.Worker"),
-        presence(DependencyKind::WhisperModel, "Whisper small", whisper::resolve_model(facts.model_directory.as_deref(), "small").as_deref(), facts.speech_required, "EnvMsg.Model"),
-        DependencyCheck {
-            kind: DependencyKind::AudioOutputDevice,
-            name: "WASAPI".into(),
-            status: if facts.has_output_device { EnvironmentCheckStatus::Ok } else { EnvironmentCheckStatus::Missing },
-            is_required: true,
-            message_code: Some(if facts.has_output_device { "EnvMsg.Audio.Ok" } else { "EnvMsg.Audio.Missing" }.into()),
-            ..DependencyCheck::ok(DependencyKind::AudioOutputDevice, "WASAPI")
-        },
-        DependencyCheck {
-            kind: DependencyKind::TranslationApi,
-            name: "Translation".into(),
-            status: if facts.translation_ready { EnvironmentCheckStatus::Ok } else { EnvironmentCheckStatus::Warning },
-            is_required: false,
-            message_code: Some(if facts.translation_ready { "EnvMsg.Translation.Ok" } else { "EnvMsg.Translation.Unavailable" }.into()),
-            ..DependencyCheck::ok(DependencyKind::TranslationApi, "Translation")
-        },
     ];
+    checks.extend(speech_checks(facts));
+    checks.push(DependencyCheck {
+        kind: DependencyKind::AudioOutputDevice,
+        name: "WASAPI".into(),
+        status: if facts.has_output_device { EnvironmentCheckStatus::Ok } else { EnvironmentCheckStatus::Missing },
+        is_required: true,
+        message_code: Some(if facts.has_output_device { "EnvMsg.Audio.Ok" } else { "EnvMsg.Audio.Missing" }.into()),
+        ..DependencyCheck::ok(DependencyKind::AudioOutputDevice, "WASAPI")
+    });
+    checks.push(DependencyCheck {
+        kind: DependencyKind::TranslationApi,
+        name: "Translation".into(),
+        status: if facts.translation_ready { EnvironmentCheckStatus::Ok } else { EnvironmentCheckStatus::Warning },
+        is_required: false,
+        message_code: Some(if facts.translation_ready { "EnvMsg.Translation.Ok" } else { "EnvMsg.Translation.Unavailable" }.into()),
+        ..DependencyCheck::ok(DependencyKind::TranslationApi, "Translation")
+    });
     checks
+}
+
+/// Runtime, recognition model / VAD / API for the caption mode, and the optional speaker model.
+fn speech_checks(facts: &EnvironmentFacts) -> Vec<DependencyCheck> {
+    let speech = facts.speech_required;
+    let catalog = ModelCatalog::new(facts.model_directory.clone());
+    let local = facts.caption_mode == CaptionMode::LocalCtc;
+    let mut checks = vec![runtime_check(&probe_sherpa_runtime(&facts.sherpa_runtime_dir), speech)];
+    checks.push(match ModelCatalog::find(&facts.local_asr_model) {
+        Some(entry) => model_check(DependencyKind::LocalAsrModel, &catalog, &entry, speech && local, true, "EnvMsg.LocalModel"),
+        None if speech && local => DependencyCheck {
+            status: EnvironmentCheckStatus::Error,
+            is_required: true,
+            detail: Some(facts.local_asr_model.clone()),
+            message_code: Some("EnvMsg.LocalModel.Unknown".into()),
+            ..DependencyCheck::ok(DependencyKind::LocalAsrModel, "LocalAsrModel")
+        },
+        None => skipped(DependencyKind::LocalAsrModel, "LocalAsrModel"),
+    });
+    let vad = ModelCatalog::find(SILERO_VAD).expect("the catalog has the VAD");
+    checks.push(model_check(DependencyKind::VadModel, &catalog, &vad, speech && !local, true, "EnvMsg.Vad"));
+    checks.push(if speech && !local {
+        DependencyCheck {
+            status: if facts.asr_api_ready { EnvironmentCheckStatus::Ok } else { EnvironmentCheckStatus::Missing },
+            is_required: true,
+            message_code: Some(if facts.asr_api_ready { "EnvMsg.AsrApi.Ok" } else { "EnvMsg.AsrApi.Missing" }.into()),
+            ..DependencyCheck::ok(DependencyKind::AsrApi, "AsrApi")
+        }
+    } else {
+        skipped(DependencyKind::AsrApi, "AsrApi")
+    });
+    let speaker = ModelCatalog::find(SPEAKER_CAMPPLUS).expect("the catalog has the speaker model");
+    checks.push(model_check(DependencyKind::SpeakerModel, &catalog, &speaker, speech && facts.speaker_labels, false, "EnvMsg.Speaker"));
+    checks
+}
+
+fn runtime_check(probe: &SherpaRuntimeProbe, required: bool) -> DependencyCheck {
+    let name = "sherpa-onnx";
+    if !required {
+        return skipped(DependencyKind::SherpaRuntime, name);
+    }
+    let complete = probe.is_complete();
+    DependencyCheck {
+        status: if complete { EnvironmentCheckStatus::Ok } else { EnvironmentCheckStatus::Missing },
+        detected_version: probe.version.clone(),
+        detail: (!complete).then(|| probe.missing.join(", ")),
+        resolved_path: Some(probe.directory.display().to_string()),
+        is_required: true,
+        message_code: Some(if complete { "EnvMsg.Sherpa.Ok" } else { "EnvMsg.Sherpa.Missing" }.into()),
+        ..DependencyCheck::ok(DependencyKind::SherpaRuntime, name)
+    }
+}
+
+/// A catalog component: `<prefix>.Ok` / `<prefix>.Missing`. A missing optional component is a
+/// warning; one that is not needed in the current mode is skipped.
+fn model_check(kind: DependencyKind, catalog: &ModelCatalog, entry: &ModelCatalogEntry, needed: bool, required: bool, prefix: &str) -> DependencyCheck {
+    if !needed {
+        return skipped(kind, &entry.component_id);
+    }
+    let base = DependencyCheck { is_required: required, detail: Some(entry.component_id.clone()), ..DependencyCheck::ok(kind, &entry.component_id) };
+    match catalog.installed_files(entry) {
+        Some(_) => DependencyCheck {
+            resolved_path: catalog.install_dir(entry).map(|p| p.display().to_string()),
+            message_code: Some(format!("{prefix}.Ok")),
+            ..base
+        },
+        None => DependencyCheck {
+            status: if required { EnvironmentCheckStatus::Missing } else { EnvironmentCheckStatus::Warning },
+            message_code: Some(format!("{prefix}.Missing")),
+            ..base
+        },
+    }
+}
+
+fn skipped(kind: DependencyKind, name: &str) -> DependencyCheck {
+    DependencyCheck { skipped: true, message_code: Some("EnvMsg.Skipped.NotNeeded".into()), ..DependencyCheck::ok(kind, name) }
 }
 
 fn tool_row(kind: DependencyKind, name: &str, path: Option<&Path>, launch: bool, marker: &str) -> DependencyCheck {
@@ -220,38 +360,6 @@ fn sqlite_check(path: &Path) -> DependencyCheck {
     }
 }
 
-fn presence(kind: DependencyKind, name: &str, path: Option<&Path>, required: bool, code_prefix: &str) -> DependencyCheck {
-    if !required {
-        return DependencyCheck {
-            kind,
-            name: name.into(),
-            status: EnvironmentCheckStatus::Ok,
-            skipped: true,
-            message_code: Some("EnvMsg.Skipped.RecordingMode".into()),
-            ..DependencyCheck::ok(kind, name)
-        };
-    }
-    match path.filter(|p| p.exists()) {
-        Some(path) => DependencyCheck {
-            kind,
-            name: name.into(),
-            status: EnvironmentCheckStatus::Ok,
-            resolved_path: Some(path.display().to_string()),
-            is_required: true,
-            message_code: Some(format!("{code_prefix}.Ok")),
-            ..DependencyCheck::ok(kind, name)
-        },
-        None => DependencyCheck {
-            kind,
-            name: name.into(),
-            status: EnvironmentCheckStatus::Missing,
-            is_required: true,
-            message_code: Some(format!("{code_prefix}.Missing")),
-            ..DependencyCheck::ok(kind, name)
-        },
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -280,26 +388,99 @@ mod tests {
         assert_eq!(ok.detected_version.as_deref(), Some("n7.1"));
     }
 
-    #[test]
-    fn recording_only_skips_the_worker_and_sqlite_opens() {
-        let dir = tempfile::tempdir().unwrap();
-        let facts = EnvironmentFacts {
-            base_dir: dir.path().to_path_buf(),
+    fn facts(dir: &Path) -> EnvironmentFacts {
+        EnvironmentFacts {
+            base_dir: dir.to_path_buf(),
             ffmpeg_configured: None,
-            output_directory: dir.path().join("out"),
-            database_path: dir.path().join("kikucaption.db"),
+            output_directory: dir.join("out"),
+            database_path: dir.join("kikucaption.db"),
             minimum_free_gb: 0.0,
-            worker: None,
-            model_directory: None,
-            speech_required: false,
+            sherpa_runtime_dir: sherpa_runtime_dir(dir),
+            model_directory: Some(crate::model_directory(dir, None)),
+            caption_mode: CaptionMode::LocalCtc,
+            local_asr_model: crate::PARAKEET_JA.into(),
+            speaker_labels: true,
+            speech_required: true,
             has_output_device: true,
             translation_ready: false,
-        };
+            asr_api_ready: false,
+        }
+    }
+
+    fn find(checks: &[DependencyCheck], kind: DependencyKind) -> &DependencyCheck {
+        checks.iter().find(|c| c.kind == kind).unwrap()
+    }
+
+    fn install_vad(dir: &Path) {
+        let models = crate::model_directory(dir, None);
+        std::fs::create_dir_all(&models).unwrap();
+        std::fs::write(models.join("silero_vad.onnx"), b"vad").unwrap();
+    }
+
+    #[test]
+    fn recording_only_skips_speech_and_sqlite_opens() {
+        let dir = tempfile::tempdir().unwrap();
+        let facts = EnvironmentFacts { speech_required: false, ..facts(dir.path()) };
         let checks = check_environment(&facts, false);
-        let worker = checks.iter().find(|c| c.kind == DependencyKind::WhisperWorker).unwrap();
-        assert!(worker.skipped);
-        let sqlite = checks.iter().find(|c| c.name == "SQLite").unwrap();
-        assert_eq!(sqlite.status, EnvironmentCheckStatus::Ok);
+        for kind in [DependencyKind::SherpaRuntime, DependencyKind::LocalAsrModel, DependencyKind::VadModel, DependencyKind::AsrApi, DependencyKind::SpeakerModel] {
+            assert!(find(&checks, kind).skipped, "{kind:?}");
+        }
+        assert_eq!(find(&checks, DependencyKind::Sqlite).status, EnvironmentCheckStatus::Ok);
         assert!(facts.database_path.is_file());
+    }
+
+    #[test]
+    fn local_mode_requires_runtime_and_model_and_warns_for_the_speaker_model() {
+        let dir = tempfile::tempdir().unwrap();
+        let checks = check_environment(&facts(dir.path()), false);
+        let runtime = find(&checks, DependencyKind::SherpaRuntime);
+        assert_eq!(runtime.status, EnvironmentCheckStatus::Missing);
+        assert!(runtime.is_required);
+        assert_eq!(find(&checks, DependencyKind::LocalAsrModel).message_code.as_deref(), Some("EnvMsg.LocalModel.Missing"));
+        assert!(find(&checks, DependencyKind::VadModel).skipped);
+        assert!(find(&checks, DependencyKind::AsrApi).skipped);
+        let speaker = find(&checks, DependencyKind::SpeakerModel);
+        assert_eq!((speaker.status, speaker.is_required), (EnvironmentCheckStatus::Warning, false));
+
+        let no_labels = EnvironmentFacts { speaker_labels: false, ..facts(dir.path()) };
+        assert!(find(&check_environment(&no_labels, false), DependencyKind::SpeakerModel).skipped);
+        let unknown = EnvironmentFacts { local_asr_model: "whisper-small".into(), ..facts(dir.path()) };
+        let row = check_environment(&unknown, false).into_iter().find(|c| c.kind == DependencyKind::LocalAsrModel).unwrap();
+        assert_eq!((row.status, row.message_code.as_deref()), (EnvironmentCheckStatus::Error, Some("EnvMsg.LocalModel.Unknown")));
+    }
+
+    #[test]
+    fn api_mode_requires_vad_and_api_but_not_the_local_model() {
+        let dir = tempfile::tempdir().unwrap();
+        install_vad(dir.path());
+        let api = EnvironmentFacts { caption_mode: CaptionMode::LlmApi, asr_api_ready: true, ..facts(dir.path()) };
+        let checks = check_environment(&api, false);
+        assert!(find(&checks, DependencyKind::LocalAsrModel).skipped);
+        let vad = find(&checks, DependencyKind::VadModel);
+        assert_eq!((vad.status, vad.message_code.as_deref()), (EnvironmentCheckStatus::Ok, Some("EnvMsg.Vad.Ok")));
+        assert_eq!(find(&checks, DependencyKind::AsrApi).status, EnvironmentCheckStatus::Ok);
+        let not_ready = EnvironmentFacts { asr_api_ready: false, ..api };
+        assert_eq!(find(&check_environment(&not_ready, false), DependencyKind::AsrApi).status, EnvironmentCheckStatus::Missing);
+    }
+
+    #[test]
+    fn runtime_probe_checks_files_and_reads_a_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = sherpa_runtime_dir(dir.path());
+        std::fs::create_dir_all(&runtime).unwrap();
+        assert_eq!(probe_sherpa_runtime(&runtime).missing.len(), SHERPA_RUNTIME_FILES.len());
+        for name in SHERPA_RUNTIME_FILES {
+            std::fs::write(runtime.join(name), b"lib").unwrap();
+        }
+        let probe = probe_sherpa_runtime(&runtime);
+        assert!(probe.is_complete());
+        assert_eq!(probe.version, None);
+        std::fs::write(runtime.join("sherpa-onnx-v2.0.4-win-x64.txt"), b"").unwrap();
+        assert_eq!(probe_sherpa_runtime(&runtime).version.as_deref(), Some("2.0.4"));
+        std::fs::write(runtime.join("version.txt"), "v2.0.5\n").unwrap();
+        assert_eq!(probe_sherpa_runtime(&runtime).version.as_deref(), Some("2.0.5"));
+        let check = find(&check_environment(&facts(dir.path()), false), DependencyKind::SherpaRuntime).clone();
+        assert_eq!((check.status, check.detected_version.as_deref()), (EnvironmentCheckStatus::Ok, Some("2.0.5")));
+        assert_eq!(version_from_name("sherpa-onnx-c-api.dll"), None);
     }
 }

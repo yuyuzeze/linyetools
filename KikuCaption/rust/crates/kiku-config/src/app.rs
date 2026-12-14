@@ -19,13 +19,7 @@ pub struct AppConfig {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
 pub struct SpeechSettings {
-    /// "Whisper" (default) or "SpeechCpp".
-    pub engine: String,
-    pub speech_cpp_model: String,
-    pub model: String,
-    pub compute_type: String,
     pub language: String,
-    pub beam_size: i32,
     pub partial_interval_ms: i32,
     pub silence_final_ms: i32,
     pub stable_repeat_count: i32,
@@ -33,30 +27,65 @@ pub struct SpeechSettings {
     pub max_wait_seconds: f64,
     /// Per-language decoding context ("ja"/"zh"), seeding the built-in dictionaries.
     pub contexts: BTreeMap<String, SpeechContextSettings>,
-    /// Empty = auto-detect `tools/kiku-worker/kiku-worker.exe`.
-    pub worker_executable: Option<String>,
-    /// Empty = `<app>/models/whisper-cpp`.
+    /// Empty = `<app>/models/sherpa`; a relative path is resolved against the app directory.
     pub model_directory: Option<String>,
+    /// Silero VAD speech probability threshold (0–1).
+    pub vad_threshold: f32,
+    pub vad_min_silence_ms: i32,
+    pub vad_min_speech_ms: i32,
+    /// A longer speech run is cut into segments of at most this length.
+    pub vad_max_speech_seconds: f64,
+    /// Cosine similarity at or above which a voiceprint joins an existing speaker.
+    pub speaker_threshold: f32,
+    pub max_speakers: i32,
+    /// ONNX Runtime threads per model.
+    pub num_threads: i32,
 }
 
 impl Default for SpeechSettings {
     fn default() -> Self {
         Self {
-            engine: "Whisper".into(),
-            speech_cpp_model: "haas-ja-v1.0".into(),
-            model: "small".into(),
-            compute_type: "int8".into(),
             language: "ja".into(),
-            beam_size: 2,
             partial_interval_ms: 2000,
             silence_final_ms: 700,
             stable_repeat_count: 2,
             max_sentence_seconds: 12.0,
             max_wait_seconds: 20.0,
             contexts: BTreeMap::new(),
-            worker_executable: None,
             model_directory: None,
+            vad_threshold: 0.5,
+            vad_min_silence_ms: 500,
+            vad_min_speech_ms: 250,
+            vad_max_speech_seconds: 15.0,
+            speaker_threshold: 0.6,
+            max_speakers: 8,
+            num_threads: 4,
         }
+    }
+}
+
+impl SpeechSettings {
+    fn problems(&self) -> Vec<&'static str> {
+        let mut e = Vec::new();
+        if !(self.vad_threshold > 0.0 && self.vad_threshold < 1.0) {
+            e.push("Speech.VadThreshold must be between 0 and 1.");
+        }
+        if self.vad_min_silence_ms <= 0 || self.vad_min_speech_ms <= 0 {
+            e.push("Speech.VadMinSilenceMs and Speech.VadMinSpeechMs must be positive.");
+        }
+        if self.vad_max_speech_seconds <= 0.0 {
+            e.push("Speech.VadMaxSpeechSeconds must be positive.");
+        }
+        if !(self.speaker_threshold > 0.0 && self.speaker_threshold <= 1.0) {
+            e.push("Speech.SpeakerThreshold must be in (0, 1].");
+        }
+        if !(1..=64).contains(&self.max_speakers) {
+            e.push("Speech.MaxSpeakers must be between 1 and 64.");
+        }
+        if !(1..=64).contains(&self.num_threads) {
+            e.push("Speech.NumThreads must be between 1 and 64.");
+        }
+        e
     }
 }
 
@@ -161,21 +190,18 @@ impl Default for StorageSettings {
     }
 }
 
+/// One-click component downloads. Every file has its own pinned HTTPS URL in the component
+/// catalog (`kiku-components`), so there is no base URL to configure.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
 pub struct ModelDownloadSettings {
     pub enabled: bool,
-    pub base_url: String,
     pub max_redirects: u32,
 }
 
 impl Default for ModelDownloadSettings {
     fn default() -> Self {
-        Self {
-            enabled: true,
-            base_url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/".into(),
-            max_redirects: 5,
-        }
+        Self { enabled: true, max_redirects: 5 }
     }
 }
 
@@ -204,10 +230,7 @@ impl AppConfig {
     }
 
     pub fn validate(&self) -> Result<(), ConfigError> {
-        let mut e = Vec::new();
-        if self.speech.beam_size < 1 {
-            e.push("Speech.BeamSize must be at least 1.");
-        }
+        let mut e = self.speech.problems();
         if !(1..=60).contains(&self.recording.frame_rate) {
             e.push("Recording.FrameRate must be between 1 and 60.");
         }
@@ -256,15 +279,36 @@ mod tests {
     fn shipped_appsettings_parses() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("appsettings.json");
         let cfg = AppConfig::load(&path).unwrap();
-        assert_eq!(cfg.speech.beam_size, 2);
+        assert_eq!(cfg.speech.vad_threshold, 0.5);
+        assert_eq!((cfg.speech.vad_min_silence_ms, cfg.speech.vad_min_speech_ms), (500, 250));
+        assert_eq!(cfg.speech.vad_max_speech_seconds, 15.0);
+        assert_eq!((cfg.speech.speaker_threshold, cfg.speech.max_speakers, cfg.speech.num_threads), (0.6, 8, 4));
+        assert!(cfg.speech.model_directory.as_deref().unwrap_or("").is_empty());
         assert!(cfg.speech.contexts["ja"].hotwords.contains(&"施策".to_string()));
-        assert!(cfg.model_download.base_url.starts_with("https://"));
+        assert!(cfg.model_download.enabled);
+    }
+
+    #[test]
+    fn an_old_whisper_speech_section_still_loads() {
+        let cfg: AppConfig = serde_json::from_str(
+            r#"{"Speech":{"Engine":"Whisper","Model":"small","BeamSize":2,"WorkerExecutable":"x.exe","ModelDirectory":"models\\sherpa"},
+                "ModelDownload":{"BaseUrl":"https://huggingface.co/x/"}}"#,
+        )
+        .unwrap();
+        cfg.validate().unwrap();
+        assert_eq!(cfg.speech.model_directory.as_deref(), Some(r"models\sherpa"));
+        assert_eq!(cfg.speech.num_threads, 4);
     }
 
     #[test]
     fn invalid_values_are_reported() {
-        let cfg: AppConfig = serde_json::from_str(r#"{"Subtitle":{"Opacity":2},"Recording":{"FrameRate":0}}"#).unwrap();
+        let cfg: AppConfig = serde_json::from_str(
+            r#"{"Subtitle":{"Opacity":2},"Recording":{"FrameRate":0},"Speech":{"VadThreshold":1.5,"SpeakerThreshold":0,"MaxSpeakers":0,"NumThreads":0}}"#,
+        )
+        .unwrap();
         let err = cfg.validate().unwrap_err().to_string();
-        assert!(err.contains("Opacity") && err.contains("FrameRate"), "{err}");
+        for field in ["Opacity", "FrameRate", "VadThreshold", "SpeakerThreshold", "MaxSpeakers", "NumThreads"] {
+            assert!(err.contains(field), "{field}: {err}");
+        }
     }
 }

@@ -11,7 +11,7 @@
   let checking = $state(false);
   let checkedAt = $state("");
   let models = $state<ModelStatus[]>([]);
-  let downloading = $state<"small" | "medium" | null>(null);
+  let downloading = $state<string | null>(null);
   let progress = $state<InstallProgress | null>(null);
   let downloadError = $state("");
   let copied = $state("");
@@ -39,7 +39,7 @@
     });
   });
 
-  async function download(which: "small" | "medium") {
+  async function download(which: string) {
     downloading = which;
     progress = null;
     downloadError = "";
@@ -77,7 +77,7 @@
       `KikuCaption ${app.version}`,
       `${t("Env.Title")}: ${overall} @ ${checkedAt}`,
       ...checks.map((c) => `- ${c.kind}: ${c.status}${c.skipped ? " (skipped)" : ""} ${c.messageCode ?? ""} ${c.detail ?? ""}`.trim()),
-      ...models.map((m, i) => `- model ${i === 0 ? "small" : "medium"}: ${m.installed ? "installed" : "missing"} ${m.verificationLevel}`),
+      ...models.map((m) => `- model ${m.componentId}: ${m.installed ? "installed" : "missing"} ${m.verificationLevel}`),
     ];
     try {
       // Paths are left out on purpose: they can contain the user name.
@@ -89,10 +89,23 @@
     setTimeout(() => (copied = ""), 4000);
   }
 
-  const modelRows = [
-    { which: "small" as const, name: "Models.Small", role: "Models.Role.Realtime", tip: "Models.Tooltip.Small" },
-    { which: "medium" as const, name: "Models.Medium", role: "Models.Role.Correction", tip: "Models.Tooltip.Medium" },
+  const KNOWN: ModelStatus[] = [
+    { componentId: "parakeet-tdt_ctc-0.6b-ja", kind: "LocalAsrModel", nameKey: "Models.ParakeetJa", installed: false, sizeBytes: 0, totalBytes: 655_571_161, path: null, verificationLevel: "None" },
+    { componentId: "silero-vad", kind: "VadModel", nameKey: "Models.SileroVad", installed: false, sizeBytes: 0, totalBytes: 643_854, path: null, verificationLevel: "None" },
+    { componentId: "speaker-campplus", kind: "SpeakerModel", nameKey: "Models.SpeakerCampplus", installed: false, sizeBytes: 0, totalBytes: 28_281_139, path: null, verificationLevel: "None" },
   ];
+
+  const rows = $derived(models.length ? models : KNOWN);
+
+  function roleKey(kind: string): string {
+    if (kind === "VadModel") return "Models.Role.Vad";
+    if (kind === "SpeakerModel") return "Models.Role.Speaker";
+    return "Models.Role.Realtime";
+  }
+
+  function tipKey(nameKey: string): string {
+    return `${nameKey}.Tip`;
+  }
 </script>
 
 <div class="page">
@@ -126,20 +139,25 @@
 
   <h2>{t("Models.Title")}</h2>
   <section class="models">
-    {#each modelRows as row, i}
-      {@const m = models[i]}
-      <div class="card model" title={t(row.tip)}>
+    {#each rows as m (m.componentId)}
+      {@const tip = t(tipKey(m.nameKey))}
+      <div class="card model" title={tip === tipKey(m.nameKey) ? "" : tip}>
         <div class="row">
-          <strong>{t(row.name)}</strong>
+          <strong>{t(m.nameKey)}</strong>
           <span class="spacer"></span>
-          {#if m}
-            <span class="chip {m.installed ? 'ok' : ''}">
-              {m.installed ? (m.verificationLevel === "RuntimeVerified" ? t("Models.Installed") : t("Models.DownloadedPendingRuntime")) : t("Models.Missing")}
-            </span>
-          {/if}
+          <span class="chip {m.verificationLevel === 'Verified' ? 'ok' : ''}">
+            {m.verificationLevel === "Verified"
+              ? t("Models.Installed")
+              : m.installed
+                ? t("Models.DownloadedPendingRuntime")
+                : t("Models.Missing")}
+          </span>
         </div>
-        <p class="small muted">{t(row.role)}{m?.installed ? ` · ${bytes(m.sizeBytes)}` : ""}</p>
-        {#if downloading === row.which}
+        <p class="small muted">
+          {t(roleKey(m.kind))}
+          {m.installed ? ` · ${bytes(m.sizeBytes)}` : m.totalBytes ? ` · ${bytes(m.totalBytes)}` : ""}
+        </p>
+        {#if downloading === m.componentId}
           <div class="bar"><div style="width: {progress?.totalBytes ? Math.round((progress.completedBytes / progress.totalBytes) * 100) : 0}%"></div></div>
           <div class="row small">
             <span>{progress ? t(progress.phaseKey) : t("Install.Preparing")}</span>
@@ -147,9 +165,9 @@
             <span class="spacer"></span>
             <button onclick={() => api.cancelDownload()}>{t("Models.Cancel")}</button>
           </div>
-        {:else if m && !m.installed}
+        {:else if m.verificationLevel !== "Verified"}
           <div class="row">
-            <button class="primary" disabled={downloading !== null} onclick={() => download(row.which)}>
+            <button class="primary" disabled={downloading !== null} onclick={() => download(m.componentId)}>
               {downloadError ? t("Models.Retry") : t("Models.Download")}
             </button>
           </div>

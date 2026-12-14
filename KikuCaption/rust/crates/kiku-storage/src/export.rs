@@ -54,9 +54,10 @@ impl Exporter {
         std::fs::create_dir_all(output_directory)?;
         write_atomic(&output_directory.join("transcript.json"), &transcript_json(&segments))?;
         write_atomic(&output_directory.join("transcript.txt"), &transcript_txt(&segments))?;
+        let originals: Vec<String> = segments.iter().map(with_speaker).collect();
         write_atomic(
             &output_directory.join("transcript.srt"),
-            &srt(segments.iter().map(|s| (s, s.segment.text.trim()))),
+            &srt(segments.iter().zip(originals.iter().map(String::as_str))),
         )?;
         if !translated.is_empty() {
             write_atomic(
@@ -107,7 +108,7 @@ fn transcript_json(segments: &[StoredSegment]) -> String {
         .iter()
         .map(|s| {
             let g = &s.segment;
-            json!({
+            let mut item = json!({
                 "id": id_n(&g.id),
                 "sessionId": id_n(&g.session_id),
                 "sequenceNumber": s.sequence_number,
@@ -119,19 +120,37 @@ fn transcript_json(segments: &[StoredSegment]) -> String {
                 "status": g.status.as_str(),
                 "confidence": g.confidence.map(num),
                 "createdAt": to_iso(&g.created_at),
-            })
+            });
+            // Only present when known, so files without speakers stay identical to older ones.
+            if let (Some(speaker), Some(map)) = (g.speaker.as_deref(), item.as_object_mut()) {
+                map.insert("speaker".into(), speaker.into());
+            }
+            item
         })
         .collect();
     pretty(&serde_json::Value::Array(items))
 }
 
-/// "[HH:mm:ss] text" per line, LF endings.
+/// "[HH:mm:ss] text" per line (or "[HH:mm:ss] [S1] text" with a speaker), LF endings.
 fn transcript_txt(segments: &[StoredSegment]) -> String {
     let mut b = String::new();
     for s in segments {
-        let _ = writeln!(b, "[{}] {}", clock(s.segment.start), s.segment.text.trim());
+        let text = s.segment.text.trim();
+        let _ = match s.segment.speaker.as_deref() {
+            Some(speaker) => writeln!(b, "[{}] [{speaker}] {text}", clock(s.segment.start)),
+            None => writeln!(b, "[{}] {text}", clock(s.segment.start)),
+        };
     }
     b
+}
+
+/// "S1: text" when the segment has a speaker; used for the original-language SRT only.
+fn with_speaker(s: &StoredSegment) -> String {
+    let text = s.segment.text.trim();
+    match s.segment.speaker.as_deref() {
+        Some(speaker) => format!("{speaker}: {text}"),
+        None => text.to_string(),
+    }
 }
 
 /// SRT with CRLF endings, contiguous numbering, end clamped to start.

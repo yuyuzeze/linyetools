@@ -2,17 +2,20 @@
   // Floating subtitle window: transparent, frameless, optionally click-through.
   import { onMount } from "svelte";
   import { api, on, type Settings } from "../api";
+  import SpeakerBadge from "../components/SpeakerBadge.svelte";
   import { setLang, t } from "../i18n.svelte";
 
   interface Line {
     id: string;
     text: string;
     translation: string | null;
+    speaker: string | null;
   }
 
   let settings = $state<Settings | null>(null);
   let lines = $state<Line[]>([]);
   let partial = $state("");
+  let partialSpeaker = $state<string | null>(null);
   let hovering = $state(false);
 
   const maxLines = $derived(Math.max(1, settings?.SubtitleMaxLines ?? 3));
@@ -31,16 +34,19 @@
         if (m.isLive) {
           lines = [];
           partial = "";
+          partialSpeaker = null;
         }
       }),
       on("caption", (c) => {
         if (c.kind === "partial") {
           partial = c.text;
+          partialSpeaker = c.speaker ?? null;
           return;
         }
         partial = "";
+        partialSpeaker = null;
         if (!c.text.trim() || !c.segmentId) return;
-        lines.push({ id: c.segmentId, text: c.text, translation: null });
+        lines.push({ id: c.segmentId, text: c.text, translation: null, speaker: c.speaker ?? null });
         // Keep a little history beyond what is shown so late translations still find their line.
         if (lines.length > 20) lines = lines.slice(-20);
       }),
@@ -89,7 +95,7 @@
       {#each visible as line (line.id)}
         <div class="line">
           {#if settings.SubtitleShowOriginal}
-            <p style="color: {settings.SubtitleOriginalColor}">{line.text}</p>
+            <p style="color: {settings.SubtitleOriginalColor}"><SpeakerBadge speaker={line.speaker} />{line.text}</p>
           {/if}
           {#if settings.SubtitleShowTranslation && line.translation}
             <p class="tr" style="color: {settings.SubtitleTranslationColor}">{line.translation}</p>
@@ -97,7 +103,7 @@
         </div>
       {/each}
       {#if partial && settings.SubtitleShowOriginal}
-        <p style="color: {settings.SubtitleOriginalColor}; opacity: {settings.SubtitlePartialOpacity}">{partial}</p>
+        <p style="color: {settings.SubtitleOriginalColor}; opacity: {settings.SubtitlePartialOpacity}"><SpeakerBadge speaker={partialSpeaker} />{partial}</p>
       {/if}
     </div>
   </div>

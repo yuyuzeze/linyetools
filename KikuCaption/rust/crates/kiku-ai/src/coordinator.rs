@@ -27,7 +27,7 @@ pub fn is_confirmed_original(status: TranscriptStatus) -> bool {
     matches!(status, TranscriptStatus::Final | TranscriptStatus::Translated | TranscriptStatus::TranslationFailed)
 }
 
-/// Confirmed originals in sequence order. Translations are never sent.
+/// Confirmed originals in sequence order, with their neutral speaker labels. Translations are never sent.
 pub fn confirmed_segments(stored: &[StoredSegment]) -> Vec<SummarySegment> {
     let mut rows: Vec<_> = stored.iter().filter(|s| is_confirmed_original(s.segment.status)).collect();
     rows.sort_by_key(|s| s.sequence_number);
@@ -37,6 +37,7 @@ pub fn confirmed_segments(stored: &[StoredSegment]) -> Vec<SummarySegment> {
             start: s.segment.start,
             end: s.segment.end,
             text: s.segment.text.clone(),
+            speaker: s.segment.speaker.clone(),
         })
         .collect()
 }
@@ -140,5 +141,14 @@ mod tests {
         let request = build_request(&context(SessionState::Idle, 2), MeetingType::SinglePresenter, "zh", "live", &rows).unwrap();
         assert_eq!(request.segments.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(), ["先", "原文"]);
         assert!(!request.segments.iter().any(|s| s.text.contains("译文")));
+    }
+
+    #[test]
+    fn speaker_labels_are_carried_into_the_request() {
+        let mut labelled = stored(TranscriptStatus::Final, "提案", 1);
+        labelled.segment.speaker = Some("S2".into());
+        let rows = vec![labelled, stored(TranscriptStatus::Final, "了解", 2)];
+        let segments = confirmed_segments(&rows);
+        assert_eq!(segments.iter().map(|s| s.speaker.as_deref()).collect::<Vec<_>>(), [Some("S2"), None]);
     }
 }

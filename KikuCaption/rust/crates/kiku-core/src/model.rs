@@ -81,6 +81,28 @@ text_enum!(
     SessionState { Idle, Preflight, Starting, Running, Stopping, Completed, Faulted, Recovering }
 );
 
+text_enum!(
+    /// How realtime captions are produced. `LocalCtc`: a local CTC model (sherpa-onnx) with
+    /// progressive re-recognition of the current utterance. `LlmApi`: local VAD segments, each
+    /// transcribed once by a multimodal LLM API.
+    CaptionMode { LocalCtc, LlmApi }
+);
+
+// `text_enum!` cannot carry a `#[default]` variant attribute.
+#[allow(clippy::derivable_impls)]
+impl Default for CaptionMode {
+    fn default() -> Self {
+        Self::LocalCtc
+    }
+}
+
+impl CaptionMode {
+    /// Parses a stored value; anything unknown falls back to the default instead of failing.
+    pub fn parse_or_default(s: &str) -> Self {
+        s.trim().parse().unwrap_or_default()
+    }
+}
+
 /// Well-known values of `MeetingSession.State` in the database (a free-text column).
 pub mod stored_state {
     pub const RUNNING: &str = "Running";
@@ -209,6 +231,14 @@ mod tests {
         assert!("Nope".parse::<TranscriptStatus>().is_err());
         assert!(TranslationErrorCode::RateLimited.is_retryable());
         assert!(!TranslationErrorCode::Auth.is_retryable());
+    }
+
+    #[test]
+    fn caption_mode_defaults_to_local_and_tolerates_unknown_text() {
+        assert_eq!(CaptionMode::default(), CaptionMode::LocalCtc);
+        assert_eq!(CaptionMode::parse_or_default("LlmApi"), CaptionMode::LlmApi);
+        assert_eq!(CaptionMode::parse_or_default("Whisper"), CaptionMode::LocalCtc);
+        assert_eq!(serde_json::to_string(&CaptionMode::LlmApi).unwrap(), "\"LlmApi\"");
     }
 
     #[test]

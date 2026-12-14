@@ -1,10 +1,17 @@
-//! The translation API key and endpoint, encrypted with DPAPI for the current Windows user
-//! (`%LOCALAPPDATA%\KikuCaption\secrets\translation.key` / `.endpoint`). Same entropy and scope as
-//! the .NET `DpapiTranslationSecretStore`, so existing secrets decrypt unchanged.
+//! API keys and endpoints, encrypted with DPAPI for the current Windows user under
+//! `%LOCALAPPDATA%\KikuCaption\secrets\`:
+//!
+//! * translation: `translation.key` / `translation.endpoint`. Same entropy and scope as the .NET
+//!   `DpapiTranslationSecretStore`, so existing secrets decrypt unchanged.
+//! * speech recognition API (LLM API caption mode): `asr.key` / `asr.endpoint`, with their own
+//!   entropy so a file copied between the two names never decrypts.
+//!
+//! Outside Windows there is no DPAPI: saving fails with [`SecretError::Encrypt`].
 
 use std::path::{Path, PathBuf};
 
-const ENTROPY: &[u8] = b"KikuCaption.Translation.ApiKey.v1";
+const TRANSLATION_ENTROPY: &[u8] = b"KikuCaption.Translation.ApiKey.v1";
+const ASR_ENTROPY: &[u8] = b"KikuCaption.Asr.ApiKey.v1";
 
 #[derive(Debug, thiserror::Error)]
 pub enum SecretError {
@@ -20,64 +27,147 @@ pub enum SecretError {
     Io(#[from] std::io::Error),
 }
 
+/// One encrypted file.
+struct Secret {
+    path: PathBuf,
+    entropy: &'static [u8],
+}
+
+impl Secret {
+    fn exists(&self) -> bool {
+        self.path.exists()
+    }
+
+    fn save(&self, value: &str) -> Result<(), SecretError> {
+        let cipher = dpapi::protect(value.as_bytes(), self.entropy).ok_or(SecretError::Encrypt)?;
+        crate::user::write_atomic(&self.path, &cipher)?;
+        Ok(())
+    }
+
+    /// `None` when absent. A decryption failure leaves the file in place so the user can retry
+    /// or re-enter the value.
+    fn read(&self) -> Result<Option<String>, SecretError> {
+        if !self.path.exists() {
+            return Ok(None);
+        }
+        let cipher = std::fs::read(&self.path)?;
+        let plain = dpapi::unprotect(&cipher, self.entropy).ok_or(SecretError::Decrypt)?;
+        String::from_utf8(plain).map(Some).map_err(|_| SecretError::Decrypt)
+    }
+
+    fn delete(&self) -> std::io::Result<()> {
+        remove_if_exists(&self.path)
+    }
+
+    fn save_key(&self, key: &str) -> Result<(), SecretError> {
+        if key.is_empty() {
+            return Err(SecretError::Empty);
+        }
+        self.save(key)
+    }
+
+    fn read_key(&self) -> Result<String, SecretError> {
+        self.read()?.ok_or(SecretError::NotConfigured)
+    }
+
+    /// The endpoint can embed a credential (e.g. a function key), so it is encrypted too.
+    fn save_endpoint(&self, endpoint: &str) -> Result<(), SecretError> {
+        if endpoint.trim().is_empty() {
+            return Err(SecretError::Empty);
+        }
+        self.save(endpoint)
+    }
+}
+
 pub struct SecretStore {
-    key_path: PathBuf,
-    endpoint_path: PathBuf,
+    key: Secret,
+    endpoint: Secret,
+    asr_key: Secret,
+    asr_endpoint: Secret,
 }
 
 impl SecretStore {
     pub fn new(directory: &Path) -> std::io::Result<Self> {
         std::fs::create_dir_all(directory)?;
-        Ok(Self { key_path: directory.join("translation.key"), endpoint_path: directory.join("translation.endpoint") })
+        let secret = |name: &str, entropy| Secret { path: directory.join(name), entropy };
+        Ok(Self {
+            key: secret("translation.key", TRANSLATION_ENTROPY),
+            endpoint: secret("translation.endpoint", TRANSLATION_ENTROPY),
+            asr_key: secret("asr.key", ASR_ENTROPY),
+            asr_endpoint: secret("asr.endpoint", ASR_ENTROPY),
+        })
     }
 
     pub fn default_dir() -> PathBuf {
         crate::user::user_data_dir().join("secrets")
     }
 
+    // ----- translation -----
+
     pub fn has_api_key(&self) -> bool {
-        self.key_path.exists()
+        self.key.exists()
     }
 
     pub fn save_api_key(&self, key: &str) -> Result<(), SecretError> {
-        if key.is_empty() {
-            return Err(SecretError::Empty);
-        }
-        write_encrypted(&self.key_path, key)
+        self.key.save_key(key)
     }
 
     pub fn read_api_key(&self) -> Result<String, SecretError> {
-        if !self.key_path.exists() {
-            return Err(SecretError::NotConfigured);
-        }
-        read_encrypted(&self.key_path)
+        self.key.read_key()
     }
 
     pub fn delete_api_key(&self) -> std::io::Result<()> {
-        remove_if_exists(&self.key_path)
+        self.key.delete()
     }
 
     pub fn has_endpoint(&self) -> bool {
-        self.endpoint_path.exists()
+        self.endpoint.exists()
     }
 
-    /// The endpoint can embed a credential (e.g. a function key), so it is encrypted too.
     pub fn save_endpoint(&self, endpoint: &str) -> Result<(), SecretError> {
-        if endpoint.trim().is_empty() {
-            return Err(SecretError::Empty);
-        }
-        write_encrypted(&self.endpoint_path, endpoint)
+        self.endpoint.save_endpoint(endpoint)
     }
 
     pub fn read_endpoint(&self) -> Result<Option<String>, SecretError> {
-        if !self.endpoint_path.exists() {
-            return Ok(None);
-        }
-        read_encrypted(&self.endpoint_path).map(Some)
+        self.endpoint.read()
     }
 
     pub fn delete_endpoint(&self) -> std::io::Result<()> {
-        remove_if_exists(&self.endpoint_path)
+        self.endpoint.delete()
+    }
+
+    // ----- speech recognition API (LLM API caption mode) -----
+
+    pub fn has_asr_api_key(&self) -> bool {
+        self.asr_key.exists()
+    }
+
+    pub fn save_asr_api_key(&self, key: &str) -> Result<(), SecretError> {
+        self.asr_key.save_key(key)
+    }
+
+    pub fn read_asr_api_key(&self) -> Result<String, SecretError> {
+        self.asr_key.read_key()
+    }
+
+    pub fn delete_asr_api_key(&self) -> std::io::Result<()> {
+        self.asr_key.delete()
+    }
+
+    pub fn has_asr_endpoint(&self) -> bool {
+        self.asr_endpoint.exists()
+    }
+
+    pub fn save_asr_endpoint(&self, endpoint: &str) -> Result<(), SecretError> {
+        self.asr_endpoint.save_endpoint(endpoint)
+    }
+
+    pub fn read_asr_endpoint(&self) -> Result<Option<String>, SecretError> {
+        self.asr_endpoint.read()
+    }
+
+    pub fn delete_asr_endpoint(&self) -> std::io::Result<()> {
+        self.asr_endpoint.delete()
     }
 }
 
@@ -88,22 +178,8 @@ fn remove_if_exists(p: &Path) -> std::io::Result<()> {
     }
 }
 
-fn write_encrypted(path: &Path, value: &str) -> Result<(), SecretError> {
-    let cipher = dpapi::protect(value.as_bytes()).ok_or(SecretError::Encrypt)?;
-    crate::user::write_atomic(path, &cipher)?;
-    Ok(())
-}
-
-/// A decryption failure leaves the file in place so the user can retry or re-enter the value.
-fn read_encrypted(path: &Path) -> Result<String, SecretError> {
-    let cipher = std::fs::read(path)?;
-    let plain = dpapi::unprotect(&cipher).ok_or(SecretError::Decrypt)?;
-    String::from_utf8(plain).map_err(|_| SecretError::Decrypt)
-}
-
 #[cfg(windows)]
 mod dpapi {
-    use super::ENTROPY;
     use windows_sys::Win32::Foundation::LocalFree;
     use windows_sys::Win32::Security::Cryptography::{
         CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
@@ -120,9 +196,9 @@ mod dpapi {
         v
     }
 
-    pub fn protect(plain: &[u8]) -> Option<Vec<u8>> {
+    pub fn protect(plain: &[u8], entropy: &[u8]) -> Option<Vec<u8>> {
         let input = blob(plain);
-        let entropy = blob(ENTROPY);
+        let entropy = blob(entropy);
         let mut out = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
         // SAFETY: all blobs point at live buffers for the duration of the call.
         let ok = unsafe {
@@ -131,9 +207,9 @@ mod dpapi {
         (ok != 0).then(|| take(out))
     }
 
-    pub fn unprotect(cipher: &[u8]) -> Option<Vec<u8>> {
+    pub fn unprotect(cipher: &[u8], entropy: &[u8]) -> Option<Vec<u8>> {
         let input = blob(cipher);
-        let entropy = blob(ENTROPY);
+        let entropy = blob(entropy);
         let mut out = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
         // SAFETY: as above.
         let ok = unsafe {
@@ -145,10 +221,10 @@ mod dpapi {
 
 #[cfg(not(windows))]
 mod dpapi {
-    pub fn protect(_: &[u8]) -> Option<Vec<u8>> {
+    pub fn protect(_: &[u8], _: &[u8]) -> Option<Vec<u8>> {
         None
     }
-    pub fn unprotect(_: &[u8]) -> Option<Vec<u8>> {
+    pub fn unprotect(_: &[u8], _: &[u8]) -> Option<Vec<u8>> {
         None
     }
 }
@@ -172,6 +248,44 @@ mod tests {
         s.delete_api_key().unwrap();
         assert!(!s.has_api_key());
     }
+
+    #[test]
+    fn asr_secrets_are_separate_files_with_their_own_entropy() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = SecretStore::new(dir.path()).unwrap();
+        assert!(matches!(s.read_asr_api_key(), Err(SecretError::NotConfigured)));
+        assert_eq!(s.read_asr_endpoint().unwrap(), None);
+        assert!(matches!(s.save_asr_api_key(""), Err(SecretError::Empty)));
+        assert!(matches!(s.save_asr_endpoint("  "), Err(SecretError::Empty)));
+
+        s.save_api_key("translation-key").unwrap();
+        s.save_asr_api_key("asr-key").unwrap();
+        s.save_asr_endpoint("https://example.com/v1/chat/completions?code=x").unwrap();
+        assert!(s.has_asr_api_key() && s.has_asr_endpoint() && !s.has_endpoint());
+        assert_eq!(s.read_api_key().unwrap(), "translation-key");
+        assert_eq!(s.read_asr_api_key().unwrap(), "asr-key");
+        assert_eq!(s.read_asr_endpoint().unwrap().as_deref(), Some("https://example.com/v1/chat/completions?code=x"));
+        assert!(dir.path().join("asr.key").is_file() && dir.path().join("asr.endpoint").is_file());
+
+        // A translation ciphertext under the ASR name does not decrypt (different entropy).
+        std::fs::copy(dir.path().join("translation.key"), dir.path().join("asr.key")).unwrap();
+        assert!(matches!(s.read_asr_api_key(), Err(SecretError::Decrypt)));
+
+        s.delete_asr_api_key().unwrap();
+        s.delete_asr_endpoint().unwrap();
+        s.delete_asr_endpoint().unwrap();
+        assert!(!s.has_asr_api_key() && !s.has_asr_endpoint());
+        assert!(s.has_api_key());
+    }
+}
+
+#[cfg(all(test, not(windows)))]
+#[test]
+fn saving_without_dpapi_fails_instead_of_writing_plain_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = SecretStore::new(dir.path()).unwrap();
+    assert!(matches!(s.save_asr_api_key("k"), Err(SecretError::Encrypt)));
+    assert!(!s.has_asr_api_key());
 }
 
 /// Set `KIKU_DOTNET_SECRET_DIR` to a folder whose `translation.key` was written by .NET

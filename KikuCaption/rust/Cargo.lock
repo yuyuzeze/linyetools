@@ -1988,9 +1988,11 @@ name = "kiku-ai"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64 0.22.1",
  "chrono",
  "kiku-config",
  "kiku-core",
+ "kiku-speech",
  "kiku-storage",
  "rand",
  "reqwest 0.12.28",
@@ -2057,7 +2059,6 @@ dependencies = [
  "async-trait",
  "kiku-core",
  "kiku-recording",
- "kiku-speech",
  "kiku-storage",
  "reqwest 0.12.28",
  "serde",
@@ -2091,6 +2092,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "serde",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.21",
  "uuid",
@@ -2112,11 +2114,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "kiku-sherpa"
+version = "0.1.0"
+dependencies = [
+ "kiku-speech",
+ "libloading 0.8.9",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "kiku-speech"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "base64 0.22.1",
  "kiku-config",
  "kiku-core",
  "serde",
@@ -2127,7 +2138,6 @@ dependencies = [
  "tokio-util",
  "tracing",
  "uuid",
- "windows-sys 0.61.2",
 ]
 
 [[package]]

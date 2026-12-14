@@ -1,15 +1,17 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { clock } from "../api";
+  import SpeakerBadge from "./SpeakerBadge.svelte";
   import { t } from "../i18n.svelte";
   import type { Entry } from "../store.svelte";
 
   let {
     entries,
     partial = "",
+    partialSpeaker = null,
     showTranslation = true,
     live = false,
-  }: { entries: Entry[]; partial?: string; showTranslation?: boolean; live?: boolean } = $props();
+  }: { entries: Entry[]; partial?: string; partialSpeaker?: string | null; showTranslation?: boolean; live?: boolean } = $props();
 
   let scroller: HTMLDivElement | undefined = $state();
   let atBottom = $state(true);
@@ -60,7 +62,7 @@
       <article class="line">
         <time class="mono faint">{clock(entry.startMs)}</time>
         <div class="text">
-          <p class="original">{entry.text}</p>
+          <p class="original"><SpeakerBadge speaker={entry.speaker} />{entry.text}</p>
           {#if showTranslation}
             {#if entry.translationState === "translated" && entry.translation}
               <p class="translation">{entry.translation}</p>
@@ -77,7 +79,7 @@
       <article class="line partial">
         <time class="mono faint">…</time>
         <div class="text">
-          <p class="original"><span class="label">{t("Timeline.Recognizing")}</span>{partial}</p>
+          <p class="original"><SpeakerBadge speaker={partialSpeaker} /><span class="label">{t("Timeline.Recognizing")}</span>{partial}</p>
         </div>
       </article>
     {/if}
