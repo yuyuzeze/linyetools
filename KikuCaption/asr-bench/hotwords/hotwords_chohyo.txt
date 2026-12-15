@@ -1,0 +1,6 @@
+# Business-meeting terms. The app transcript confuses 帳票 with 徴兵 / 連場 / 商標.
+帳票
+帳票ID
+様式
+CSV
+OCR

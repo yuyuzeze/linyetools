@@ -1,0 +1,10 @@
+# Python 3.13 wheels. pyctcdecode is installed with --no-deps: its metadata
+# still asks for NumPy 1.x, which has no Windows wheel for 3.13. KenLM is not
+# required for the hotword beam and is not installed.
+numpy==2.2.6
+psutil==7.2.2
+pygtrie==2.6.2
+onnxruntime==1.32.0
+sherpa-onnx==2.0.4
+onnx-asr==0.13.0
+pyctcdecode==0.5.0

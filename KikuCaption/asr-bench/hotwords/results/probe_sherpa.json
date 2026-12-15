@@ -1,0 +1,60 @@
+{
+ "model": "C:\\Users\\yuyuzeze\\Desktop\\testdata\\kiku-models\\sherpa\\parakeet-tdt_ctc-0.6b-ja-int8",
+ "segment": {
+  "start": 0.358,
+  "end": 15.772
+ },
+ "runs": [
+  {
+   "mode": "greedy",
+   "returncode": 0,
+   "stdout": "{\"text\": \"今日はですね今井さんをゲストにお呼びして収録していきたいと思います今井さんよろしくお願いしますありがとうございます。ということで今日はですねちょっとキャリアっぽい話をするんですけど一応最初に簡単に自己紹介をlドにお願いできればと思うんですけどいかがでしょうか\", \"text2\": \"今日はですね今井さんをゲストにお呼びして収録していきたいと思います今井さんよろしくお願いしますありがとうございます。ということで今日はですねちょっとキャリアっぽい話をするんですけど一応最初に簡単に自己紹介をlドにお願いできればと思うんですけどいかがでしょうか\"}",
+   "stderr": "",
+   "parsed": {
+    "text": "今日はですね今井さんをゲストにお呼びして収録していきたいと思います今井さんよろしくお願いしますありがとうございます。ということで今日はですねちょっとキャリアっぽい話をするんですけど一応最初に簡単に自己紹介をlドにお願いできればと思うんですけどいかがでしょうか",
+    "text2": "今日はですね今井さんをゲストにお呼びして収録していきたいと思います今井さんよろしくお願いしますありがとうございます。ということで今日はですねちょっとキャリアっぽい話をするんですけど一応最初に簡単に自己紹介をlドにお願いできればと思うんですけどいかがでしょうか"
+   }
+  },
+  {
+   "mode": "greedy_score_only",
+   "returncode": 0,
+   "stdout": "{\"text\": \"今日はですね今井さんをゲストにお呼びして収録していきたいと思います今井さんよろしくお願いしますありがとうございます。ということで今日はですねちょっとキャリアっぽい話をするんですけど一応最初に簡単に自己紹介をlドにお願いできればと思うんですけどいかがでしょうか\"}",
+   "stderr": "",
+   "parsed": {
+    "text": "今日はですね今井さんをゲストにお呼びして収録していきたいと思います今井さんよろしくお願いしますありがとうございます。ということで今日はですねちょっとキャリアっぽい話をするんですけど一応最初に簡単に自己紹介をlドにお願いできればと思うんですけどいかがでしょうか"
+   }
+  },
+  {
+   "mode": "stream_hotwords",
+   "returncode": 4294967295,
+   "stdout": "",
+   "stderr": "D:\\a\\sherpa-onnx\\sherpa-onnx\\sherpa-onnx/csrc/offline-recognizer-impl.h:CreateStream:38 Only transducer models support contextual biasing.\n",
+   "parsed": null
+  },
+  {
+   "mode": "stream_empty",
+   "returncode": 4294967295,
+   "stdout": "",
+   "stderr": "D:\\a\\sherpa-onnx\\sherpa-onnx\\sherpa-onnx/csrc/offline-recognizer-impl.h:CreateStream:38 Only transducer models support contextual biasing.\n",
+   "parsed": null
+  },
+  {
+   "mode": "file_greedy",
+   "returncode": 0,
+   "stdout": "{\"text\": \"今日はですね今井さんをゲストにお呼びして収録していきたいと思います今井さんよろしくお願いしますありがとうございます。ということで今日はですねちょっとキャリアっぽい話をするんですけど一応最初に簡単に自己紹介をlドにお願いできればと思うんですけどいかがでしょうか\"}",
+   "stderr": "",
+   "parsed": {
+    "text": "今日はですね今井さんをゲストにお呼びして収録していきたいと思います今井さんよろしくお願いしますありがとうございます。ということで今日はですねちょっとキャリアっぽい話をするんですけど一応最初に簡単に自己紹介をlドにお願いできればと思うんですけどいかがでしょうか"
+   }
+  },
+  {
+   "mode": "file_beam",
+   "returncode": 4294967295,
+   "stdout": "",
+   "stderr": "D:\\a\\sherpa-onnx\\sherpa-onnx\\sherpa-onnx/csrc/offline-recognizer-ctc-impl.h:Init:218 Only greedy_search is supported at present. Given modified_beam_search\n",
+   "parsed": null
+  }
+ ],
+ "greedy_twice_identical": true,
+ "empty_hotwords_file_matches_greedy": true
+}

@@ -1,0 +1,12 @@
+# Terms absent from reference_5min.txt. A biasing run must not insert them
+# often, and CER should stay close to the unbiased beam.
+帳票
+帳票ID
+様式
+CSV
+OCR
+新幹線
+富士山
+歌舞伎座
+奈良の大仏
+量子もつれ

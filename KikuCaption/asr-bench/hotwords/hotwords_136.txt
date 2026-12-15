@@ -1,0 +1,15 @@
+# Proper nouns and technical terms the sherpa CTC greedy pass misses or
+# under-produces on 136_5min, versus data/reference_5min.txt after score.py
+# normalisation. One phrase per line. # comments are ignored.
+今井智章
+エグジット
+GitHub
+マックアドレス
+CVS
+ライト
+バリバリ
+ポインター
+ヘッダー
+DNA
+深掘りFM
+コピーペースト
