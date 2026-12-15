@@ -2,6 +2,8 @@
 .vs/
 .vscode/
 *.user
+.pytest_cache/
+__pycache__/
 
 # Release / publish artefacts (produced by scripts/publish-rust.ps1; not source)
 /publish/
