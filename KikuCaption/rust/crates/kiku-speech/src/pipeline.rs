@@ -197,6 +197,7 @@ impl LocalVadPipeline {
             // A zero period makes `Interval` panic. User settings clamp this further (200 ms–5 s).
             partial_interval: self.options.partial_interval.max(Duration::from_millis(1)),
             stop_timeout: self.options.stop_timeout,
+            language: kiku_core::language_tag(language),
         };
         let task = tokio::spawn(worker.run(audio));
         Ok(CaptionSession { cancel, task, shared })
@@ -352,6 +353,8 @@ struct LocalWorker {
     last_final_end: Duration,
     partial_interval: Duration,
     stop_timeout: Duration,
+    /// The session's recognition language, stored on every final.
+    language: String,
 }
 
 impl LocalWorker {
@@ -520,7 +523,7 @@ impl LocalWorker {
                 let end = done.end.max(start);
                 self.last_final_end = end;
                 let reason = if done.flushed { FinalizeReason::FlushRequested } else { FinalizeReason::Silence };
-                self.emit(CaptionEvent::Final { text: text.to_string(), start, end, reason, speaker: done.speaker, language: "ja".into() });
+                self.emit(CaptionEvent::Final { text: text.to_string(), start, end, reason, speaker: done.speaker, language: self.language.clone() });
             }
             Err(e) => {
                 m.failed_segment_count += 1;
@@ -761,6 +764,30 @@ mod tests {
         let events = collect(ev_rx).await;
         assert_eq!(finals(&events), vec![("16000".into(), FinalizeReason::Silence, None)]);
         assert!(matches!(events.last(), Some(CaptionEvent::State(CaptionPipelineState::Stopped))));
+    }
+
+    #[tokio::test]
+    async fn finals_carry_the_session_language() {
+        let p = pipeline(Arc::new(Fixed("hello")), LocalVadOptions::default());
+        let (tx, rx) = mpsc::channel::<Result<Arc<[i16]>, String>>(4);
+        let (ev_tx, ev_rx) = mpsc::unbounded_channel();
+        let session = p.start(rx, "en-US", ev_tx).await.unwrap();
+        tx.send(Ok(speech(1000, 16_000))).await.unwrap();
+        tx.send(Ok(silence(1_600))).await.unwrap();
+        drop(tx);
+        while !session.is_finished() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        session.stop().await;
+        let languages: Vec<String> = collect(ev_rx)
+            .await
+            .into_iter()
+            .filter_map(|e| match e {
+                CaptionEvent::Final { language, .. } => Some(language),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(languages, vec!["en".to_string()]);
     }
 
     #[tokio::test]

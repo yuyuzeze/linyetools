@@ -9,8 +9,8 @@ pub mod session;
 pub mod time;
 
 pub use lang::{
-    detect_language, effective_recognition_language, is_auto_language, language_tag, same_language, segment_language,
-    ui_target_language,
+    detect_language, effective_recognition_language, is_auto_language, language_tag, local_language, same_language,
+    segment_language, ui_target_language, LOCAL_LANGUAGES,
 };
 
 pub use model::*;

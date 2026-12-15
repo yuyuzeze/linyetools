@@ -36,13 +36,23 @@ pub fn ui_target_language(ui_language: &str) -> &'static str {
     }
 }
 
-/// Language the caption engine should be asked for. Local CTC is Japanese only.
-/// API mode keeps the configured value, including `auto`.
-pub fn effective_recognition_language(mode: CaptionMode, configured: &str) -> String {
-    if mode == CaptionMode::LocalCtc {
-        return "ja".into();
-    }
+/// Languages the local caption mode has a model for, in UI order.
+pub const LOCAL_LANGUAGES: [&str; 3] = ["ja", "en", "zh"];
+
+/// The local recognition language for a stored value: `ja`, `en` or `zh`; anything else
+/// (empty, `auto`, unknown) is Japanese, the local default.
+pub fn local_language(configured: &str) -> &'static str {
     let tag = language_tag(configured);
+    LOCAL_LANGUAGES.into_iter().find(|l| *l == tag).unwrap_or("ja")
+}
+
+/// Language the caption engine should be asked for. Local mode uses `local` (see
+/// [`local_language`]); API mode keeps `api`, including `auto`.
+pub fn effective_recognition_language(mode: CaptionMode, api: &str, local: &str) -> String {
+    if mode == CaptionMode::LocalCtc {
+        return local_language(local).into();
+    }
+    let tag = language_tag(api);
     if tag == "auto" { "auto".into() } else { tag }
 }
 
@@ -112,12 +122,22 @@ mod tests {
     }
 
     #[test]
-    fn local_mode_stays_japanese_and_api_keeps_auto() {
-        assert_eq!(effective_recognition_language(CaptionMode::LocalCtc, "auto"), "ja");
-        assert_eq!(effective_recognition_language(CaptionMode::LocalCtc, "zh"), "ja");
-        assert_eq!(effective_recognition_language(CaptionMode::LlmApi, "auto"), "auto");
-        assert_eq!(effective_recognition_language(CaptionMode::LlmApi, "zh-CN"), "zh");
-        assert_eq!(effective_recognition_language(CaptionMode::LlmApi, "  "), "auto");
+    fn local_mode_uses_its_own_language_and_api_keeps_auto() {
+        assert_eq!(effective_recognition_language(CaptionMode::LocalCtc, "auto", "ja"), "ja");
+        assert_eq!(effective_recognition_language(CaptionMode::LocalCtc, "ja", "en"), "en");
+        assert_eq!(effective_recognition_language(CaptionMode::LocalCtc, "auto", "zh-CN"), "zh");
+        assert_eq!(effective_recognition_language(CaptionMode::LlmApi, "auto", "en"), "auto");
+        assert_eq!(effective_recognition_language(CaptionMode::LlmApi, "zh-CN", "ja"), "zh");
+        assert_eq!(effective_recognition_language(CaptionMode::LlmApi, "  ", "ja"), "auto");
+    }
+
+    #[test]
+    fn unknown_local_languages_fall_back_to_japanese() {
+        assert_eq!(local_language(""), "ja");
+        assert_eq!(local_language("auto"), "ja");
+        assert_eq!(local_language("ko"), "ja");
+        assert_eq!(local_language(" EN-us "), "en");
+        assert_eq!(LOCAL_LANGUAGES, ["ja", "en", "zh"]);
     }
 
     #[test]

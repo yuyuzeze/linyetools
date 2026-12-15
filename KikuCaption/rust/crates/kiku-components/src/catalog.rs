@@ -7,15 +7,23 @@
 //! ```text
 //! parakeet-tdt_ctc-0.6b-ja-int8/model.int8.onnx
 //! parakeet-tdt_ctc-0.6b-ja-int8/tokens.txt
+//! parakeet-tdt-0.6b-v3-int8/{encoder,decoder,joiner}.int8.onnx, tokens.txt, bpe.vocab
+//! x-asr-zh-en-punct-int8/encoder.int8.onnx, decoder.onnx, joiner.int8.onnx, tokens.txt
 //! silero_vad.onnx
 //! speaker/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx
 //! ```
+//!
+//! Each local recognition language has exactly one model ([`ModelCatalog::local_model_for`]).
 
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
 /// Catalog id of the Japanese Parakeet TDT-CTC 0.6B model (CTC branch, int8).
 pub const PARAKEET_JA: &str = "parakeet-tdt_ctc-0.6b-ja";
+/// Catalog id of NVIDIA Parakeet TDT 0.6B v3 (25 European languages; used for English), int8.
+pub const PARAKEET_EN: &str = "parakeet-tdt-0.6b-v3";
+/// Catalog id of X-ASR zh-en (offline Zipformer transducer with punctuation; used for Chinese), int8.
+pub const XASR_ZH: &str = "x-asr-zh-en";
 /// Catalog id of the Silero VAD model.
 pub const SILERO_VAD: &str = "silero-vad";
 /// Catalog id of the 3D-Speaker CAM++ speaker-embedding model.
@@ -23,11 +31,39 @@ pub const SPEAKER_CAMPPLUS: &str = "speaker-campplus";
 
 /// Hugging Face export of `nvidia/parakeet-tdt_ctc-0.6b-ja` by k2-fsa, pinned to one commit.
 const PARAKEET_JA_BASE: &str = "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt_ctc-0.6b-ja-35000-int8/resolve/bef18eb066808c90bd0f5df5be685767b0732de8";
+/// Hugging Face export of `nvidia/parakeet-tdt-0.6b-v3` by k2-fsa, pinned to one commit.
+const PARAKEET_EN_BASE: &str = "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/47ae16ffe8296c615b38407145d645adf5f9e8c0";
+/// Hugging Face copy of the sherpa-onnx export of `GilgameshWind/X-ASR-zh-en` (offline, punctuation,
+/// int8) by the k2-fsa maintainer, pinned to one commit.
+const XASR_ZH_BASE: &str = "https://huggingface.co/csukuangfj2/sherpa-onnx-x-asr-zipformer-transducer-zh-en-punct-int8-2026-06-03/resolve/ce812cc05d858539a68dd42e86f4fd7a9ce1acf0";
 const SHERPA_RELEASES: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download";
+
+/// How sherpa-onnx loads a local recognition model, and which decoders it supports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum LocalModelType {
+    /// NeMo CTC (`model.int8.onnx`): sherpa greedy, or `kiku-ctc` prefix beam search with hotwords.
+    NemoCtc,
+    /// NeMo transducer (`encoder`/`decoder`/`joiner`): greedy, or modified beam search with hotwords.
+    NemoTransducer,
+    /// icefall / k2 transducer (Zipformer): greedy, or modified beam search with hotwords.
+    Transducer,
+    /// SenseVoice (`model.int8.onnx`): greedy only, no hotwords.
+    SenseVoice,
+    /// FireRedASR CTC branch: greedy only, no hotwords.
+    FireRedCtc,
+}
+
+impl LocalModelType {
+    /// Whether dictionary hotwords bias this model's decoding (otherwise they are only used for
+    /// replacements and API hints).
+    pub fn supports_hotwords(self) -> bool {
+        !matches!(self, Self::SenseVoice | Self::FireRedCtc)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum ComponentKind {
-    /// A local CTC recognition model (`LocalCtc` caption mode).
+    /// A local recognition model (`LocalCtc` caption mode), one per recognition language.
     LocalAsrModel,
     /// Voice activity detection (`LlmApi` caption mode).
     VadModel,
@@ -60,8 +96,10 @@ pub struct ModelCatalogEntry {
     pub name_key: String,
     /// Directory relative to the model directory ("" = the model directory itself).
     pub install_dir: String,
-    /// sherpa-onnx model type, for recognition models (`nemo_ctc`).
-    pub model_type: Option<String>,
+    /// How a recognition model is loaded (`None` for VAD / speaker models).
+    pub model_type: Option<LocalModelType>,
+    /// The local recognition language a recognition model serves (`ja`, `en`, `zh`).
+    pub language: Option<String>,
     pub files: Vec<ComponentFile>,
 }
 
@@ -72,7 +110,8 @@ impl ModelCatalogEntry {
             kind: ComponentKind::LocalAsrModel,
             name_key: "Models.ParakeetJa".into(),
             install_dir: "parakeet-tdt_ctc-0.6b-ja-int8".into(),
-            model_type: Some("nemo_ctc".into()),
+            model_type: Some(LocalModelType::NemoCtc),
+            language: Some("ja".into()),
             files: vec![
                 ComponentFile::new(
                     "model.int8.onnx",
@@ -90,6 +129,44 @@ impl ModelCatalogEntry {
         }
     }
 
+    pub fn parakeet_en() -> Self {
+        let file = |name: &str, sha256: &str, size: u64| ComponentFile::new(name, format!("{PARAKEET_EN_BASE}/{name}"), sha256, size);
+        Self {
+            component_id: PARAKEET_EN.into(),
+            kind: ComponentKind::LocalAsrModel,
+            name_key: "Models.ParakeetEn".into(),
+            install_dir: "parakeet-tdt-0.6b-v3-int8".into(),
+            model_type: Some(LocalModelType::NemoTransducer),
+            language: Some("en".into()),
+            files: vec![
+                file("encoder.int8.onnx", "269c3819b33395c9a85b68afa6378d76cb52ccb2f38cb9e657285c23e0a1ebe8", 653_312_901),
+                file("decoder.int8.onnx", "0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f030937c0b5", 11_845_274),
+                file("joiner.int8.onnx", "cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98", 6_355_277),
+                file("tokens.txt", "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d", 93_939),
+                // The model's SentencePiece vocabulary: sherpa-onnx encodes hotwords with it.
+                file("bpe.vocab", "41d5e71b3591642eff088151efd7acd4e750124cc0054c8ba9fa3245187a4804", 117_408),
+            ],
+        }
+    }
+
+    pub fn xasr_zh() -> Self {
+        let file = |name: &str, remote: &str, sha256: &str, size: u64| ComponentFile::new(name, format!("{XASR_ZH_BASE}/{remote}"), sha256, size);
+        Self {
+            component_id: XASR_ZH.into(),
+            kind: ComponentKind::LocalAsrModel,
+            name_key: "Models.XasrZh".into(),
+            install_dir: "x-asr-zh-en-punct-int8".into(),
+            model_type: Some(LocalModelType::Transducer),
+            language: Some("zh".into()),
+            files: vec![
+                file("encoder.int8.onnx", "encoder-epoch-99-avg-1.int8.onnx", "fe0198b52626f2a1012ebb6d6a7259c5137c4c964f3a524135e353f4687b5d14", 161_744_450),
+                file("decoder.onnx", "decoder-epoch-99-avg-1.onnx", "a9fe7c320337e6f510809c028a8accf074d45f42aab852e2d29830babc41a3f9", 11_309_084),
+                file("joiner.int8.onnx", "joiner-epoch-99-avg-1.int8.onnx", "aedb7fa697b2ab43f20499826fff7c997eea7d67db77be97769aeeeb726e63b3", 2_581_422),
+                file("tokens.txt", "tokens.txt", "b818a60878b9aae978cbb8ad594acbd403d76d1af2e31ef4197c84e2dbdba27c", 58_806),
+            ],
+        }
+    }
+
     pub fn silero_vad() -> Self {
         Self {
             component_id: SILERO_VAD.into(),
@@ -97,6 +174,7 @@ impl ModelCatalogEntry {
             name_key: "Models.SileroVad".into(),
             install_dir: String::new(),
             model_type: None,
+            language: None,
             files: vec![ComponentFile::new(
                 "silero_vad.onnx",
                 format!("{SHERPA_RELEASES}/asr-models/silero_vad.onnx"),
@@ -113,6 +191,7 @@ impl ModelCatalogEntry {
             name_key: "Models.SpeakerCampplus".into(),
             install_dir: "speaker".into(),
             model_type: None,
+            language: None,
             files: vec![ComponentFile::new(
                 "3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx",
                 // "recongition" is the release tag's actual spelling.
@@ -144,9 +223,25 @@ impl ModelCatalog {
         Self { model_directory }
     }
 
-    /// Every known component, local recognition models first.
+    /// Every known component, local recognition models first (in local-language order).
     pub fn entries() -> Vec<ModelCatalogEntry> {
-        vec![ModelCatalogEntry::parakeet_ja(), ModelCatalogEntry::silero_vad(), ModelCatalogEntry::speaker_campplus()]
+        vec![
+            ModelCatalogEntry::parakeet_ja(),
+            ModelCatalogEntry::parakeet_en(),
+            ModelCatalogEntry::xasr_zh(),
+            ModelCatalogEntry::silero_vad(),
+            ModelCatalogEntry::speaker_campplus(),
+        ]
+    }
+
+    /// The local recognition model for a local recognition language (`ja`, `en`, `zh`; anything
+    /// else is treated as Japanese, see [`kiku_core::local_language`]).
+    pub fn local_model_for(language: &str) -> ModelCatalogEntry {
+        let language = kiku_core::local_language(language);
+        Self::entries_of(ComponentKind::LocalAsrModel)
+            .into_iter()
+            .find(|e| e.language.as_deref() == Some(language))
+            .expect("every local language has a model")
     }
 
     /// The entries of one kind (e.g. the choices for the local model selector).
@@ -210,7 +305,7 @@ mod tests {
     #[test]
     fn catalog_ids_are_stable_and_every_file_is_pinned() {
         let ids: Vec<String> = ModelCatalog::entries().into_iter().map(|e| e.component_id).collect();
-        assert_eq!(ids, [PARAKEET_JA, SILERO_VAD, SPEAKER_CAMPPLUS]);
+        assert_eq!(ids, [PARAKEET_JA, PARAKEET_EN, XASR_ZH, SILERO_VAD, SPEAKER_CAMPPLUS]);
         for entry in ModelCatalog::entries() {
             assert!(entry.install_dir.is_empty() || is_safe_relative_install_path(&entry.install_dir), "{}", entry.install_dir);
             for file in &entry.files {
@@ -221,6 +316,38 @@ mod tests {
             }
         }
         assert_eq!(ModelCatalogEntry::parakeet_ja().total_bytes(), 655_542_604 + 28_557);
+        assert_eq!(ModelCatalogEntry::parakeet_en().total_bytes(), 653_312_901 + 11_845_274 + 6_355_277 + 93_939 + 117_408);
+        assert_eq!(ModelCatalogEntry::xasr_zh().total_bytes(), 161_744_450 + 11_309_084 + 2_581_422 + 58_806);
+    }
+
+    #[test]
+    fn every_local_language_has_exactly_one_model_with_the_files_its_loader_needs() {
+        for lang in kiku_core::LOCAL_LANGUAGES {
+            let models: Vec<_> = ModelCatalog::entries_of(ComponentKind::LocalAsrModel)
+                .into_iter()
+                .filter(|e| e.language.as_deref() == Some(lang))
+                .collect();
+            assert_eq!(models.len(), 1, "{lang}");
+            let entry = &models[0];
+            assert_eq!(ModelCatalog::local_model_for(lang).component_id, entry.component_id);
+            let needed: &[&str] = match entry.model_type.unwrap() {
+                LocalModelType::NemoCtc | LocalModelType::SenseVoice | LocalModelType::FireRedCtc => &["model.int8.onnx", "tokens.txt"],
+                LocalModelType::NemoTransducer => &["encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"],
+                LocalModelType::Transducer => &["encoder.int8.onnx", "decoder.onnx", "joiner.int8.onnx", "tokens.txt"],
+            };
+            for name in needed {
+                assert!(entry.file(name).is_some(), "{lang}: {name}");
+            }
+        }
+        assert_eq!(ModelCatalog::local_model_for("ja").component_id, PARAKEET_JA);
+        assert_eq!(ModelCatalog::local_model_for("en").component_id, PARAKEET_EN);
+        assert_eq!(ModelCatalog::local_model_for("zh-CN").component_id, XASR_ZH);
+        assert_eq!(ModelCatalog::local_model_for("auto").component_id, PARAKEET_JA);
+        assert!(ModelCatalogEntry::parakeet_ja().model_type.unwrap().supports_hotwords());
+        assert!(ModelCatalogEntry::parakeet_en().model_type.unwrap().supports_hotwords());
+        assert!(ModelCatalogEntry::xasr_zh().model_type.unwrap().supports_hotwords());
+        assert!(!LocalModelType::SenseVoice.supports_hotwords() && !LocalModelType::FireRedCtc.supports_hotwords());
+        assert!(ModelCatalogEntry::silero_vad().language.is_none());
     }
 
     #[test]
@@ -230,7 +357,7 @@ mod tests {
         assert!(ModelCatalog::find("whisper-small").is_none());
         assert!(ModelCatalog::find("").is_none());
         let local: Vec<String> = ModelCatalog::entries_of(ComponentKind::LocalAsrModel).into_iter().map(|e| e.component_id).collect();
-        assert_eq!(local, [PARAKEET_JA]);
+        assert_eq!(local, [PARAKEET_JA, PARAKEET_EN, XASR_ZH]);
     }
 
     #[test]

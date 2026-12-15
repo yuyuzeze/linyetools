@@ -12,7 +12,10 @@ mod progress;
 mod security;
 mod usage;
 
-pub use catalog::{model_directory, ComponentFile, ComponentKind, ModelCatalog, ModelCatalogEntry, PARAKEET_JA, SILERO_VAD, SPEAKER_CAMPPLUS};
+pub use catalog::{
+    model_directory, ComponentFile, ComponentKind, LocalModelType, ModelCatalog, ModelCatalogEntry, PARAKEET_EN, PARAKEET_JA,
+    SILERO_VAD, SPEAKER_CAMPPLUS, XASR_ZH,
+};
 pub use coordinator::{InstallError, ModelDownloadCoordinator, ModelDownloadOptions, ModelInstallStatus, VerificationLevel};
 pub use download::{DownloadError, DownloadResult, DownloadSpec, SecureDownloader};
 pub use http::{ChunkReader, RawHttpTransport, RawResponse, ReqwestTransport};

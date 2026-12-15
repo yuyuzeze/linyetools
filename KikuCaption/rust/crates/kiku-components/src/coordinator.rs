@@ -37,6 +37,10 @@ pub struct ModelInstallStatus {
     /// The install directory (or the single file).
     pub path: Option<String>,
     pub verification_level: VerificationLevel,
+    /// The local recognition language of a recognition model.
+    pub language: Option<String>,
+    /// Dictionary hotwords bias this recognition model's decoding.
+    pub supports_hotwords: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -122,6 +126,8 @@ impl ModelDownloadCoordinator {
             total_bytes: entry.total_bytes(),
             path: path.map(|p| p.display().to_string()),
             verification_level,
+            language: entry.language.clone(),
+            supports_hotwords: entry.model_type.is_some_and(|t| t.supports_hotwords()),
         }
     }
 
@@ -217,7 +223,8 @@ mod tests {
             kind: ComponentKind::LocalAsrModel,
             name_key: "Models.Test".into(),
             install_dir: "test-model".into(),
-            model_type: Some("nemo_ctc".into()),
+            model_type: Some(crate::catalog::LocalModelType::NemoCtc),
+            language: Some("ja".into()),
             files: vec![file("model.onnx", a), file("tokens.txt", b)],
         }
     }
@@ -307,12 +314,15 @@ mod tests {
         let c = coordinator(dir.path(), Vec::new(), Arc::new(ModelUsageRegistry::new()), ModelDownloadOptions::default());
         let all = c.statuses();
         let ids: Vec<&str> = all.iter().map(|s| s.component_id.as_str()).collect();
-        assert_eq!(ids, ["parakeet-tdt_ctc-0.6b-ja", "silero-vad", "speaker-campplus"]);
-        let vad = &all[1];
+        assert_eq!(ids, ["parakeet-tdt_ctc-0.6b-ja", "parakeet-tdt-0.6b-v3", "x-asr-zh-en", "silero-vad", "speaker-campplus"]);
+        let vad = &all[3];
         assert!(vad.installed);
         assert_eq!(vad.verification_level, VerificationLevel::StructureVerified);
         assert_eq!(vad.path.as_deref(), Some(dir.path().join("silero_vad.onnx").display().to_string().as_str()));
-        assert!(!all[0].installed && !all[2].installed);
+        assert!(!all[0].installed && !all[4].installed);
         assert_eq!(all[0].total_bytes, 655_542_604 + 28_557);
+        let languages: Vec<Option<&str>> = all.iter().map(|s| s.language.as_deref()).collect();
+        assert_eq!(languages, [Some("ja"), Some("en"), Some("zh"), None, None]);
+        assert!(all[..3].iter().all(|s| s.supports_hotwords) && !vad.supports_hotwords);
     }
 }

@@ -24,8 +24,11 @@ pub struct UserSettings {
     /// `LocalCtc` (default) or `LlmApi`; an unknown value loads as the default.
     #[serde(deserialize_with = "lenient_caption_mode")]
     pub caption_mode: CaptionMode,
-    /// Component catalog id of the local CTC model.
+    /// Component catalog id of the Japanese local model. Older builds pick the local model with
+    /// it; the local model now follows [`Self::local_recognition_language`].
     pub local_asr_model: String,
+    /// Language of the local caption mode: `ja` (default), `en` or `zh`. Each has its own model.
+    pub local_recognition_language: String,
     /// Local voiceprint clustering ("S1", "S2", ...) in both caption modes.
     pub speaker_labels: bool,
     #[serde(rename = "FFmpegPath")]
@@ -89,6 +92,7 @@ impl Default for UserSettings {
             recognition_language: "auto".into(),
             caption_mode: CaptionMode::LocalCtc,
             local_asr_model: DEFAULT_LOCAL_ASR_MODEL.into(),
+            local_recognition_language: "ja".into(),
             speaker_labels: true,
             ffmpeg_path: None,
             capture_type: "screen".into(),
@@ -174,6 +178,7 @@ impl UserSettings {
         if self.local_asr_model.trim().is_empty() {
             self.local_asr_model = defaults.local_asr_model;
         }
+        self.local_recognition_language = kiku_core::local_language(&self.local_recognition_language).into();
         if !AUTH_MODES.contains(&self.asr_api_auth_mode.as_str()) {
             self.asr_api_auth_mode = defaults.asr_api_auth_mode;
         }
@@ -310,6 +315,24 @@ mod tests {
         assert_eq!(loaded.settings.recognition_language, "ja");
         assert_eq!(loaded.settings.translation_target_language, "en");
         assert!(!loaded.settings.click_through);
+    }
+
+    #[test]
+    fn local_recognition_language_defaults_to_japanese_and_is_repaired() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = UserSettingsStore::new(dir.path(), dir.path()).unwrap();
+        std::fs::write(store.path(), r#"{"RecognitionLanguage":"zh","LocalAsrModel":"parakeet-tdt_ctc-0.6b-ja"}"#).unwrap();
+        let s = store.load().settings;
+        assert_eq!((s.local_recognition_language.as_str(), s.recognition_language.as_str()), ("ja", "zh"));
+        std::fs::write(store.path(), r#"{"LocalRecognitionLanguage":"EN"}"#).unwrap();
+        assert_eq!(store.load().settings.local_recognition_language, "en");
+        std::fs::write(store.path(), r#"{"LocalRecognitionLanguage":"auto"}"#).unwrap();
+        assert_eq!(store.load().settings.local_recognition_language, "ja");
+        let mut zh = UserSettings { local_recognition_language: "zh".into(), ..UserSettings::default() };
+        store.save(&zh).unwrap();
+        assert!(std::fs::read_to_string(store.path()).unwrap().contains("\"LocalRecognitionLanguage\": \"zh\""));
+        zh.normalize();
+        assert_eq!(zh.local_recognition_language, "zh");
     }
 
     #[test]

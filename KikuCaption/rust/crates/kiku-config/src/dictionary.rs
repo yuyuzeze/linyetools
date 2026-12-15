@@ -11,9 +11,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use uuid::Uuid;
 
-pub const SUPPORTED_LANGUAGES: [&str; 2] = ["ja", "zh"];
+pub const SUPPORTED_LANGUAGES: [&str; 3] = ["ja", "zh", "en"];
 pub const BUILT_IN_JA: Uuid = Uuid::from_u128(0xa1b2c3d4_0000_4000_8000_00000000000a);
 pub const BUILT_IN_ZH: Uuid = Uuid::from_u128(0xa1b2c3d4_0000_4000_8000_00000000000b);
+pub const BUILT_IN_EN: Uuid = Uuid::from_u128(0xa1b2c3d4_0000_4000_8000_00000000000c);
 pub const MAX_NAME_LENGTH: usize = 60;
 pub const MAX_INITIAL_PROMPT_LENGTH: usize = 2000;
 const SCHEMA_VERSION: i32 = 1;
@@ -22,6 +23,7 @@ pub fn built_in_id(lang: &str) -> Option<Uuid> {
     match lang {
         "ja" => Some(BUILT_IN_JA),
         "zh" => Some(BUILT_IN_ZH),
+        "en" => Some(BUILT_IN_EN),
         _ => None,
     }
 }
@@ -34,6 +36,7 @@ fn built_in_name(lang: &str) -> &'static str {
     match lang {
         "ja" => "默认日语技术词典",
         "zh" => "默认中文技术词典",
+        "en" => "默认英语技术词典",
         _ => "",
     }
 }
@@ -213,7 +216,7 @@ impl DictionaryStore {
         self.persist(&s).map_err(|e| e.to_string())
     }
 
-    /// Re-seeds both built-ins from appsettings (user profiles are untouched).
+    /// Re-seeds every built-in from appsettings (user profiles are untouched).
     pub fn restore_built_in_defaults(&self) -> std::io::Result<()> {
         let mut s = self.state.lock().unwrap();
         for lang in SUPPORTED_LANGUAGES {
@@ -359,8 +362,10 @@ mod tests {
         let active = store.active_profile("ja");
         assert_eq!(active.name, "営業");
         assert_eq!(active.hotwords, vec!["見積"]);
-        // Built-ins were added (both missing in the file) and the bad row dropped.
-        assert_eq!(store.profiles(None).len(), 3);
+        // Built-ins were added (all missing in the file) and the bad row dropped.
+        assert_eq!(store.profiles(None).len(), 4);
+        assert_eq!(store.active_id("en"), BUILT_IN_EN);
+        assert_eq!(store.get(BUILT_IN_EN).unwrap().name, "默认英语技术词典");
         assert_eq!(store.get(BUILT_IN_JA).unwrap().hotwords, vec!["施策"]);
     }
 

@@ -39,6 +39,8 @@ pub struct Live {
 #[serde(rename_all = "camelCase")]
 pub struct StartOptions {
     pub recognition_language: Option<String>,
+    /// Local caption language (`ja` / `en` / `zh`).
+    pub local_recognition_language: Option<String>,
     pub translation_enabled: Option<bool>,
     pub capture_type: Option<String>,
     pub capture_target: Option<String>,
@@ -51,6 +53,9 @@ impl StartOptions {
     fn apply(&self, s: &mut kiku_config::UserSettings) {
         if let Some(v) = self.recognition_language.as_ref().filter(|v| !v.trim().is_empty()) {
             s.recognition_language = v.clone();
+        }
+        if let Some(v) = self.local_recognition_language.as_ref().filter(|v| !v.trim().is_empty()) {
+            s.local_recognition_language = kiku_core::local_language(v).into();
         }
         if let Some(v) = self.translation_enabled {
             s.translation_enabled = v;
@@ -108,7 +113,11 @@ pub async fn start(state: &AppState, app: &AppHandle, options: Option<StartOptio
     publish_session(state, app);
 
     let session_id = Uuid::new_v4();
-    let language = kiku_core::effective_recognition_language(settings.caption_mode, &settings.recognition_language);
+    let language = kiku_core::effective_recognition_language(
+        settings.caption_mode,
+        &settings.recognition_language,
+        &settings.local_recognition_language,
+    );
     let target = kiku_core::ui_target_language(&settings.ui_language).to_string();
     let mut session = MeetingSession {
         id: session_id,
@@ -374,7 +383,7 @@ pub fn preflight(state: &AppState, settings: &kiku_config::UserSettings) -> Pref
         speech_recognition_requested: settings.enable_speech_recognition,
         caption_mode: settings.caption_mode,
         sherpa_runtime_ok: state.runtime_present(),
-        local_model_ok: state.model_installed(&settings.local_asr_model),
+        local_model_ok: state.model_installed(&crate::state::local_model_id(settings)),
         vad_model_ok: state.model_installed(SILERO_VAD),
         asr_api_config_ok: crate::state::asr_config_ok(&asr_endpoint, &settings.asr_api_model),
         asr_api_key_readable: crate::state::asr_key_ok(&settings.asr_api_auth_mode, state.asr_key_stored_readable()),
@@ -437,7 +446,12 @@ mod tests {
         s.microphone_device_id = Some("mic-1".into());
         options(r#"{"recognitionLanguage":"zh","translationEnabled":true}"#).apply(&mut s);
         assert_eq!(s.recognition_language, "zh");
+        assert_eq!(s.local_recognition_language, "ja");
         assert!(s.translation_enabled);
+        options(r#"{"localRecognitionLanguage":"en"}"#).apply(&mut s);
+        assert_eq!((s.local_recognition_language.as_str(), s.recognition_language.as_str()), ("en", "zh"));
+        options(r#"{"localRecognitionLanguage":"ko"}"#).apply(&mut s);
+        assert_eq!(s.local_recognition_language, "ja");
         assert!(s.record_system_audio);
         assert_eq!(s.microphone_device_id.as_deref(), Some("mic-1"));
     }

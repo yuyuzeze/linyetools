@@ -322,7 +322,7 @@ pub(crate) async fn environment(state: State<'_, AppState>) -> Res<EnvironmentVi
         sherpa_runtime_dir: state.runtime_dir(),
         model_directory: Some(state.model_directory.clone()),
         caption_mode: settings.caption_mode,
-        local_asr_model: settings.local_asr_model.clone(),
+        local_asr_model: crate::state::local_model_id(&settings),
         speaker_labels: settings.speaker_labels,
         speech_required: settings.enable_speech_recognition,
         has_output_device: default_output().is_some(),

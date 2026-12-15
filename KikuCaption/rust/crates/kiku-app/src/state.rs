@@ -5,15 +5,16 @@ use kiku_ai::{
     ApiSegmentTranscriber, ApiSettings, AuthMode, ChatClient, FnKeySource, KeySource, SharedSettings, TranslationQueue,
 };
 use kiku_components::{
-    model_directory, probe_sherpa_runtime, sherpa_runtime_dir, ModelCatalog, ModelDownloadCoordinator, ModelDownloadOptions,
-    ModelLease, ModelUsageRegistry, ReqwestTransport, SecureDownloader, SILERO_VAD, SPEAKER_CAMPPLUS,
+    model_directory, probe_sherpa_runtime, sherpa_runtime_dir, LocalModelType, ModelCatalog, ModelDownloadCoordinator,
+    ModelDownloadOptions, ModelLease, ModelUsageRegistry, ReqwestTransport, SecureDownloader, SILERO_VAD, SPEAKER_CAMPPLUS,
 };
 use kiku_config::{user_data_dir, AppConfig, DictionaryStore, SecretStore, SpeechContext, UserSettings, UserSettingsStore};
 use kiku_core::session::SessionStateMachine;
 use kiku_core::CaptionMode;
 use kiku_ctc::{HotwordCtcConfig, HotwordCtcRecognizer};
 use kiku_sherpa::{
-    CtcModelConfig, CtcRecognizer, SherpaRuntime, SileroVad, SpeakerEmbedder as SherpaSpeaker, SpeakerEmbedderConfig, VadConfig,
+    CtcModelConfig, CtcRecognizer, OfflineModel, OfflineModelConfig, OfflineRecognizer, SherpaRuntime, SileroVad,
+    SpeakerEmbedder as SherpaSpeaker, SpeakerEmbedderConfig, VadConfig,
 };
 use kiku_speech::{
     ApiPipelineOptions, CaptionEngine, FileBackend, LocalVadOptions, LocalVadPipeline, ReplacingTranscriber, SegmentTranscriber,
@@ -165,7 +166,7 @@ impl AppState {
 
         let model_dir = model_directory(base, config.speech.model_directory.as_deref());
         let sherpa = Arc::new(SherpaSlot::new(sherpa_runtime_dir(base)));
-        let loader = ctc_loader(sherpa.clone(), model_dir.clone());
+        let loader = local_loader(sherpa.clone(), model_dir.clone());
         let prewarmer = Arc::new(SpeechRecognizerPrewarmer::new(loader.clone()));
         let partial_interval = Duration::from_millis(config.speech.partial_interval_ms.clamp(200, 5_000) as u64);
 
@@ -366,7 +367,7 @@ impl AppState {
         let mut ids = Vec::new();
         match settings.caption_mode {
             CaptionMode::LocalCtc => {
-                ids.push(settings.local_asr_model);
+                ids.push(local_model_id(&settings));
                 ids.push(SILERO_VAD.to_string());
             }
             CaptionMode::LlmApi => ids.push(SILERO_VAD.to_string()),
@@ -380,13 +381,17 @@ impl AppState {
     /// File transcription for the current mode: VAD plus local CTC or the ASR API, and speakers
     /// when the setting is on and the speaker model is installed.
     pub(crate) async fn prepare_file_job(&self, language: &str) -> Result<FileJob, String> {
-        let settings = self.settings();
-        let language = kiku_core::effective_recognition_language(settings.caption_mode, language);
+        let mut settings = self.settings();
+        // The audio page picks the language per file; in local mode that picks the model too.
+        if kiku_core::LOCAL_LANGUAGES.contains(&kiku_core::language_tag(language).as_str()) {
+            settings.local_recognition_language = kiku_core::language_tag(language);
+        }
+        let language = kiku_core::effective_recognition_language(settings.caption_mode, language, &settings.local_recognition_language);
         self.sync_asr_settings(&settings);
         self.ensure_runtime().await?;
         let mut ids = vec![SILERO_VAD.to_string()];
         if settings.caption_mode == CaptionMode::LocalCtc {
-            ids.push(settings.local_asr_model.clone());
+            ids.push(local_model_id(&settings));
         }
         if settings.speaker_labels {
             ids.push(SPEAKER_CAMPPLUS.to_string());
@@ -429,10 +434,14 @@ impl AppState {
             handle.spawn(async move { prewarmer.clear().await });
             return;
         }
-        if self.inflight.load(Ordering::SeqCst) > 0 || !self.runtime_present() || !self.model_installed(&settings.local_asr_model) {
+        if self.inflight.load(Ordering::SeqCst) > 0 || !self.runtime_present() || !self.model_installed(&local_model_id(&settings)) {
             return;
         }
-        let language = kiku_core::effective_recognition_language(settings.caption_mode, &settings.recognition_language);
+        let language = kiku_core::effective_recognition_language(
+            settings.caption_mode,
+            &settings.recognition_language,
+            &settings.local_recognition_language,
+        );
         let options = self.provider_for(&settings).for_language(&language);
         let prewarmer = self.prewarmer.clone();
         handle.spawn(async move {
@@ -450,15 +459,10 @@ impl AppState {
     }
 
     fn provider_for(&self, settings: &UserSettings) -> SpeechOptionsProvider {
-        let local_model = if settings.local_asr_model.trim().is_empty() {
-            kiku_config::DEFAULT_LOCAL_ASR_MODEL.to_string()
-        } else {
-            settings.local_asr_model.clone()
-        };
         SpeechOptionsProvider::new(SpeechOptions {
             mode: settings.caption_mode,
             language: settings.recognition_language.clone(),
-            local_model,
+            local_model: local_model_id(settings),
             model_dir: Some(self.model_directory.clone()),
             num_threads: self.num_threads.max(1) as usize,
             initial_prompt: None,
@@ -580,6 +584,11 @@ pub(crate) fn asr_key_ok(auth_mode: &str, stored_key_readable: bool) -> bool {
     auth_mode == "None" || stored_key_readable
 }
 
+/// Catalog id of the local model for the settings' local recognition language.
+pub(crate) fn local_model_id(settings: &UserSettings) -> String {
+    ModelCatalog::local_model_for(&settings.local_recognition_language).component_id
+}
+
 fn onnx_name(id: &str) -> Result<String, String> {
     let entry = ModelCatalog::find(id).ok_or_else(|| format!("未知组件：{id}"))?;
     entry
@@ -590,25 +599,41 @@ fn onnx_name(id: &str) -> Result<String, String> {
         .ok_or_else(|| format!("{id} 没有模型文件。"))
 }
 
-fn ctc_loader(sherpa: Arc<SherpaSlot>, fallback_dir: PathBuf) -> TranscriberLoader {
+/// Loads the local recognizer of `opts.local_model`: sherpa-onnx for every model type, or
+/// `kiku-ctc` for a NeMo CTC model with dictionary hotwords.
+fn local_loader(sherpa: Arc<SherpaSlot>, fallback_dir: PathBuf) -> TranscriberLoader {
     Arc::new(move |opts: &SpeechOptions| {
         let rt = sherpa.get()?;
         let dir = opts.model_dir.clone().unwrap_or_else(|| fallback_dir.clone());
         let catalog = ModelCatalog::new(Some(dir));
         let entry = ModelCatalog::find(&opts.local_model)
             .ok_or_else(|| SpeechError::new("model_not_found", format!("未知的本地识别模型：{}", opts.local_model)))?;
+        if catalog.installed_files(&entry).is_none() {
+            return Err(SpeechError::new("model_not_found", "本地识别模型未安装（环境页可下载）。"));
+        }
+        let file = |name: &str| catalog.installed_file(&entry, name).ok_or_else(|| SpeechError::new("model_not_found", format!("本地识别模型缺少 {name}。")));
+        match entry.model_type {
+            Some(LocalModelType::NemoCtc) => {}
+            Some(model_type) => {
+                let model = local_offline_model(model_type, &opts.language, &file)?;
+                let mut cfg = OfflineModelConfig::new(model, file("tokens.txt")?, opts.num_threads.max(1) as i32);
+                cfg.hotwords = opts.local_hotwords() && model_type.supports_hotwords();
+                cfg.bpe_vocab = entry.file("bpe.vocab").map(|_| file("bpe.vocab")).transpose()?;
+                let recognizer = OfflineRecognizer::new(&rt, &cfg)?;
+                let sequences = recognizer.set_hotwords(&opts.hotwords);
+                tracing::info!(model = %entry.component_id, hotwords = cfg.hotwords, sequences, "local recognizer: sherpa-onnx");
+                return Ok(Arc::new(recognizer));
+            }
+            None => return Err(SpeechError::new("model_not_found", format!("{} 不是识别模型。", entry.component_id))),
+        }
         let onnx = entry
             .files
             .iter()
             .find(|f| f.name.ends_with(".onnx"))
             .map(|f| f.name.as_str())
             .ok_or_else(|| SpeechError::new("model_not_found", "本地识别模型没有 ONNX 文件。"))?;
-        let model = catalog
-            .installed_file(&entry, onnx)
-            .ok_or_else(|| SpeechError::new("model_not_found", "本地识别模型未安装（环境页可下载）。"))?;
-        let tokens = catalog
-            .installed_file(&entry, "tokens.txt")
-            .ok_or_else(|| SpeechError::new("model_not_found", "本地识别模型缺少 tokens.txt。"))?;
+        let model = file(onnx)?;
+        let tokens = file("tokens.txt")?;
         if opts.local_hotwords() {
             // A non-empty dictionary: ort + prefix beam search with hotword biasing, on the same
             // onnxruntime sherpa-onnx loaded. sherpa's own CTC recognizer is not created, so the
@@ -629,6 +654,33 @@ fn ctc_loader(sherpa: Arc<SherpaSlot>, fallback_dir: PathBuf) -> TranscriberLoad
         )?;
         tracing::info!("local recognizer: sherpa-onnx greedy");
         Ok(Arc::new(recognizer))
+    })
+}
+
+/// The sherpa-onnx files of a non-CTC local model, by catalog file name.
+fn local_offline_model(
+    model_type: LocalModelType,
+    language: &str,
+    file: &dyn Fn(&str) -> Result<PathBuf, SpeechError>,
+) -> Result<OfflineModel, SpeechError> {
+    Ok(match model_type {
+        LocalModelType::NemoTransducer => OfflineModel::NemoTransducer {
+            encoder: file("encoder.int8.onnx")?,
+            decoder: file("decoder.int8.onnx")?,
+            joiner: file("joiner.int8.onnx")?,
+        },
+        LocalModelType::Transducer => OfflineModel::Transducer {
+            encoder: file("encoder.int8.onnx")?,
+            decoder: file("decoder.onnx")?,
+            joiner: file("joiner.int8.onnx")?,
+        },
+        LocalModelType::SenseVoice => OfflineModel::SenseVoice {
+            model: file("model.int8.onnx")?,
+            language: kiku_core::local_language(language).into(),
+            use_itn: true,
+        },
+        LocalModelType::FireRedCtc => OfflineModel::FireRedCtc { model: file("model.int8.onnx")? },
+        LocalModelType::NemoCtc => unreachable!("NeMo CTC is loaded by the caller"),
     })
 }
 
