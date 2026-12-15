@@ -1,11 +1,16 @@
 //! Path and API-setting resolution.
 //!
 //! Priority for each API field is flag, then environment variable, then the desktop app's
-//! settings (only with `--use-app-settings`), then the built-in default. Keys are held in
-//! [`SecretString`], whose `Debug` output is only `(set)` or `(empty)`.
+//! settings (only with `--use-app-settings`; the feature's provider, or `--provider`), then the
+//! built-in default. A flag or environment endpoint is an ad-hoc provider: the complete request URL
+//! of that feature's protocol. Keys are held in [`SecretString`], whose `Debug` output is only
+//! `(set)` or `(empty)`.
 
+use kiku_ai::chat::{AsrProtocol, ChatDialect, TtsProtocol};
 use kiku_ai::AuthMode;
+use kiku_config::api::{feature_from_preset, Feature, MigratedProvider};
 use kiku_config::{SecretError, SecretStore, UserSettingsStore};
+use std::collections::BTreeMap;
 use kiku_sherpa::SherpaRuntime;
 use std::path::{Path, PathBuf};
 
@@ -75,11 +80,21 @@ pub(crate) struct ApiOverride {
     pub model: Option<String>,
     pub api_key: Option<String>,
     pub auth_mode: Option<String>,
+    /// ASR / TTS protocol id (`chat-audio`, `openai-transcriptions`, ...).
+    pub protocol: Option<String>,
+    /// TTS voice.
+    pub voice: Option<String>,
 }
 
+/// One feature as the desktop app would run it.
 #[derive(Clone, Debug)]
 pub(crate) struct AppApi {
+    /// Provider display name (for messages).
+    pub provider: String,
+    /// The request URL of the feature's protocol.
     pub endpoint: String,
+    /// Why this provider cannot serve the feature (e.g. an exact chat URL used for TTS).
+    pub config_error: Option<String>,
     pub model: String,
     pub api_key: SecretString,
     pub auth_mode: String,
@@ -89,6 +104,10 @@ pub(crate) struct AppApi {
     pub timeout_seconds: i32,
     pub max_retries: i32,
     pub max_concurrency: i32,
+    pub asr_protocol: AsrProtocol,
+    pub tts_protocol: TtsProtocol,
+    pub dialect: ChatDialect,
+    pub voice: String,
 }
 
 #[derive(Clone, Debug)]
@@ -98,8 +117,14 @@ pub(crate) struct AppSnapshot {
     pub local_recognition_language: String,
     pub speaker_labels: bool,
     pub ui_language: String,
-    pub asr: AppApi,
-    pub translation: AppApi,
+    /// Features with a provider (absent when the app has no provider for it).
+    pub features: BTreeMap<Feature, AppApi>,
+}
+
+impl AppSnapshot {
+    pub(crate) fn feature(&self, f: Feature) -> Option<&AppApi> {
+        self.features.get(&f)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -119,6 +144,11 @@ pub(crate) const TRANSLATION_DEFAULTS: ApiDefaults = ApiDefaults {
     max_retries: 3,
     max_concurrency: 2,
 };
+pub(crate) const TTS_DEFAULTS: ApiDefaults = ApiDefaults {
+    timeout_seconds: 60,
+    max_retries: 2,
+    max_concurrency: 1,
+};
 
 #[derive(Clone, Debug)]
 pub(crate) struct ResolvedApi {
@@ -132,11 +162,17 @@ pub(crate) struct ResolvedApi {
     pub timeout_seconds: i32,
     pub max_retries: i32,
     pub max_concurrency: i32,
+    pub asr_protocol: AsrProtocol,
+    pub tts_protocol: TtsProtocol,
+    pub dialect: ChatDialect,
+    pub voice: String,
+    pub config_error: Option<String>,
 }
 
 pub(crate) struct ProcessEnv {
     pub asr: ApiOverride,
     pub translation: ApiOverride,
+    pub tts: ApiOverride,
 }
 
 impl ProcessEnv {
@@ -147,12 +183,24 @@ impl ProcessEnv {
                 model: env_var("KIKU_ASR_MODEL"),
                 api_key: env_var("KIKU_ASR_API_KEY"),
                 auth_mode: env_var("KIKU_ASR_AUTH_MODE"),
+                protocol: env_var("KIKU_ASR_PROTOCOL"),
+                voice: None,
             },
             translation: ApiOverride {
                 endpoint: env_var("KIKU_TRANSLATION_ENDPOINT"),
                 model: env_var("KIKU_TRANSLATION_MODEL"),
                 api_key: env_var("KIKU_TRANSLATION_API_KEY"),
-                auth_mode: None,
+                auth_mode: env_var("KIKU_TRANSLATION_AUTH_MODE"),
+                protocol: None,
+                voice: None,
+            },
+            tts: ApiOverride {
+                endpoint: env_var("KIKU_TTS_ENDPOINT"),
+                model: env_var("KIKU_TTS_MODEL"),
+                api_key: env_var("KIKU_TTS_API_KEY"),
+                auth_mode: env_var("KIKU_TTS_AUTH_MODE"),
+                protocol: env_var("KIKU_TTS_PROTOCOL"),
+                voice: env_var("KIKU_TTS_VOICE"),
             },
         }
     }
@@ -267,6 +315,25 @@ pub(crate) fn resolve_api(
             defaults.max_concurrency,
         ),
     };
+    // An endpoint from a flag or the environment is an ad-hoc provider: the app's protocol and
+    // dialect belong to the app's provider and are not carried over.
+    let ad_hoc = flags.endpoint.as_deref().or(env.endpoint.as_deref()).is_some_and(|e| !e.trim().is_empty());
+    let app_proto = app.filter(|_| !ad_hoc);
+    let protocol = flags.protocol.as_deref().or(env.protocol.as_deref()).map(str::trim).filter(|p| !p.is_empty());
+    let asr_protocol = match protocol {
+        Some(p) => AsrProtocol::parse(p).or_else(|| TtsProtocol::parse(p).map(|_| AsrProtocol::default())).ok_or_else(|| bad_protocol(p))?,
+        None => app_proto.map_or(AsrProtocol::ChatAudio, |a| a.asr_protocol),
+    };
+    let tts_protocol = match protocol {
+        Some(p) => TtsProtocol::parse(p).or_else(|| AsrProtocol::parse(p).map(|_| TtsProtocol::default())).ok_or_else(|| bad_protocol(p))?,
+        None => app_proto.map_or(TtsProtocol::OpenAiSpeech, |a| a.tts_protocol),
+    };
+    let dialect = match app_proto {
+        Some(a) => a.dialect,
+        None if kiku_config::api::detect_preset(&endpoint) == kiku_config::api::PRESET_OPENAI => ChatDialect::OpenAi,
+        None => ChatDialect::Classic,
+    };
+    let voice = pick(&flags.voice, &env.voice, app.map(|a| a.voice.as_str()), "");
     Ok(ResolvedApi {
         endpoint,
         model,
@@ -278,7 +345,18 @@ pub(crate) fn resolve_api(
         timeout_seconds,
         max_retries,
         max_concurrency,
+        asr_protocol,
+        tts_protocol,
+        dialect,
+        voice,
+        config_error: app_proto.and_then(|a| a.config_error.clone()),
     })
+}
+
+fn bad_protocol(p: &str) -> String {
+    let asr: Vec<&str> = AsrProtocol::ALL.iter().map(|p| p.as_str()).collect();
+    let tts: Vec<&str> = TtsProtocol::ALL.iter().map(|p| p.as_str()).collect();
+    format!("未知的协议 {p}。ASR：{}；TTS：{}。", asr.join("、"), tts.join("、"))
 }
 
 fn pick(flag: &Option<String>, env: &Option<String>, app: Option<&str>, default: &str) -> String {
@@ -330,13 +408,18 @@ pub(crate) fn language_or(flag: Option<&str>, app_language: Option<&str>, defaul
     default.to_string()
 }
 
-pub(crate) fn load_app_snapshot() -> Result<AppSnapshot, String> {
-    load_app_snapshot_from(&kiku_config::user_data_dir(), &SecretStore::default_dir())
+pub(crate) fn load_app_snapshot(provider: Option<&str>) -> Result<AppSnapshot, String> {
+    load_app_snapshot_from(&kiku_config::user_data_dir(), &SecretStore::default_dir(), provider)
 }
 
+/// The app's settings as each feature would use them. Settings that were never migrated to
+/// provider profiles are migrated in memory only (the CLI does not write the desktop files).
+/// `provider` (id or name) replaces every feature's provider; a feature then takes that
+/// provider's preset model unless the provider kind is unchanged.
 pub(crate) fn load_app_snapshot_from(
     settings_dir: &Path,
     secrets_dir: &Path,
+    provider: Option<&str>,
 ) -> Result<AppSnapshot, String> {
     let store = UserSettingsStore::new(settings_dir, settings_dir)
         .map_err(|e| format!("无法读取用户设置：{e}"))?;
@@ -345,40 +428,106 @@ pub(crate) fn load_app_snapshot_from(
         return Err("settings.json 已损坏并被备份，请修复后再使用 --use-app-settings。".into());
     }
     let secrets = SecretStore::new(secrets_dir).map_err(|e| format!("无法打开密钥目录：{e}"))?;
-    let settings = loaded.settings;
-    let asr = AppApi {
-        endpoint: read_endpoint(secrets.read_asr_endpoint(), " ASR Endpoint ")?,
-        model: settings.asr_api_model,
-        api_key: read_key(secrets.read_asr_api_key(), " ASR API Key ")?,
-        auth_mode: settings.asr_api_auth_mode,
-        header_name: settings.asr_api_header_name,
-        proxy: settings.asr_api_proxy,
-        api_version: String::new(),
-        timeout_seconds: settings.asr_api_timeout_seconds,
-        max_retries: settings.asr_api_max_retries,
-        max_concurrency: settings.asr_api_max_concurrency,
-    };
-    let translation = AppApi {
-        endpoint: read_endpoint(secrets.read_endpoint(), "翻译 Endpoint ")?,
-        model: settings.translation_model,
-        api_key: read_key(secrets.read_api_key(), "翻译 API Key ")?,
-        auth_mode: settings.translation_auth_mode,
-        header_name: settings.translation_header_name,
-        proxy: settings.translation_proxy,
-        api_version: settings.translation_api_version,
-        timeout_seconds: settings.translation_timeout_seconds,
-        max_retries: settings.translation_max_retries,
-        max_concurrency: 2,
-    };
+    let mut settings = loaded.settings;
+    // id → (base URL, key) for providers that exist only in memory (unmigrated settings).
+    let mut in_memory: BTreeMap<String, MigratedProvider> = BTreeMap::new();
+    if settings.api_settings_version < kiku_config::api::API_SETTINGS_VERSION {
+        let (translation, asr, unreadable) = kiku_config::api::legacy_from(
+            &settings,
+            &secrets,
+            &kiku_config::api::LegacyDefaults::default(),
+        );
+        if let Some(what) = unreadable.first() {
+            return Err(format!("读取 {what} 失败（可能属于其他 Windows 用户或已损坏）。"));
+        }
+        let plan = kiku_config::api::plan_migration(&translation, &asr, settings.asr_api_max_concurrency);
+        kiku_config::api::apply_plan(&mut settings, &plan);
+        in_memory = plan.providers.into_iter().map(|p| (p.provider.id.clone(), p)).collect();
+    }
+    if let Some(wanted) = provider.map(str::trim).filter(|p| !p.is_empty()) {
+        let chosen = settings
+            .api_providers
+            .iter()
+            .find(|p| p.id == wanted)
+            .or_else(|| settings.api_providers.iter().find(|p| p.display_name().eq_ignore_ascii_case(wanted)))
+            .cloned()
+            .ok_or_else(|| {
+                let names: Vec<String> = settings.api_providers.iter().map(|p| format!("{} ({})", p.display_name(), p.id)).collect();
+                format!("找不到服务商 {wanted}。可用：{}", if names.is_empty() { "（无）".into() } else { names.join("、") })
+            })?;
+        override_provider(&mut settings, &chosen);
+    }
+    let mut features = BTreeMap::new();
+    for feature in Feature::ALL {
+        let Some(resolved) = kiku_config::api::resolve_feature(
+            &settings.api_providers,
+            &settings.primary_provider_id,
+            &settings.api_features,
+            feature,
+        ) else {
+            continue;
+        };
+        let id = resolved.provider.id.clone();
+        let (base, key) = match in_memory.get(&id) {
+            Some(p) => (p.base_url.clone(), p.key.clone().unwrap_or_default()),
+            None => (
+                read_endpoint(secrets.read_provider_url(&id), "服务商地址")?,
+                read_key(secrets.read_provider_key(&id), "服务商 API Key")?.expose().to_string(),
+            ),
+        };
+        let live = kiku_ai::settings_for(&resolved, &base);
+        let p = &resolved.provider;
+        features.insert(
+            feature,
+            AppApi {
+                provider: p.display_name(),
+                endpoint: live.endpoint,
+                config_error: live.config_error,
+                model: resolved.model.clone(),
+                api_key: SecretString::new(key),
+                auth_mode: p.auth_mode.clone(),
+                header_name: p.header_name.clone(),
+                proxy: p.proxy.clone(),
+                api_version: live.api_version,
+                timeout_seconds: p.timeout_seconds,
+                max_retries: p.max_retries,
+                max_concurrency: resolved.max_concurrency,
+                asr_protocol: resolved.asr_protocol,
+                tts_protocol: resolved.tts_protocol,
+                dialect: p.dialect(),
+                voice: resolved.voice.clone(),
+            },
+        );
+    }
     Ok(AppSnapshot {
         first_launch: loaded.first_launch,
         recognition_language: settings.recognition_language,
         local_recognition_language: settings.local_recognition_language,
         speaker_labels: settings.speaker_labels,
         ui_language: settings.ui_language,
-        asr,
-        translation,
+        features,
     })
+}
+
+/// Points every feature at `chosen`. A feature whose current provider has another preset takes
+/// the chosen preset's recommended model, protocol and voice.
+fn override_provider(settings: &mut kiku_config::UserSettings, chosen: &kiku_config::api::ApiProvider) {
+    for feature in Feature::ALL {
+        let current = kiku_config::api::resolve_feature(
+            &settings.api_providers,
+            &settings.primary_provider_id,
+            &settings.api_features,
+            feature,
+        );
+        let same_kind = current.as_ref().is_some_and(|c| c.provider.preset == chosen.preset);
+        let fs = settings.api_features.get_mut(feature);
+        if same_kind {
+            fs.provider_id = chosen.id.clone();
+        } else {
+            *fs = feature_from_preset(&chosen.preset, feature, &chosen.id, fs);
+        }
+    }
+    settings.primary_provider_id = chosen.id.clone();
 }
 
 fn read_endpoint(
@@ -463,6 +612,12 @@ mod tests {
 
     fn app_api() -> AppApi {
         AppApi {
+            provider: "app".into(),
+            config_error: None,
+            asr_protocol: AsrProtocol::QwenAsr,
+            tts_protocol: TtsProtocol::DashScopeTts,
+            dialect: ChatDialect::Classic,
+            voice: "Cherry".into(),
             endpoint: "https://app.example/asr".into(),
             model: "app-model".into(),
             api_key: SecretString::new("app-secret-key"),
@@ -540,49 +695,102 @@ mod tests {
         assert_eq!(language_or(None, None, "ja"), "ja");
     }
 
+    #[test]
+    fn ad_hoc_endpoints_do_not_inherit_the_app_protocol() {
+        let app = app_api();
+        let from_app = resolve_api(&ApiOverride::default(), &ApiOverride::default(), Some(&app), ASR_DEFAULTS).unwrap();
+        assert_eq!(from_app.asr_protocol, AsrProtocol::QwenAsr);
+        assert_eq!(from_app.voice, "Cherry");
+        let env = ApiOverride { endpoint: Some("https://api.openai.com/v1/chat/completions".into()), ..ApiOverride::default() };
+        let ad_hoc = resolve_api(&ApiOverride::default(), &env, Some(&app), ASR_DEFAULTS).unwrap();
+        assert_eq!(ad_hoc.asr_protocol, AsrProtocol::ChatAudio, "legacy KIKU_ASR_ENDPOINT keeps chat + input_audio");
+        assert_eq!(ad_hoc.dialect, ChatDialect::OpenAi);
+        let flags = ApiOverride { protocol: Some("openai-transcriptions".into()), ..ApiOverride::default() };
+        let env = ApiOverride { endpoint: Some("https://gw.example/v1/audio/transcriptions".into()), ..ApiOverride::default() };
+        let r = resolve_api(&flags, &env, None, ASR_DEFAULTS).unwrap();
+        assert_eq!((r.asr_protocol, r.dialect), (AsrProtocol::OpenAiTranscriptions, ChatDialect::Classic));
+        let tts = ApiOverride { protocol: Some("deepseek-tts".into()), voice: Some("tide".into()), ..ApiOverride::default() };
+        let r = resolve_api(&tts, &ApiOverride::default(), None, TTS_DEFAULTS).unwrap();
+        assert_eq!((r.tts_protocol, r.voice.as_str()), (TtsProtocol::DeepSeekTts, "tide"));
+        let bad = ApiOverride { protocol: Some("smtp".into()), ..ApiOverride::default() };
+        assert!(resolve_api(&bad, &ApiOverride::default(), None, ASR_DEFAULTS).unwrap_err().contains("chat-audio"));
+    }
+
     #[cfg(windows)]
     #[test]
-    fn app_settings_round_trip_does_not_debug_print_keys() {
+    fn unmigrated_app_settings_are_migrated_in_memory_only() {
         let dir = tempfile::tempdir().unwrap();
         let store = UserSettingsStore::new(dir.path(), dir.path()).unwrap();
-        let settings = kiku_config::UserSettings {
-            asr_api_model: "asr-model".into(),
-            recognition_language: "zh".into(),
-            local_recognition_language: "en".into(),
-            speaker_labels: false,
-            translation_model: "tr-model".into(),
-            translation_target_language: "en".into(),
-            translation_api_version: "2024-10-01".into(),
-            ..kiku_config::UserSettings::default()
-        };
-        store.save(&settings).unwrap();
+        std::fs::write(
+            store.path(),
+            r#"{"AsrApiModel":"asr-model","RecognitionLanguage":"zh","LocalRecognitionLanguage":"en","SpeakerLabels":false,"TranslationModel":"tr-model","TranslationApiVersion":"2024-10-01"}"#,
+        )
+        .unwrap();
         let secrets_dir = dir.path().join("secrets");
         let secrets = SecretStore::new(&secrets_dir).unwrap();
         secrets.save_asr_api_key("asr-super-secret").unwrap();
-        secrets.save_asr_endpoint("https://asr.example/v1").unwrap();
+        secrets.save_asr_endpoint("https://asr.example/v1/chat/completions").unwrap();
         secrets.save_api_key("tr-super-secret").unwrap();
-        secrets.save_endpoint("https://tr.example/v1").unwrap();
+        secrets.save_endpoint("https://tr.example/v1/chat/completions").unwrap();
+        let before = std::fs::read_to_string(store.path()).unwrap();
 
-        let snap = load_app_snapshot_from(dir.path(), &secrets_dir).unwrap();
+        let snap = load_app_snapshot_from(dir.path(), &secrets_dir, None).unwrap();
         assert!(!snap.first_launch);
         assert_eq!(snap.recognition_language, "zh");
         assert_eq!(snap.local_recognition_language, "en");
         assert!(!snap.speaker_labels);
-        assert_eq!(snap.ui_language, "zh-CN");
-        assert_eq!(snap.asr.model, "asr-model");
-        assert_eq!(snap.asr.endpoint, "https://asr.example/v1");
-        assert_eq!(snap.asr.api_key.expose(), "asr-super-secret");
-        assert_eq!(snap.translation.model, "tr-model");
-        assert_eq!(snap.translation.api_version, "2024-10-01");
-        assert_eq!(snap.translation.api_key.expose(), "tr-super-secret");
+        let asr = snap.feature(Feature::Asr).unwrap();
+        assert_eq!(asr.model, "asr-model");
+        assert_eq!(asr.endpoint, "https://asr.example/v1/chat/completions");
+        assert_eq!(asr.api_key.expose(), "asr-super-secret");
+        assert_eq!(asr.asr_protocol, AsrProtocol::ChatAudio);
+        let tr = snap.feature(Feature::Translation).unwrap();
+        assert_eq!(tr.model, "tr-model");
+        assert_eq!(tr.api_version, "2024-10-01");
+        assert_eq!(tr.api_key.expose(), "tr-super-secret");
+        assert_eq!(snap.feature(Feature::Summary).unwrap().endpoint, "https://tr.example/v1/chat/completions");
         let dumped = format!("{snap:?}");
-        assert!(
-            !dumped.contains("asr-super-secret"),
-            "debug output leaked a secret"
-        );
-        assert!(
-            !dumped.contains("tr-super-secret"),
-            "debug output leaked a secret"
-        );
+        assert!(!dumped.contains("asr-super-secret") && !dumped.contains("tr-super-secret"), "debug output leaked a secret");
+        assert_eq!(std::fs::read_to_string(store.path()).unwrap(), before, "the CLI does not write settings.json");
+        assert!(!secrets_dir.read_dir().unwrap().any(|e| e.unwrap().file_name().to_string_lossy().starts_with("provider-")));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn provider_override_switches_every_feature() {
+        use kiku_config::api::{ApiProvider, PRESET_BAILIAN, PRESET_DEEPSEEK};
+        let dir = tempfile::tempdir().unwrap();
+        let store = UserSettingsStore::new(dir.path(), dir.path()).unwrap();
+        let mut settings = kiku_config::UserSettings {
+            api_settings_version: kiku_config::api::API_SETTINGS_VERSION,
+            api_providers: vec![
+                ApiProvider { id: "bl".into(), preset: PRESET_BAILIAN.into(), name: "百炼".into(), ..ApiProvider::default() },
+                ApiProvider { id: "ds".into(), preset: PRESET_DEEPSEEK.into(), name: "DS".into(), ..ApiProvider::default() },
+            ],
+            primary_provider_id: "bl".into(),
+            ..kiku_config::UserSettings::default()
+        };
+        settings.api_features.translation.model = "qwen-plus".into();
+        store.save(&settings).unwrap();
+        let secrets_dir = dir.path().join("secrets");
+        let secrets = SecretStore::new(&secrets_dir).unwrap();
+        secrets.save_provider_url("bl", "https://dashscope.aliyuncs.com/compatible-mode/v1").unwrap();
+        secrets.save_provider_url("ds", "https://api.deepseek.com").unwrap();
+        secrets.save_provider_key("ds", "ds-key").unwrap();
+
+        let snap = load_app_snapshot_from(dir.path(), &secrets_dir, None).unwrap();
+        let tr = snap.feature(Feature::Translation).unwrap();
+        assert_eq!((tr.provider.as_str(), tr.model.as_str()), ("百炼", "qwen-plus"));
+        assert_eq!(snap.feature(Feature::Tts).unwrap().endpoint, "https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation");
+        assert!(tr.api_key.is_empty());
+
+        let snap = load_app_snapshot_from(dir.path(), &secrets_dir, Some("ds")).unwrap();
+        let tr = snap.feature(Feature::Translation).unwrap();
+        assert_eq!((tr.model.as_str(), tr.api_key.expose()), ("deepseek-flash", "ds-key"));
+        let asr = snap.feature(Feature::Asr).unwrap();
+        assert_eq!((asr.endpoint.as_str(), asr.asr_protocol), ("https://api.deepseek.com/v1/tools/asr", AsrProtocol::DeepSeekAsr));
+        assert_eq!(snap.feature(Feature::Tts).unwrap().voice, "stella");
+        assert!(load_app_snapshot_from(dir.path(), &secrets_dir, Some("百炼")).is_ok(), "by name");
+        assert!(load_app_snapshot_from(dir.path(), &secrets_dir, Some("nope")).unwrap_err().contains("DS (ds)"));
     }
 }

@@ -12,7 +12,7 @@ use crate::local::LocalHotwords;
 #[command(
     name = "kiku-cli",
     version,
-    about = "本地转写 16 kHz WAV，或调用字幕用的 ASR / 翻译 API。密钥不会被打印。"
+    about = "本地转写 16 kHz WAV，或调用字幕用的 ASR / 翻译 / 语音合成 API。密钥不会被打印。"
 )]
 pub struct Cli {
     #[command(subcommand)]
@@ -53,9 +53,14 @@ pub struct Cli {
     #[arg(long, global = true)]
     hotword_score: Option<f32>,
 
-    /// 读取桌面版的 settings.json 与 DPAPI 密钥（Windows）。参数和环境变量仍然优先。
+    /// 读取桌面版的 settings.json 与 DPAPI 密钥（Windows）：每个功能用桌面版为它选的服务商和模型。
+    /// 参数和环境变量仍然优先。
     #[arg(long, global = true)]
     pub use_app_settings: bool,
+    /// 配合 --use-app-settings：所有功能改用这个服务商（ID 或名称）。服务商类型不同时，
+    /// 模型、协议和音色取该预设的推荐值（仍可用 --asr-model 等覆盖）。
+    #[arg(long, global = true)]
+    pub provider: Option<String>,
 
     /// ASR Endpoint。也可用环境变量 KIKU_ASR_ENDPOINT。
     #[arg(long, global = true)]
@@ -72,6 +77,10 @@ pub struct Cli {
     /// ASR 认证：Bearer、ApiKeyHeader 或 None。也可用环境变量 KIKU_ASR_AUTH_MODE。
     #[arg(long, global = true)]
     asr_auth_mode: Option<String>,
+    /// ASR 协议：chat-audio（默认，聊天接口 + input_audio）、qwen-asr、openai-transcriptions、
+    /// deepseek-asr。也可用环境变量 KIKU_ASR_PROTOCOL。--asr-endpoint 是该协议的完整请求 URL。
+    #[arg(long, global = true)]
+    asr_protocol: Option<String>,
 
     /// 翻译 Endpoint。也可用环境变量 KIKU_TRANSLATION_ENDPOINT。
     #[arg(long, global = true)]
@@ -84,6 +93,18 @@ pub struct Cli {
     /// 翻译 API Key。请优先用环境变量 KIKU_TRANSLATION_API_KEY。不会被打印。
     #[arg(long, global = true)]
     translation_api_key: Option<String>,
+    /// 语音合成的完整请求 URL。也可用环境变量 KIKU_TTS_ENDPOINT。
+    #[arg(long, global = true)]
+    tts_endpoint: Option<String>,
+    /// 语音合成模型名（deepseek-tts 不需要）。也可用环境变量 KIKU_TTS_MODEL。
+    #[arg(long, global = true)]
+    tts_model: Option<String>,
+    /// 语音合成 API Key。请优先用环境变量 KIKU_TTS_API_KEY。不会被打印。
+    #[arg(long, global = true)]
+    tts_api_key: Option<String>,
+    /// 语音合成协议：openai-speech（默认）、deepseek-tts、dashscope-tts。也可用环境变量 KIKU_TTS_PROTOCOL。
+    #[arg(long, global = true)]
+    tts_protocol: Option<String>,
 }
 
 #[derive(Subcommand)]
@@ -146,6 +167,19 @@ pub enum Command {
         #[arg(long)]
         language: Option<String>,
     },
+    /// 合成一段文字，写成音频文件（通常是 WAV）。用于测试语音合成设置。
+    Tts {
+        /// 要合成的文字。
+        #[arg(allow_hyphen_values = true)]
+        text: String,
+        /// 输出文件，例如 speech.wav。
+        #[arg(long)]
+        out: PathBuf,
+        /// 音色（openai-speech 如 alloy，deepseek-tts 如 stella，dashscope-tts 如 Cherry）。
+        /// 也可用环境变量 KIKU_TTS_VOICE。
+        #[arg(long)]
+        voice: Option<String>,
+    },
     /// 翻译一句文本。走与桌面版相同的 Prompt（`prompt_version_for`）。
     Translate {
         /// 要翻译的文本。
@@ -195,6 +229,19 @@ impl Cli {
             model: self.asr_model.clone(),
             api_key: self.asr_api_key.clone(),
             auth_mode: self.asr_auth_mode.clone(),
+            protocol: self.asr_protocol.clone(),
+            voice: None,
+        }
+    }
+
+    pub(crate) fn tts_override(&self, voice: Option<String>) -> ApiOverride {
+        ApiOverride {
+            endpoint: self.tts_endpoint.clone(),
+            model: self.tts_model.clone(),
+            api_key: self.tts_api_key.clone(),
+            auth_mode: None,
+            protocol: self.tts_protocol.clone(),
+            voice,
         }
     }
 
@@ -204,6 +251,8 @@ impl Cli {
             model: self.translation_model.clone(),
             api_key: self.translation_api_key.clone(),
             auth_mode: None,
+            protocol: None,
+            voice: None,
         }
     }
 }

@@ -5,6 +5,7 @@
 //! labels, when enabled, come from the local CAM++ embedder and are not stored or sent.
 //! Progress is written to stderr; the transcript goes to stdout or `--out`.
 //! `realtime` feeds audio on the wall clock into the same local caption pipeline as the app.
+//! `tts` synthesizes a phrase with the TTS settings and writes the audio file.
 
 mod args;
 mod commands;
@@ -19,11 +20,12 @@ pub use args::Cli;
 pub use error::CliError;
 
 use args::{Command, TranscribeMode};
-use commands::{TranscribeJob, resolve_transcribe_language, run_test_api, run_transcribe, run_translate};
+use commands::{TranscribeJob, resolve_transcribe_language, run_test_api, run_transcribe, run_translate, run_tts};
 use config::{
-    ASR_DEFAULTS, ProcessEnv, TRANSLATION_DEFAULTS, language_or, load_app_snapshot, resolve_api,
+    ASR_DEFAULTS, ProcessEnv, TRANSLATION_DEFAULTS, TTS_DEFAULTS, language_or, load_app_snapshot, resolve_api,
     resolve_layout, speakers_enabled,
 };
+use kiku_config::api::Feature;
 
 /// Sets the Windows console to UTF-8 so Japanese transcripts are readable.
 /// A pipe is unaffected: the process still writes UTF-8 bytes.
@@ -41,10 +43,20 @@ pub async fn execute(cli: Cli) -> Result<(), CliError> {
         .ok()
         .and_then(|path| path.parent().map(std::path::Path::to_path_buf));
     let layout = resolve_layout(&cli.path_flags(), exe_dir.as_deref(), |path| path.is_dir());
+    if cli.provider.is_some() && !cli.use_app_settings {
+        return Err(CliError::new("--provider 需要和 --use-app-settings 一起使用。"));
+    }
     let app = if cli.use_app_settings {
-        Some(load_app_snapshot().map_err(CliError::new)?)
+        Some(load_app_snapshot(cli.provider.as_deref()).map_err(CliError::new)?)
     } else {
         None
+    };
+    let app_api = |f: Feature| {
+        let api = app.as_ref().and_then(|s| s.feature(f));
+        if let Some(api) = api {
+            eprintln!("kiku-cli: {} 使用服务商「{}」", f.as_str(), api.provider);
+        }
+        api
     };
     if app.as_ref().is_some_and(|snapshot| snapshot.first_launch) {
         eprintln!("kiku-cli: 未找到 settings.json，使用内置默认值（仍可用参数和环境变量覆盖）。");
@@ -52,6 +64,10 @@ pub async fn execute(cli: Cli) -> Result<(), CliError> {
     let env = ProcessEnv::capture();
     let asr_flags = cli.asr_override();
     let translation_flags = cli.translation_override();
+    let cli_tts = cli.tts_override(match &cli.command {
+        Command::Tts { voice, .. } => voice.clone(),
+        _ => None,
+    });
     let hotwords = cli.local_hotwords();
     let models = local::LocalModels {
         model_dir: layout.model_dir.clone(),
@@ -71,7 +87,7 @@ pub async fn execute(cli: Cli) -> Result<(), CliError> {
             let api = resolve_api(
                 &asr_flags,
                 &env.asr,
-                app.as_ref().map(|s| &s.asr),
+                app_api(Feature::Asr),
                 ASR_DEFAULTS,
             )
             .map_err(CliError::new)?;
@@ -103,7 +119,7 @@ pub async fn execute(cli: Cli) -> Result<(), CliError> {
             let api = resolve_api(
                 &asr_flags,
                 &env.asr,
-                app.as_ref().map(|s| &s.asr),
+                app_api(Feature::Asr),
                 ASR_DEFAULTS,
             )
             .map_err(CliError::new)?;
@@ -141,11 +157,16 @@ pub async fn execute(cli: Cli) -> Result<(), CliError> {
             })
             .await
         }
+        Command::Tts { text, out, voice } => {
+            let api = resolve_api(&cli_tts, &env.tts, app_api(Feature::Tts), TTS_DEFAULTS).map_err(CliError::new)?;
+            let _ = voice; // already applied through `tts_override`
+            run_tts(&api, &text, &out).await
+        }
         Command::Translate { text, from, to } => {
             let api = resolve_api(
                 &translation_flags,
                 &env.translation,
-                app.as_ref().map(|s| &s.translation),
+                app_api(Feature::Translation),
                 TRANSLATION_DEFAULTS,
             )
             .map_err(CliError::new)?;

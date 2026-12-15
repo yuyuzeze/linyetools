@@ -1,4 +1,4 @@
-//! The three subcommands. Transcription goes through [`kiku_speech::transcribe_file_pcm`];
+//! The subcommands. Transcription goes through [`kiku_speech::transcribe_file_pcm`];
 //! translation goes through [`kiku_ai::Translator`] so the prompt version matches the app.
 
 use crate::args::{OutputFormat, TranscribeMode};
@@ -8,7 +8,7 @@ use crate::output::render;
 use crate::wav::load_wav;
 use kiku_ai::{
     ApiSegmentTranscriber, ApiSettings, AuthMode, ChatClient, FnKeySource, KeySource,
-    SharedSettings, TranslationRequest, Translator,
+    SharedSettings, TranslationRequest, Translator, TtsClient,
 };
 use kiku_ai::{prompt_version_for, test_asr_api};
 use crate::local::{LocalHotwords, LocalModels, local_transcriber};
@@ -175,6 +175,21 @@ pub(crate) async fn run_test_api(api: &ResolvedApi, language: &str) -> Result<()
     Ok(())
 }
 
+pub(crate) async fn run_tts(api: &ResolvedApi, text: &str, out: &Path) -> Result<(), CliError> {
+    let client = TtsClient::new(api.to_shared("auto", "auto"), api.key_source());
+    let audio = client.synthesize(text).await?;
+    std::fs::write(out, &audio.bytes)
+        .map_err(|e| CliError::new(format!("无法写入 {}：{e}", out.display())))?;
+    println!(
+        "ok bytes={} mime={} latency_ms={} out={}",
+        audio.bytes.len(),
+        audio.mime,
+        audio.latency.as_millis(),
+        out.display()
+    );
+    Ok(())
+}
+
 pub(crate) async fn run_translate(
     api: &ResolvedApi,
     text: &str,
@@ -212,6 +227,11 @@ impl ResolvedApi {
             target_language: target.to_string(),
             max_queue_length: 100,
             max_concurrency: self.max_concurrency.clamp(1, 8) as usize,
+            dialect: self.dialect,
+            asr_protocol: self.asr_protocol,
+            tts_protocol: self.tts_protocol,
+            voice: self.voice.clone(),
+            config_error: self.config_error.clone(),
         }))
     }
 
