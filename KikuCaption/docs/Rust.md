@@ -19,9 +19,9 @@ KikuCaption 由 Rust（Tauri 2）后端与 Svelte 5 前端组成，源码位于 
   JSON/TXT/SRT 导出、崩溃恢复、退出时先安全停止会议。
 - 两种字幕模式：本地 Parakeet CTC（默认），或按 VAD 切段后调用多模态 LLM API。两种模式都可以标说话人（S1、S2…）。
 - 翻译：持久化翻译队列（并发 2）、会议中开关翻译、译文实时补到时间线与浮窗。
-- 会议要点（摘要）生成、会后校正（手动，或按设置在会议结束后自动运行，可取消；与实时字幕用同一套引擎）。
+- 会议要点（摘要）生成。会后校正版字幕已移除。
 - 历史会议、删除（隔离后删除）、回放窗口（点击字幕跳转、倍速、字幕偏移、搜索）。
-- 字幕浮窗（透明、置顶、鼠标穿透、拖动）、托盘（开始/停止、浮窗、最小化/关闭到托盘）。
+- 字幕浮窗（透明、置顶、可拖动、边缘缩放、鼠标穿透默认关闭）。创建和关闭窗口的命令是异步的，避免在 Windows 上卡住主线程。拖动和缩放走前端的 `startDragging` / `startResizeDragging`。托盘可显示/隐藏浮窗、开关鼠标穿透，并随会议状态启用开始或停止。
 - 页面：首页、音频（设备、麦克风电平、系统声音录 WAV、WAV 识别）、词典、设置（常用/字幕/翻译/语音识别/关于）、
   环境（依赖检查、模型下载）。
 - 命令行 `kiku-cli`：转写 WAV、测试 ASR API、翻译一句文本（见第 10 节）。
@@ -59,7 +59,7 @@ rust/
 │  ├─ kiku-storage         # SQLite、导出（txt/srt/json）、崩溃恢复、安全删除、会话记录器
 │  ├─ kiku-audio           # WASAPI 采集（回环/麦克风）、混音分发、电平表、WAV 读写
 │  ├─ kiku-recording       # FFmpeg 录屏，音频经私有命名管道送入
-│  ├─ kiku-speech          # 两种字幕模式（本地 VAD+CTC、分段 API）、说话人聚类、文件转写、会后校正
+│  ├─ kiku-speech          # 两种字幕模式（本地 VAD+CTC、分段 API）、说话人聚类、文件转写
 │  ├─ kiku-sherpa          # sherpa-onnx C API（运行时加载）：CTC、Silero VAD、说话人嵌入
 │  ├─ kiku-ai              # OpenAI 兼容 API：翻译队列、会议要点、分段转写
 │  ├─ kiku-components      # 环境检查、sherpa 模型目录与下载
@@ -72,12 +72,12 @@ rust/
 
 | 文件 | 职责 |
 |---|---|
-| `main.rs` | Tauri 启动、托盘、窗口事件（关闭/最小化到托盘）、退出前停止会议并取消校正 |
+| `main.rs` | Tauri 启动、窗口事件（关闭/最小化到托盘、浮窗关闭时同步可见状态）、退出前停止会议 |
+| `tray.rs` | 托盘菜单：主窗口、浮窗、鼠标穿透、开始/停止（随状态启用） |
 | `state.rs` | `AppState`：设置、存储、翻译队列、识别管线与工厂、实时 API 设置、启动恢复 |
 | `host.rs` | 会议生命周期：开始（预检、建会话、启动采集/录屏/识别）、停止、实时翻译开关 |
 | `commands.rs` | 前端可调用的全部命令 |
 | `views.rs` | 发给前端的数据形状（camelCase JSON） |
-| `correction.rs` | 会后校正：同一时间一个任务，可取消；新会议开始或退出时自动取消 |
 | `audio_tools.rs` | 音频页工具：系统声音录 WAV、WAV 识别 |
 | `i18n.rs` / `logging.rs` | 托盘菜单文案、日志 |
 
@@ -86,7 +86,7 @@ rust/
 ```text
 KikuCaption.exe ─┬─ WebView2（主窗口；浮窗与回放窗口按需创建、关闭即释放）
                  ├─ sherpa-onnx（进程内，tools/sherpa-onnx 的 DLL：本地 CTC、Silero VAD、说话人嵌入）
-                 └─ ffmpeg.exe（录屏；会后校正时抽取音频）
+                 └─ ffmpeg.exe（录屏）
 ```
 
 FFmpeg 以无控制台窗口方式启动（`CREATE_NO_WINDOW`）。sherpa-onnx 不是子进程，由 `kiku-sherpa` 在运行时加载。
@@ -107,7 +107,9 @@ final 字幕 ─► SQLite + 导出（防抖）─► 事件 caption ─► 前�
 
 本地模式的 final 只来自已经闭合的 VAD 段，每段解码一次，按段顺序送出。段还开着时，大约每 `PartialIntervalMs`（默认 1 秒）用这段开头到当前的最新音频重解码一次作为 partial；上一次 partial 还在跑就跳过，下一次用更新后的音频。段已经闭合之后，针对它的 partial 不再送出。停止时先把 VAD 里尚未闭合的语音刷成一段，再在有限时间内等已经开始的 final。
 
-会议结束：停止识别 → 停止混音 → 结束录屏 → 完成会话与导出 → 若开始时启用了自动校正且有录屏，后台开始校正。
+会议结束：先把会话标成停止中（界面和托盘一起更新）→ 停止识别 → 在阻塞线程上停止混音 → 结束录屏 → 完成会话与导出。
+
+本地模式的识别语言固定为日语。API 模式默认为 `auto`（不向模型指定语言，按实际说话的语言转写）；已保存的 `RecognitionLanguage` 保持原值。每条 API 字幕带检测到的语言（假名→日语，谚文→韩语，无假名的汉字→中文，拉丁字母→英语）。翻译的目标语言是当前界面语言；与该句语言相同时不翻译。界面语言改变后，新的字幕使用新的目标语言。
 
 ## 5. 前端（`rust/ui/src`）
 
@@ -118,14 +120,14 @@ final 字幕 ─► SQLite + 导出（防抖）─► 事件 caption ─► 前�
 | `pages/` | `Home`、`Audio`、`Dictionary`、`Settings`、`Environment` |
 | `components/` | `Timeline`、`StartDialog`、`SummaryDialog`、`Modal` |
 | `api.ts` | 所有命令的类型化封装、事件订阅 `on()`、格式化工具 |
-| `store.svelte.ts` | 全局状态（设置、会话状态、时间线、历史、校正状态）与事件监听 |
+| `store.svelte.ts` | 全局状态（设置、会话状态、时间线、历史）与事件监听 |
 | `i18n.svelte.ts` | `t(key, ...args)`，`{0}` 占位符；查找顺序：当前语言 → 中文 → key |
 | `strings.ts` | 三种语言的全部界面文案；新增文案时三种语言都要加同一个 key |
 
 ### 事件（后端 → 前端）
 
 `caption`、`translation`、`session`、`meeting`、`meeting-deleted`、`session-fault`、`preflight`、`settings-changed`、
-`overlay-visible`、`model-progress`、`summary-progress`、`correction`、`playback-open`。类型定义见 `api.ts` 的 `Events`。
+`overlay-visible`、`model-progress`、`summary-progress`、`playback-open`。类型定义见 `api.ts` 的 `Events`。
 `caption` 与历史/时间线字幕可以带 `speaker`（`"S1"` 等）。
 
 ## 6. 构建与运行

@@ -123,3 +123,18 @@ final 的 p50 约 1.0 s，其中包含 VAD 要等的约 500 ms 静音；管线�
 | `scripts/cargo-ucrt.sh clippy --workspace --all-targets -- -D warnings` | 无告警 |
 
 各 crate 测试数：kiku-ai 34、kiku-app 13、kiku-audio 6、kiku-cli 21（库 20 + `local_transcribe` 1）、kiku-components 28、kiku-config 14、kiku-core 21、kiku-recording 11、kiku-sherpa 26、kiku-speech 32、kiku-storage 15。
+
+## 2026-12-15 浮窗、停止、识别语言与翻译目标
+
+浮窗的显示/隐藏/回放改为异步命令，避免在 Windows 上创建或关闭窗口时卡住主线程。拖动和缩放改由浮窗页面在鼠标按下时调用 `startDragging` / `startResizeDragging`。鼠标穿透默认关闭，托盘菜单和设置页都可以关掉。停止会立刻把会话标成「停止中」，混音器的停止放到阻塞线程，托盘的开始/停止随状态启用。校正版字幕（按钮、会后自动校正、相关命令和导出）已删除；旧的 `AutoCorrectAfterMeeting` 字段仍能被设置文件忽略并加载。API 模式新设置的识别语言默认是 `auto`，本地模式仍固定日语。翻译目标改为当前界面语言，与该句语言相同时不翻译。
+
+| 命令 | 结果 |
+|---|---|
+| `scripts/cargo-ucrt.sh test --workspace` | 225 通过，0 失败。未设 `KIKU_SHERPA_REAL` / `KIKU_REAL_AUDIO` / `KIKU_REAL_FFMPEG`，真实设备与整文件测试跳过并仍计为通过 |
+| `scripts/cargo-ucrt.sh clippy --workspace --all-targets -- -D warnings` | 无告警 |
+| `cd rust/ui && npm run check` | 0 错误 0 警告 |
+| `scripts/publish-rust.ps1 -Edition Full -OutputRoot publish/run-20261215b` | 成功。未改动正在运行的 `publish/run-20261215` |
+
+各 crate 测试数：kiku-ai 35（库 28 + `queue` 7）、kiku-app 14、kiku-audio 6、kiku-cli 22（库 21 + `local_transcribe` 1）、kiku-components 28、kiku-config 16、kiku-core 24、kiku-recording 11、kiku-sherpa 26、kiku-speech 28、kiku-storage 15。
+
+发布目录 `publish/run-20261215b/KikuCaption-0.1.0-full-rust-x86_64-pc-windows-gnu`（52.3 MB），zip 20.27 MB，SHA-256 `72BD3188476B9CAB20771D6DEEE18EA4D3F866A75B1F7AD96CBCEF087242066A`。界面构建 JS 253.43 KB / gzip 77.67 KB。随后把 `testdata\kiku-models\sherpa` 复制到该目录的 `models\sherpa`（约 652.8 MB，含 Parakeet、Silero VAD、说话人模型），未启动程序。浮窗拖动、缩放、停止按钮和穿透开关需要在这台机器上打开新目录里的 `KikuCaption.exe` 手工确认。

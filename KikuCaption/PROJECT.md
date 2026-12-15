@@ -78,7 +78,7 @@ KikuCaption 是一个主要面向 Microsoft Teams 会议的个人 Windows 桌面
 
 - `wasapi`：系统输出回环捕获与麦克风捕获
 - 自研混音器与重采样：统一转换为 16 kHz、单声道、PCM signed 16-bit little-endian
-- `hound`：WAV 读写（音频测试工具、会后校正）
+- `hound`：WAV 读写（音频测试工具）
 
 识别端统一音频格式：
 
@@ -104,7 +104,7 @@ Sample format: signed PCM int16 little-endian
 - API 模式：本机 Silero VAD 切段，每段一次 OpenAI 兼容 Chat Completions（`input_audio`），按段顺序出字幕
 - 说话人：本机 CAM++ 声纹，余弦相似度聚类为 S1、S2…；嵌入只在内存中，不落盘、不外发
 - 设备：CPU。模型按需下载，固定 SHA-256 校验
-- 会后校正与 WAV 识别走同一套引擎，不再使用单独的更大模型
+- WAV 识别与实时字幕走同一套引擎
 
 ### 5.5 数据存储
 
@@ -170,7 +170,7 @@ KikuCaption/
 │  │  ├─ kiku-config          # appsettings.json、settings.json、词典、DPAPI 密钥
 │  │  ├─ kiku-audio           # WASAPI 捕获、混音、电平、WAV
 │  │  ├─ kiku-recording       # FFmpeg 录屏与音画复用
-│  │  ├─ kiku-speech          # 两种字幕模式、字幕稳定化、说话人聚类、文件转写、会后校正
+│  │  ├─ kiku-speech          # 两种字幕模式、字幕稳定化、说话人聚类、文件转写
 │  │  ├─ kiku-sherpa          # sherpa-onnx：CTC、Silero VAD、说话人嵌入
 │  │  ├─ kiku-ai              # 翻译队列、会议要点、分段转写
 │  │  ├─ kiku-storage         # SQLite、导出、恢复、删除
