@@ -3,7 +3,7 @@
 //! language. File shape matches the .NET `SpeechDictionaryStore` (camelCase, schemaVersion 1).
 
 use crate::user::write_atomic;
-use kiku_core::hotwords;
+use kiku_core::hotwords::{self, Replacement};
 use kiku_core::time::{now_utc, parse_iso, to_iso, Instant};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::BTreeMap;
@@ -55,6 +55,10 @@ pub struct DictionaryProfile {
     pub initial_prompt: Option<String>,
     #[serde(default, deserialize_with = "null_as_default")]
     pub hotwords: Vec<String>,
+    /// Display forms of some hotwords (`ジェミニ` → `Gemini`), keyed by the hotword without its
+    /// score suffix. Absent in older files; older builds ignore it.
+    #[serde(default, deserialize_with = "null_as_default", skip_serializing_if = "Vec::is_empty")]
+    pub replacements: Vec<Replacement>,
     #[serde(default)]
     pub is_built_in: bool,
     #[serde(with = "iso", default = "epoch")]
@@ -84,7 +88,9 @@ impl DictionaryProfile {
                 return Err(format!("初始提示长度 {len} 超过上限 {MAX_INITIAL_PROMPT_LENGTH}。"));
             }
         }
-        Ok(Self { name, initial_prompt: prompt, hotwords: hotwords::normalize(&self.hotwords)?, ..self.clone() })
+        let terms = hotwords::normalize(&self.hotwords)?;
+        let replacements = hotwords::normalize_replacements(&terms, &self.replacements)?;
+        Ok(Self { name, initial_prompt: prompt, hotwords: terms, replacements, ..self.clone() })
     }
 }
 
@@ -258,6 +264,7 @@ impl DictionaryStore {
             language_code: lang.to_string(),
             initial_prompt: seed.initial_prompt.filter(|p| !p.trim().is_empty()),
             hotwords: seed.hotwords,
+            replacements: Vec::new(),
             is_built_in: true,
             created_at: now,
             updated_at: now,
@@ -358,6 +365,36 @@ mod tests {
     }
 
     #[test]
+    fn replacements_round_trip_and_old_files_have_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = DictionaryStore::open(dir.path(), seeds()).unwrap();
+        assert!(store.get(BUILT_IN_JA).unwrap().replacements.is_empty());
+        let saved = store
+            .upsert(&DictionaryProfile {
+                id: Uuid::nil(),
+                name: "AI".into(),
+                language_code: "ja".into(),
+                initial_prompt: None,
+                hotwords: vec!["ジェミニ :2.5".into(), "クロード".into()],
+                replacements: vec![
+                    Replacement { hotword: "ジェミニ :2.5".into(), replacement: "Gemini".into() },
+                    Replacement { hotword: "クロード".into(), replacement: "".into() },
+                ],
+                is_built_in: false,
+                created_at: now_utc(),
+                updated_at: now_utc(),
+            })
+            .unwrap();
+        assert_eq!(saved.replacements, vec![Replacement { hotword: "ジェミニ".into(), replacement: "Gemini".into() }]);
+        let text = std::fs::read_to_string(store.path()).unwrap();
+        assert!(text.contains("\"replacements\"") && text.contains("Gemini"));
+        let again = DictionaryStore::open(dir.path(), seeds()).unwrap();
+        assert_eq!(again.get(saved.id).unwrap().replacements, saved.replacements);
+        // The built-in profile has no replacements, so the key is not written for it.
+        assert_eq!(text.matches("\"replacements\"").count(), 1);
+    }
+
+    #[test]
     fn built_ins_are_read_only_and_deleting_active_falls_back() {
         let dir = tempfile::tempdir().unwrap();
         let store = DictionaryStore::open(dir.path(), seeds()).unwrap();
@@ -373,6 +410,7 @@ mod tests {
                 language_code: "ja".into(),
                 initial_prompt: Some("  ".into()),
                 hotwords: vec!["a".into(), "a".into()],
+                replacements: Vec::new(),
                 is_built_in: true,
                 created_at: now_utc(),
                 updated_at: now_utc(),

@@ -4,6 +4,7 @@ pub mod diagnostics;
 pub mod hotwords;
 pub mod lang;
 pub mod model;
+pub mod replace;
 pub mod session;
 pub mod time;
 

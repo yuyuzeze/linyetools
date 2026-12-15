@@ -27,15 +27,8 @@ pub fn parse_hotword(line: &str) -> Option<HotwordEntry> {
     if line.is_empty() || line.starts_with('#') {
         return None;
     }
-    if let Some((text, score)) = line.rsplit_once(" :")
-        && let Ok(score) = score.trim().parse::<f32>()
-        && score.is_finite()
-        && score > 0.0
-        && !text.trim().is_empty()
-    {
-        return Some(HotwordEntry { text: text.trim().to_string(), score: Some(score) });
-    }
-    Some(HotwordEntry { text: line.to_string(), score: None })
+    let (text, score) = kiku_core::hotwords::split_score(line);
+    Some(HotwordEntry { text: text.to_string(), score })
 }
 
 /// Token sequences and their scores (`0.0` = the graph's default score), plus the terms that

@@ -2147,6 +2147,7 @@ dependencies = [
 name = "kiku-ctc"
 version = "0.1.0"
 dependencies = [
+ "kiku-core",
  "kiku-sherpa",
  "kiku-speech",
  "ort",
