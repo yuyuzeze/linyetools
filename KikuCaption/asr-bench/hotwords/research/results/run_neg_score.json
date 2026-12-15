@@ -1,0 +1,27 @@
+{
+ "ort_greedy": {
+  "cer": 16.06,
+  "recall": "3/19",
+  "false_ins": 0
+ },
+ "ort_beam0": {
+  "cer": 16.01,
+  "recall": "3/19",
+  "false_ins": 0
+ },
+ "ort_beam3": {
+  "cer": 16.06,
+  "recall": "3/19",
+  "false_ins": 0
+ },
+ "ort_beam2_guard": {
+  "cer": 16.06,
+  "recall": "3/19",
+  "false_ins": 0
+ },
+ "ort_beam3_guard": {
+  "cer": 16.06,
+  "recall": "3/19",
+  "false_ins": 0
+ }
+}

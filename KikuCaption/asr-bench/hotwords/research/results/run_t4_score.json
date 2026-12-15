@@ -1,0 +1,22 @@
+{
+ "sherpa": {
+  "cer": 15.87,
+  "recall": "3/19",
+  "false_ins": 0
+ },
+ "ort_greedy": {
+  "cer": 16.06,
+  "recall": "3/19",
+  "false_ins": 0
+ },
+ "ort_beam0": {
+  "cer": 16.01,
+  "recall": "3/19",
+  "false_ins": 0
+ },
+ "ort_beam3": {
+  "cer": 16.59,
+  "recall": "11/19",
+  "false_ins": 0
+ }
+}

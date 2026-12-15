@@ -1,0 +1,18 @@
+[package]
+name = "ctc-proto"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-24"] }
+realfft = "3"
+serde_json = "1"
+libloading = "0.8"
+kiku-sherpa = { path = "C:/Users/yuyuzeze/Desktop/Linye/linyetools/KikuCaption/rust/crates/kiku-sherpa" }
+
+[profile.release]
+opt-level = 3
+debug = false
