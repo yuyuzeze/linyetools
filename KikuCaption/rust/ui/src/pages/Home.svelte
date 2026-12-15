@@ -192,6 +192,7 @@
       <Timeline
         entries={timeline.entries}
         partial={timeline.partial}
+        partialActive={timeline.partialActive}
         partialSpeaker={timeline.partialSpeaker}
         live={meeting?.isLive && running}
         showTranslation={meeting?.isLive ? s.TranslationEnabled || timeline.entries.some((e) => e.translationState !== "none") : true}

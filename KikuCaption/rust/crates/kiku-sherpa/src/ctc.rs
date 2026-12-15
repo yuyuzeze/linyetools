@@ -86,8 +86,8 @@ impl CtcRecognizer {
 
     /// Recognizes one complete 16 kHz mono buffer (`[-1, 1]` floats). Blocking, CPU-bound.
     ///
-    /// The Parakeet CTC export stays accurate up to roughly 20 s (the progressive pipeline's
-    /// longest utterance) and, like upstream sherpa-onnx 2.0.4, collapses on much longer buffers.
+    /// The Parakeet CTC export stays accurate up to roughly 20 s (a VAD segment is at most about
+    /// 15 s) and, like upstream sherpa-onnx 2.0.4, collapses on much longer buffers.
     pub fn transcribe(&self, samples: &[f32]) -> Result<String, SherpaError> {
         if samples.is_empty() {
             return Ok(String::new());

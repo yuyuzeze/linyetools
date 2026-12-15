@@ -78,6 +78,8 @@ class TimelineStore {
   meeting = $state<Meeting | null>(null);
   entries = $state<Entry[]>([]);
   partial = $state("");
+  /** True while a partial event is the latest caption, including an empty API partial. */
+  partialActive = $state(false);
   partialSpeaker = $state<string | null>(null);
   loading = $state(false);
 
@@ -89,16 +91,19 @@ class TimelineStore {
     this.meeting = meeting;
     this.entries = [];
     this.partial = "";
+    this.partialActive = false;
     this.partialSpeaker = null;
   }
 
   caption(c: Caption) {
     if (c.kind === "partial") {
       this.partial = c.text;
+      this.partialActive = true;
       this.partialSpeaker = c.speaker ?? null;
       return;
     }
     this.partial = "";
+    this.partialActive = false;
     this.partialSpeaker = null;
     if (!c.text.trim() || !c.segmentId) return;
     this.entries.push({
@@ -129,6 +134,7 @@ class TimelineStore {
       this.meeting = detail.meeting;
       this.entries = detail.segments.map((s: Segment) => ({ ...s, speaker: s.speaker ?? null }));
       this.partial = "";
+      this.partialActive = false;
       this.partialSpeaker = null;
     } finally {
       this.loading = false;
@@ -139,6 +145,7 @@ class TimelineStore {
     this.meeting = null;
     this.entries = [];
     this.partial = "";
+    this.partialActive = false;
     this.partialSpeaker = null;
   }
 }

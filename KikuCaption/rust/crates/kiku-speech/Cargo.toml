@@ -1,6 +1,6 @@
 [package]
 name = "kiku-speech"
-description = "Caption modes (local CTC and segmented LLM API), stabilization, speaker labels and file transcription."
+description = "Caption modes (local CTC and segmented LLM API), speaker labels and file transcription."
 edition.workspace = true
 version.workspace = true
 license.workspace = true

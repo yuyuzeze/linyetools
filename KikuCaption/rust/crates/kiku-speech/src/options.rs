@@ -5,9 +5,9 @@ use kiku_config::DictionaryStore;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-/// The two realtime caption modes. This is [`kiku_core::CaptionMode`]: `LocalCtc` (default) runs
-/// the progressive pipeline on a local CTC model; `LlmApi` sends each VAD segment to a
-/// multimodal LLM.
+/// The two realtime caption modes. This is [`kiku_core::CaptionMode`]: `LocalCtc` (default) cuts
+/// speech with the local VAD and decodes each segment on a CTC model; `LlmApi` sends each VAD
+/// segment to a multimodal LLM.
 pub use kiku_core::CaptionMode;
 
 #[derive(Debug, Clone, PartialEq)]

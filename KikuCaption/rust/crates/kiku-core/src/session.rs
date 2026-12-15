@@ -33,7 +33,7 @@ pub struct PreflightInputs {
     pub sherpa_runtime_ok: bool,
     /// The selected local CTC model is installed (`LocalCtc`).
     pub local_model_ok: bool,
-    /// The Silero VAD model is installed (`LlmApi`).
+    /// The Silero VAD model is installed (both caption modes).
     pub vad_model_ok: bool,
     /// Endpoint and model are configured (`LlmApi`).
     pub asr_api_config_ok: bool,
@@ -148,13 +148,22 @@ fn speech_checks(inputs: &PreflightInputs) -> Vec<PreflightCheck> {
         needed,
     )];
     match inputs.caption_mode {
-        CaptionMode::LocalCtc => checks.push(required_or_skip(
-            "LocalAsrModel",
-            "本地识别模型",
-            inputs.local_model_ok,
-            "本地识别模型未下载（环境页可一键下载）",
-            needed,
-        )),
+        CaptionMode::LocalCtc => {
+            checks.push(required_or_skip(
+                "LocalAsrModel",
+                "本地识别模型",
+                inputs.local_model_ok,
+                "本地识别模型未下载（环境页可一键下载）",
+                needed,
+            ));
+            checks.push(required_or_skip(
+                "VadModel",
+                "语音活动检测模型",
+                inputs.vad_model_ok,
+                "VAD 模型未下载（环境页可一键下载）",
+                needed,
+            ));
+        }
         CaptionMode::LlmApi => {
             checks.push(required_or_skip("VadModel", "语音活动检测模型", inputs.vad_model_ok, "VAD 模型未下载（环境页可一键下载）", needed));
             checks.push(required_or_skip(
@@ -425,6 +434,7 @@ mod tests {
         PreflightInputs {
             sherpa_runtime_ok: true,
             local_model_ok: true,
+            vad_model_ok: true,
             sqlite_ok: true,
             wasapi_device_ok: true,
             output_writable: true,
@@ -456,22 +466,25 @@ mod tests {
         assert!(report.has_warnings());
         assert!(!report.recording_available);
         assert_eq!(severity(&report, "LocalAsrModel"), Some(PreflightSeverity::Skip));
+        assert_eq!(severity(&report, "VadModel"), Some(PreflightSeverity::Skip));
         assert_eq!(severity(&report, "SherpaRuntime"), Some(PreflightSeverity::Skip));
     }
 
     #[test]
-    fn local_mode_needs_runtime_and_model_but_not_vad_or_api() {
+    fn local_mode_needs_runtime_model_and_vad() {
         let report = evaluate_preflight(&ready_local());
         assert!(!report.has_blocking() && !report.has_warnings());
-        assert_eq!(severity(&report, "VadModel"), None);
         assert_eq!(severity(&report, "AsrApi"), None);
+        let no_vad = evaluate_preflight(&PreflightInputs { vad_model_ok: false, ..ready_local() });
+        assert!(no_vad.has_blocking());
+        assert_eq!(severity(&no_vad, "VadModel"), Some(PreflightSeverity::Block));
         let no_runtime = evaluate_preflight(&PreflightInputs { sherpa_runtime_ok: false, ..ready_local() });
         assert_eq!(severity(&no_runtime, "SherpaRuntime"), Some(PreflightSeverity::Block));
     }
 
     #[test]
     fn api_mode_needs_vad_and_a_configured_api_but_no_local_model() {
-        let base = PreflightInputs { caption_mode: CaptionMode::LlmApi, local_model_ok: false, ..ready_local() };
+        let base = PreflightInputs { caption_mode: CaptionMode::LlmApi, local_model_ok: false, vad_model_ok: false, ..ready_local() };
         let missing = evaluate_preflight(&base);
         assert_eq!(severity(&missing, "LocalAsrModel"), None);
         assert_eq!(severity(&missing, "VadModel"), Some(PreflightSeverity::Block));

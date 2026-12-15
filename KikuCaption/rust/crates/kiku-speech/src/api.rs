@@ -19,9 +19,8 @@
 
 use crate::engines::{f32_to_i16, i16_to_f32, SegmentTranscriber, SpeechSegment, VadFactory, VoiceActivityDetector};
 use crate::options::SpeechOptionsProvider;
-use crate::pipeline::{CaptionEvent, CaptionMetrics, CaptionPipelineState};
+use crate::pipeline::{CaptionEvent, CaptionMetrics, CaptionPipelineState, FinalizeReason};
 use crate::speaker::{SpeakerConfig, SpeakerLabeler};
-use crate::stabilization::FinalizeReason;
 use crate::{SpeechError, SAMPLE_RATE};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -387,6 +386,7 @@ impl ApiWorker {
                 }
                 m.final_count += 1;
                 m.final_latency_ms = done.queued_at.elapsed().as_millis() as u64;
+                m.final_latency_total_ms += m.final_latency_ms;
                 drop(m);
                 let start = done.start.max(self.last_final_end);
                 let end = done.end.max(start);

@@ -15,10 +15,9 @@ use kiku_sherpa::{
     CtcModelConfig, CtcRecognizer, SherpaRuntime, SileroVad, SpeakerEmbedder as SherpaSpeaker, SpeakerEmbedderConfig, VadConfig,
 };
 use kiku_speech::{
-    ApiPipelineOptions, CaptionEngine, CorrectionEngine, FileBackend, LocalCtcRecognizer, ProgressiveCaptionOptions,
-    RealtimeCaptionPipeline, RecognizerFactory, SegmentTranscriber, SegmentedApiPipeline, SpeakerConfig,
-    SpeakerEmbedder, SpeechError, SpeechOptions, SpeechOptionsProvider, SpeechRecognizerPrewarmer, TranscriberLoader,
-    VadFactory, VoiceActivityDetector,
+    ApiPipelineOptions, CaptionEngine, CorrectionEngine, FileBackend, LocalVadOptions, LocalVadPipeline, SegmentTranscriber,
+    SegmentedApiPipeline, SpeakerConfig, SpeakerEmbedder, SpeechError, SpeechOptions, SpeechOptionsProvider,
+    SpeechRecognizerPrewarmer, TranscriberLoader, VadFactory, VoiceActivityDetector,
 };
 use kiku_storage::{Exporter, SessionRecorder, StorageOptions, TranscriptStore};
 use std::collections::BTreeMap;
@@ -129,7 +128,8 @@ pub struct AppState {
     sherpa: Arc<SherpaSlot>,
     loader: TranscriberLoader,
     prewarmer: Arc<SpeechRecognizerPrewarmer>,
-    progressive: ProgressiveCaptionOptions,
+    /// Local-mode partial re-decode interval (`Speech.PartialIntervalMs`).
+    partial_interval: Duration,
     vad: VadParams,
     speaker_threshold: f32,
     max_speakers: usize,
@@ -167,25 +167,8 @@ impl AppState {
         let model_dir = model_directory(base, config.speech.model_directory.as_deref());
         let sherpa = Arc::new(SherpaSlot::new(sherpa_runtime_dir(base)));
         let loader = ctc_loader(sherpa.clone(), model_dir.clone());
-        let factory: RecognizerFactory = {
-            let loader = loader.clone();
-            Arc::new(move |_| Box::new(LocalCtcRecognizer::new(loader.clone())))
-        };
-        let prewarmer = Arc::new(SpeechRecognizerPrewarmer::new(factory));
-
-        let mut progressive = ProgressiveCaptionOptions {
-            partial_interval_ms: config.speech.partial_interval_ms.max(1) as u64,
-            silence_final_ms: config.speech.silence_final_ms.max(1) as u64,
-            stable_repeat_count: config.speech.stable_repeat_count.max(1) as u32,
-            max_sentence_seconds: config.speech.max_sentence_seconds,
-            max_wait_seconds: config.speech.max_wait_seconds,
-            max_lines: config.subtitle.max_lines.clamp(1, 5) as u32,
-            ..ProgressiveCaptionOptions::default()
-        };
-        if let Err(e) = progressive.validate() {
-            tracing::warn!(error = %e, "subtitle timing fell back to defaults");
-            progressive = ProgressiveCaptionOptions::default();
-        }
+        let prewarmer = Arc::new(SpeechRecognizerPrewarmer::new(loader.clone()));
+        let partial_interval = Duration::from_millis(config.speech.partial_interval_ms.clamp(200, 5_000) as u64);
 
         let output = settings.output_directory.clone().unwrap_or_else(|| config.storage.output_directory.clone());
         let storage_options = StorageOptions {
@@ -279,7 +262,7 @@ impl AppState {
             sherpa,
             loader,
             prewarmer,
-            progressive,
+            partial_interval,
             vad: VadParams {
                 threshold: config.speech.vad_threshold,
                 min_silence_ms: config.speech.vad_min_silence_ms.max(1) as u32,
@@ -367,7 +350,7 @@ impl AppState {
         let speakers = self.speakers_for(&settings).await;
         let provider = self.provider_for(&settings);
         match settings.caption_mode {
-            CaptionMode::LocalCtc => Ok(CaptionEngine::Local(self.local_pipeline(provider, speakers))),
+            CaptionMode::LocalCtc => Ok(CaptionEngine::Local(self.local_pipeline(provider, speakers)?)),
             CaptionMode::LlmApi => {
                 let vad = self.vad_factory()?;
                 Ok(CaptionEngine::Api(self.api_pipeline(&settings, provider, speakers, vad)))
@@ -380,7 +363,10 @@ impl AppState {
         let settings = self.settings();
         let mut ids = Vec::new();
         match settings.caption_mode {
-            CaptionMode::LocalCtc => ids.push(settings.local_asr_model),
+            CaptionMode::LocalCtc => {
+                ids.push(settings.local_asr_model);
+                ids.push(SILERO_VAD.to_string());
+            }
             CaptionMode::LlmApi => ids.push(SILERO_VAD.to_string()),
         }
         if settings.speaker_labels {
@@ -477,13 +463,16 @@ impl AppState {
         .with_dictionaries(self.dictionaries.clone())
     }
 
-    fn local_pipeline(&self, provider: SpeechOptionsProvider, speakers: Option<SpeakerConfig>) -> RealtimeCaptionPipeline {
-        let mut pipeline = RealtimeCaptionPipeline::new(self.prewarmer.factory().clone(), self.progressive.clone(), provider)
-            .with_prewarmer(self.prewarmer.clone());
+    fn local_pipeline(&self, provider: SpeechOptionsProvider, speakers: Option<SpeakerConfig>) -> Result<LocalVadPipeline, String> {
+        let vad = self.vad_factory()?;
+        let mut pipeline = LocalVadPipeline::from_prewarmer(self.prewarmer.clone(), vad, provider).with_options(LocalVadOptions {
+            partial_interval: self.partial_interval,
+            ..LocalVadOptions::default()
+        });
         if let Some(speakers) = speakers {
             pipeline = pipeline.with_speakers(speakers);
         }
-        pipeline
+        Ok(pipeline)
     }
 
     fn api_pipeline(

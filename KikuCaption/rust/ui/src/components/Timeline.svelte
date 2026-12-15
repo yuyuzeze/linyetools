@@ -8,10 +8,11 @@
   let {
     entries,
     partial = "",
+    partialActive = false,
     partialSpeaker = null,
     showTranslation = true,
     live = false,
-  }: { entries: Entry[]; partial?: string; partialSpeaker?: string | null; showTranslation?: boolean; live?: boolean } = $props();
+  }: { entries: Entry[]; partial?: string; partialActive?: boolean; partialSpeaker?: string | null; showTranslation?: boolean; live?: boolean } = $props();
 
   let scroller: HTMLDivElement | undefined = $state();
   let atBottom = $state(true);
@@ -46,13 +47,14 @@
   // The partial line grows in place; keep it visible while following.
   $effect(() => {
     partial;
+    partialActive;
     if (atBottom) toBottom();
   });
 </script>
 
 <div class="timeline">
   <div class="scroller" bind:this={scroller} {onscroll}>
-    {#if entries.length === 0 && !partial}
+    {#if entries.length === 0 && !partialActive}
       <div class="empty">
         <h3>{t("Timeline.EmptyTitle")}</h3>
         {#if !live}<p class="muted">{t("Timeline.EmptyHint")}</p>{/if}
@@ -75,11 +77,15 @@
         </div>
       </article>
     {/each}
-    {#if partial}
+    {#if partialActive}
       <article class="line partial">
         <time class="mono faint">…</time>
         <div class="text">
-          <p class="original"><SpeakerBadge speaker={partialSpeaker} /><span class="label">{t("Timeline.Recognizing")}</span>{partial}</p>
+          {#if partial}
+            <p class="original"><SpeakerBadge speaker={partialSpeaker} /><span class="label">{t("Timeline.Recognizing")}</span>{partial}</p>
+          {:else}
+            <p class="original activity">{t("Timeline.Transcribing")}</p>
+          {/if}
         </div>
       </article>
     {/if}
@@ -142,6 +148,10 @@
   }
   .partial .original {
     color: var(--muted);
+  }
+  .activity {
+    color: var(--faint);
+    font-style: italic;
   }
   .label {
     font-size: 12px;

@@ -1,7 +1,7 @@
 //! Online speaker labelling: a local voiceprint per finished utterance, clustered by cosine
 //! similarity into "S1", "S2", ... Embeddings live only in memory for one meeting / file.
 
-use crate::engines::{i16_to_f32, SpeakerEmbedder};
+use crate::engines::SpeakerEmbedder;
 use crate::SAMPLE_RATE;
 use std::sync::Arc;
 use std::time::Duration;
@@ -112,13 +112,6 @@ impl SpeakerLabeler {
         Self { embedder: config.embedder.clone(), clusterer: SpeakerClusterer::new(config.threshold, config.max_speakers) }
     }
 
-    pub(crate) async fn label_pcm(&mut self, pcm: &[i16]) -> Option<String> {
-        if is_short(pcm.len()) {
-            return self.clusterer.last_label();
-        }
-        self.label_samples(Arc::from(i16_to_f32(pcm))).await
-    }
-
     /// Labels one utterance (16 kHz f32 samples). Embedding failures are logged and yield the
     /// previous label, never an error: speaker labels are best-effort.
     pub(crate) async fn label_samples(&mut self, samples: Arc<[f32]>) -> Option<String> {
@@ -214,11 +207,12 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn short_segments_inherit_and_failures_are_not_fatal() {
         let mut l = SpeakerLabeler::new(&SpeakerConfig::new(Arc::new(SignEmbedder)));
-        assert_eq!(l.label_pcm(&[-100; 8_000]).await, None); // short, nothing yet
-        assert_eq!(l.label_pcm(&[100; 16_000]).await.as_deref(), Some("S1"));
-        assert_eq!(l.label_pcm(&[-100; 16_000]).await.as_deref(), Some("S2"));
-        assert_eq!(l.label_pcm(&[100; 4_000]).await.as_deref(), Some("S2")); // short: previous
-        assert_eq!(l.label_pcm(&[0; 16_000]).await.as_deref(), Some("S2")); // embed error: previous
+        let pcm = |v: i16, n: usize| Arc::<[f32]>::from(crate::i16_to_f32(&vec![v; n]));
+        assert_eq!(l.label_samples(pcm(-100, 8_000)).await, None); // short, nothing yet
+        assert_eq!(l.label_samples(pcm(100, 16_000)).await.as_deref(), Some("S1"));
+        assert_eq!(l.label_samples(pcm(-100, 16_000)).await.as_deref(), Some("S2"));
+        assert_eq!(l.label_samples(pcm(100, 4_000)).await.as_deref(), Some("S2")); // short: previous
+        assert_eq!(l.label_samples(pcm(0, 16_000)).await.as_deref(), Some("S2")); // embed error: previous
         assert_eq!(l.label_blocking(&[0.5; 16_000]).as_deref(), Some("S1"));
     }
 }

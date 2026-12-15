@@ -12,8 +12,8 @@
 | `WebView2Loader.dll`（必需，与 exe 同目录） | 0.15 MB |
 | `tools/sherpa-onnx`（`sherpa-onnx-c-api.dll` 5.0 MB + `onnxruntime.dll` 17.0 MB，2026-12-14 实测） | 22.0 MB |
 | `tools/ffmpeg`（ffmpeg + ffprobe，GPL） | 19.20 MB |
-| **发布目录合计** | 2026-12-12 含 kiku-worker 时为 35.6 MB。换成 `tools/sherpa-onnx` 后待重新打包填写 |
-| **zip** | 2026-12-12 为 14.08 MB。待重新打包填写 |
+| **发布目录合计** | 2026-12-12 的 35.6 MB 是换成 sherpa-onnx 运行库之前的数字。加上表中 22.0 MB 运行库后的合计，待重新打包填写 |
+| **zip** | 2026-12-12 为 14.08 MB（同样是更换运行库之前）。待重新打包填写 |
 
 - 包含：`KikuCaption.exe`、`WebView2Loader.dll`、`edition.txt`、`tools/`、`README.md`、`docs/UserGuide.md`、`docs/Delivery.md`、
   `THIRD_PARTY_NOTICES.md`、`licenses/`。

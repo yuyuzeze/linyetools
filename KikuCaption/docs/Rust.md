@@ -8,7 +8,7 @@ KikuCaption 由 Rust（Tauri 2）后端与 Svelte 5 前端组成，源码位于 
 |---|---|
 | 主程序 | `KikuCaption.exe` 约 11 MB + `WebView2Loader.dll` |
 | sherpa-onnx 运行库 `tools/sherpa-onnx` | 22.0 MB（`sherpa-onnx-c-api.dll` 5.0 MB + `onnxruntime.dll` 17.0 MB，2026-12-14） |
-| 发布包（2026-12-12，当时含 kiku-worker） | 文件夹 35.6 MB / zip 14.1 MB。换成 `tools/sherpa-onnx` 后的目录与 zip 待重新打包后填写 |
+| 发布包 | 2026-12-12 的目录 35.6 MB / zip 14.1 MB 是换成 sherpa-onnx 运行库之前的数字。当前包含 `tools/sherpa-onnx`（22.0 MB），重新打包后的合计待填写 |
 | 主进程内存（空闲、未加载模型） | 约 30–40 MB（另有系统共享的 WebView2 进程） |
 
 ## 1. 功能范围
@@ -59,7 +59,7 @@ rust/
 │  ├─ kiku-storage         # SQLite、导出（txt/srt/json）、崩溃恢复、安全删除、会话记录器
 │  ├─ kiku-audio           # WASAPI 采集（回环/麦克风）、混音分发、电平表、WAV 读写
 │  ├─ kiku-recording       # FFmpeg 录屏，音频经私有命名管道送入
-│  ├─ kiku-speech          # 两种字幕模式、字幕稳定、说话人聚类、文件转写、会后校正
+│  ├─ kiku-speech          # 两种字幕模式（本地 VAD+CTC、分段 API）、说话人聚类、文件转写、会后校正
 │  ├─ kiku-sherpa          # sherpa-onnx C API（运行时加载）：CTC、Silero VAD、说话人嵌入
 │  ├─ kiku-ai              # OpenAI 兼容 API：翻译队列、会议要点、分段转写
 │  ├─ kiku-components      # 环境检查、sherpa 模型目录与下载
@@ -96,12 +96,16 @@ FFmpeg 以无控制台窗口方式启动（`CREATE_NO_WINDOW`）。sherpa-onnx �
 ```text
 WASAPI 回环 + 麦克风 ─► 混音器（16 kHz mono i16，按时钟出帧）─┬─► FFmpeg 命名管道 ─► meeting.mp4
                                                              └─► 字幕管线
-                                                                   ├─ 本地 CTC：当前句周期性整段重识别 → 稳定前缀 → final
-                                                                   └─ LLM API：Silero VAD 切段 → 每段一次请求 → 按段顺序出 final
+                                                                   ├─ 本地 CTC：Silero VAD 切段 → 段未结束时约每 1 秒重识别一次（partial）
+                                                                   │            → 段关闭后整段再识别一次（final，按段顺序）
+                                                                   └─ LLM API：同一套 VAD 切段 → 每段一次请求 → 按段顺序出 final
+                                                                      （空 partial 只表示“正在识别”，没有文本）
                                                                  可选：本机声纹聚类 → S1、S2…（只在内存中）
 final 字幕 ─► SQLite + 导出（防抖）─► 事件 caption ─► 前端
           └─► 翻译队列（开启时）─► 事件 translation ─► 前端时间线 / 浮窗
 ```
+
+本地模式的 final 只来自已经闭合的 VAD 段，每段解码一次，按段顺序送出。段还开着时，大约每 `PartialIntervalMs`（默认 1 秒）用这段开头到当前的最新音频重解码一次作为 partial；上一次 partial 还在跑就跳过，下一次用更新后的音频。段已经闭合之后，针对它的 partial 不再送出。停止时先把 VAD 里尚未闭合的语音刷成一段，再在有限时间内等已经开始的 final。
 
 会议结束：停止识别 → 停止混音 → 结束录屏 → 完成会话与导出 → 若开始时启用了自动校正且有录屏，后台开始校正。
 
@@ -160,8 +164,9 @@ cd rust/ui && npm run check      # svelte-check（TypeScript + Svelte）
 `KIKU_REAL_FFMPEG=1`、`KIKU_SHERPA_REAL=1`（需要 `tools/sherpa-onnx` 与 `asr-bench` 里的模型；
 `kiku-cli` 会转写 `136_5min.wav` 的前 30 秒）。
 
-2026-12-12 实测（当时仍含 whisper 相关 crate）：工作区 145 个测试全部通过。那些 crate 已经从产品中移除，
-数字只作当时的记录。本次 `kiku-cli` 的测试与 clippy 结果见 [Verification.md](Verification.md)。
+更早的工作区测试记录（识别实现已换成进程内 sherpa-onnx）见 [Verification.md](Verification.md)。
+`KIKU_SHERPA_REAL=1` 时，`kiku-app` 会把整段 `136_5min.wav`（100 ms 一块）送进本地 VAD 管线，写出带 `model` 与 `hypothesis` 的 JSON，再用 `asr-bench/common/score.py` 对 `reference_5min.txt` 打 CER。
+2026-12-15 实测：CER **15.58%**（CER-kana 13.05%，23 段 final，S1/S2），墙钟 16.1 s / 音频 300 s（RTF ≈ 0.054）。快于实时送入时，段在 1 秒 partial 间隔之前就关闭，partial 可以为 0。数字见 [Verification.md](Verification.md)。
 
 ## 8. 发布
 
@@ -178,7 +183,7 @@ cd rust/ui && npm run check      # svelte-check（TypeScript + Svelte）
 ## 9. 已知限制与待办
 
 - **本地模型目前是日语 Parakeet CTC**。中文或英文实时字幕请用 LLM API 模式，或等目录里增加对应的 CTC 模型。
-- **Parakeet CTC 导出在约 25 秒以上的缓冲区上会变差**。VAD 最长约 15 秒，渐进管线单句最长 12 秒，正常字幕不会喂到这个长度。
+- **Parakeet CTC 导出在约 25 秒以上的缓冲区上会变差**。实时与文件转写都按 Silero VAD 切段（`VadMaxSpeechSeconds` 默认 15 秒），不会把整段会议一次送进模型。本地模式预检因此也要求 VAD 模型。`Speech.PartialIntervalMs`（默认 1000）是未结束语音段的重识别间隔；`SilenceFinalMs`、`StableRepeatCount`、`MaxSentenceSeconds`、`MaxWaitSeconds` 仍能从旧的 `appsettings.json` 读入，但不再影响管线。
 - **WAV 识别没有文件选择对话框**：音频页可输入路径、把文件拖进窗口或使用刚录的 WAV（未引入 dialog 插件以控制体积）。
 - **窗口位置不保存**：只保存时间线宽度。
 

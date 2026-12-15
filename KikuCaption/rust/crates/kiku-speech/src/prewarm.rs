@@ -1,35 +1,27 @@
-//! Keeps at most one initialized recognizer warm, handed over to the next meeting whose options
-//! are equivalent.
+//! Keeps at most one local CTC model warm, handed to the next meeting whose options match.
 
-use crate::{SpeechError, SpeechOptions, SpeechRecognizer};
+use crate::engines::OfflineTranscriber;
+use crate::local::TranscriberLoader;
+use crate::{SpeechError, SpeechOptions};
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
-/// Creates the (uninitialized) recognizer for a set of options, e.g. a [`crate::LocalCtcRecognizer`].
-pub type RecognizerFactory = Arc<dyn Fn(&SpeechOptions) -> Box<dyn SpeechRecognizer> + Send + Sync>;
-
 pub struct SpeechRecognizerPrewarmer {
-    factory: RecognizerFactory,
-    cached: Mutex<Option<(Box<dyn SpeechRecognizer>, SpeechOptions)>>,
+    loader: TranscriberLoader,
+    cached: Mutex<Option<(Arc<dyn OfflineTranscriber>, SpeechOptions)>>,
 }
 
 impl SpeechRecognizerPrewarmer {
-    pub fn new(factory: RecognizerFactory) -> Self {
-        Self { factory, cached: Mutex::new(None) }
+    pub fn new(loader: TranscriberLoader) -> Self {
+        Self { loader, cached: Mutex::new(None) }
     }
 
-    pub fn factory(&self) -> &RecognizerFactory {
-        &self.factory
-    }
-
-    async fn create(&self, options: &SpeechOptions) -> Result<Box<dyn SpeechRecognizer>, SpeechError> {
-        let mut r = (self.factory)(options);
-        match r.initialize(options).await {
-            Ok(()) => Ok(r),
-            Err(e) => {
-                r.shutdown().await;
-                Err(e)
-            }
+    async fn load(&self, options: &SpeechOptions) -> Result<Arc<dyn OfflineTranscriber>, SpeechError> {
+        let loader = self.loader.clone();
+        let options = options.clone();
+        match tokio::task::spawn_blocking(move || loader(&options)).await {
+            Ok(result) => result,
+            Err(e) => Err(SpeechError::new("internal", format!("model load task failed: {e}"))),
         }
     }
 
@@ -38,26 +30,24 @@ impl SpeechRecognizerPrewarmer {
         if cached.as_ref().is_some_and(|(_, o)| o.equivalent(options)) {
             return Ok(());
         }
-        if let Some((mut old, _)) = cached.take() {
-            old.shutdown().await;
-        }
-        let r = self.create(options).await?;
-        tracing::info!(language = %options.language, "speech recognizer prewarmed");
-        *cached = Some((r, options.clone()));
+        // Drop the previous model before loading, so two copies are not resident together.
+        *cached = None;
+        let model = self.load(options).await?;
+        tracing::info!(language = %options.language, "local speech model prewarmed");
+        *cached = Some((model, options.clone()));
         Ok(())
     }
 
-    /// The warm recognizer when its options match, otherwise a freshly initialized one.
-    pub async fn acquire(&self, options: &SpeechOptions) -> Result<Box<dyn SpeechRecognizer>, SpeechError> {
+    /// The warm model when its options match, otherwise a freshly loaded one.
+    pub async fn acquire(&self, options: &SpeechOptions) -> Result<Arc<dyn OfflineTranscriber>, SpeechError> {
         let mut cached = self.cached.lock().await;
-        if let Some((r, o)) = cached.take() {
-            if o.equivalent(options) {
-                return Ok(r);
-            }
-            let mut r = r;
-            r.shutdown().await;
+        if let Some((model, cached_options)) = cached.take()
+            && cached_options.equivalent(options)
+        {
+            return Ok(model);
         }
-        self.create(options).await
+        drop(cached);
+        self.load(options).await
     }
 
     pub async fn is_warm(&self) -> bool {
@@ -65,59 +55,65 @@ impl SpeechRecognizerPrewarmer {
     }
 
     pub async fn clear(&self) {
-        if let Some((mut r, _)) = self.cached.lock().await.take() {
-            r.shutdown().await;
-        }
+        *self.cached.lock().await = None;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use async_trait::async_trait;
-    use kiku_core::TranscriptUpdate;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    struct Fake(Arc<AtomicUsize>);
+    struct Counted {
+        shut: Arc<AtomicUsize>,
+    }
 
-    #[async_trait]
-    impl SpeechRecognizer for Fake {
-        async fn initialize(&mut self, o: &SpeechOptions) -> Result<(), SpeechError> {
-            if o.local_model == "bad" { Err(SpeechError::new("model_not_found", "x")) } else { Ok(()) }
+    impl Drop for Counted {
+        fn drop(&mut self) {
+            self.shut.fetch_add(1, Ordering::SeqCst);
         }
-        async fn recognize(&mut self, _: &[i16]) -> Result<Vec<TranscriptUpdate>, SpeechError> {
-            Ok(Vec::new())
-        }
-        async fn shutdown(&mut self) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+    }
+
+    impl OfflineTranscriber for Counted {
+        fn transcribe(&self, _: &[f32]) -> Result<String, SpeechError> {
+            Ok(String::new())
         }
     }
 
     #[tokio::test]
-    async fn hands_over_only_equivalent_recognizers() {
+    async fn hands_over_only_equivalent_models() {
         let created = Arc::new(AtomicUsize::new(0));
         let shut = Arc::new(AtomicUsize::new(0));
         let (c, s) = (created.clone(), shut.clone());
-        let p = SpeechRecognizerPrewarmer::new(Arc::new(move |_| {
+        let loader: TranscriberLoader = Arc::new(move |o| {
             c.fetch_add(1, Ordering::SeqCst);
-            Box::new(Fake(s.clone()))
-        }));
+            if o.local_model == "bad" {
+                Err(SpeechError::new("model_not_found", "x"))
+            } else {
+                Ok(Arc::new(Counted { shut: s.clone() }) as Arc<dyn OfflineTranscriber>)
+            }
+        });
+        let p = SpeechRecognizerPrewarmer::new(loader);
         let ja = SpeechOptions::default();
         p.prewarm(&ja).await.unwrap();
         p.prewarm(&ja).await.unwrap();
         assert_eq!(created.load(Ordering::SeqCst), 1);
-        let _r = p.acquire(&ja).await.unwrap();
+        let held = p.acquire(&ja).await.unwrap();
         assert_eq!(created.load(Ordering::SeqCst), 1);
         assert!(!p.is_warm().await);
 
         p.prewarm(&ja).await.unwrap();
         let zh = SpeechOptions { language: "zh".into(), ..ja.clone() };
-        let _r = p.acquire(&zh).await.unwrap();
-        assert_eq!((created.load(Ordering::SeqCst), shut.load(Ordering::SeqCst)), (3, 1));
+        let held_zh = p.acquire(&zh).await.unwrap();
+        // The cached Japanese model did not match and was dropped; Chinese was loaded fresh.
+        assert_eq!(created.load(Ordering::SeqCst), 3);
+        assert_eq!(shut.load(Ordering::SeqCst), 1);
 
         let bad = SpeechOptions { local_model: "bad".into(), ..ja };
         assert_eq!(p.prewarm(&bad).await.unwrap_err().code, "model_not_found");
-        assert_eq!(shut.load(Ordering::SeqCst), 2);
         assert!(!p.is_warm().await);
+        drop(held);
+        drop(held_zh);
+        assert_eq!(shut.load(Ordering::SeqCst), 3);
     }
 }

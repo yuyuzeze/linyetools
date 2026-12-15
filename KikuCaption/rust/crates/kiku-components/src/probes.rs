@@ -237,7 +237,7 @@ fn speech_checks(facts: &EnvironmentFacts) -> Vec<DependencyCheck> {
         None => skipped(DependencyKind::LocalAsrModel, "LocalAsrModel"),
     });
     let vad = ModelCatalog::find(SILERO_VAD).expect("the catalog has the VAD");
-    checks.push(model_check(DependencyKind::VadModel, &catalog, &vad, speech && !local, true, "EnvMsg.Vad"));
+    checks.push(model_check(DependencyKind::VadModel, &catalog, &vad, speech, true, "EnvMsg.Vad"));
     checks.push(if speech && !local {
         DependencyCheck {
             status: if facts.asr_api_ready { EnvironmentCheckStatus::Ok } else { EnvironmentCheckStatus::Missing },
@@ -430,14 +430,15 @@ mod tests {
     }
 
     #[test]
-    fn local_mode_requires_runtime_and_model_and_warns_for_the_speaker_model() {
+    fn local_mode_requires_runtime_model_and_vad_and_warns_for_the_speaker_model() {
         let dir = tempfile::tempdir().unwrap();
         let checks = check_environment(&facts(dir.path()), false);
         let runtime = find(&checks, DependencyKind::SherpaRuntime);
         assert_eq!(runtime.status, EnvironmentCheckStatus::Missing);
         assert!(runtime.is_required);
         assert_eq!(find(&checks, DependencyKind::LocalAsrModel).message_code.as_deref(), Some("EnvMsg.LocalModel.Missing"));
-        assert!(find(&checks, DependencyKind::VadModel).skipped);
+        let vad = find(&checks, DependencyKind::VadModel);
+        assert_eq!((vad.status, vad.is_required, vad.skipped), (EnvironmentCheckStatus::Missing, true, false));
         assert!(find(&checks, DependencyKind::AsrApi).skipped);
         let speaker = find(&checks, DependencyKind::SpeakerModel);
         assert_eq!((speaker.status, speaker.is_required), (EnvironmentCheckStatus::Warning, false));

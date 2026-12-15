@@ -1,42 +1,37 @@
-//! The realtime caption pipeline (port of `RealtimeCaptionPipeline`):
-//! audio -> complete-utterance buffer -> periodic full re-transcription -> stabilizer and
-//! finalizer -> partial/final events.
+//! Local realtime captions: Silero VAD segments, one CTC decode per closed segment, and a live
+//! partial of the segment that is still open.
 //!
-//! Every cycle sends the WHOLE current utterance to the recognizer. Buffer samples are removed only
-//! in exactly the length of a snapshot that was just decided on, so audio that arrived while an
-//! inference was running is never dropped and carries over into the next utterance.
+//! The previous progressive pipeline re-decoded a growing RMS utterance and kept only the
+//! stabilizer's agreed prefix. CTC hypotheses of a lengthening buffer often rewrite the
+//! beginning, so that prefix collapsed to a short fragment; finalizing then deleted the whole
+//! snapshot, and the rest of the speech was never decoded. VAD segments stay inside the range
+//! the CTC export handles (the detector's max speech length) and each one is decoded exactly once
+//! for the final.
 //!
-//! One recognition runs at a time and is never cancelled midway (a blocking model call cannot be
-//! interrupted). Stop therefore waits for the in-flight cycle, then runs one bounded final pass
-//! over whatever is still buffered.
-//!
-//! This is the local mode ([`crate::LocalCtcRecognizer`]). With a [`SpeakerConfig`], every
-//! finalized utterance is embedded and labelled ("S1", ...); all finals cut from one utterance
-//! share its label.
+//! Partials: the detector only yields a segment after it closes, so this pipeline keeps a short
+//! ring of recent audio and, while [`VoiceActivityDetector::is_speech`] is true, re-decodes from
+//! the speech onset (plus a small preroll) every [`LocalVadOptions::partial_interval`]. A partial
+//! that is still running is not queued — the next one decodes the latest audio. A partial whose
+//! segment has already closed is dropped. The final text always comes from the closed segment.
 
+use crate::engines::{i16_to_f32, OfflineTranscriber, SpeechSegment, VadFactory, VoiceActivityDetector};
 use crate::options::SpeechOptionsProvider;
-use crate::prewarm::{RecognizerFactory, SpeechRecognizerPrewarmer};
+use crate::prewarm::SpeechRecognizerPrewarmer;
 use crate::speaker::{SpeakerConfig, SpeakerLabeler};
-use crate::stabilization::{
-    caption_text, evaluate, FinalizeReason, FinalizerSignals, ProgressiveCaptionOptions, ShortFragmentGate,
-    TranscriptStabilizer,
-};
-use crate::{final_text, SpeechError, SpeechRecognizer, SAMPLE_RATE};
-use kiku_core::{TranscriptSegment, TranscriptUpdate, TranscriptUpdateKind};
+use crate::{SpeechError, SAMPLE_RATE};
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
-use tokio::task::JoinHandle;
+use tokio::task::{JoinError, JoinSet};
 use tokio_util::sync::CancellationToken;
-use uuid::Uuid;
 
-const SAMPLES_PER_SECOND: usize = SAMPLE_RATE as usize;
-/// Sub-100 ms leftovers (below one phoneme) are not worth a recognition pass.
-const MIN_SNAPSHOT_SAMPLES: usize = SAMPLES_PER_SECOND / 10;
-/// ~10 ms windows (the capture chunk granularity) for the loud-audio scan.
-const LOUD_WINDOW_SAMPLES: usize = 160;
-/// Bound for the one final recognition pass at stop.
-const STOP_FLUSH_TIMEOUT: Duration = Duration::from_secs(5);
+/// Samples kept so a partial can see the start of the current speech (VAD max is 15 s).
+const RING_SECONDS: u64 = 20;
+/// Included before the `is_speech` edge. The closed segment, not this window, is the final.
+const PREROLL: Duration = Duration::from_millis(500);
+/// Shorter open windows are not worth a partial decode.
+const MIN_PARTIAL: Duration = Duration::from_millis(200);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CaptionPipelineState {
@@ -47,23 +42,35 @@ pub enum CaptionPipelineState {
     Faulted,
 }
 
+/// Why a caption was closed. Local mode uses `Silence` for a VAD segment and `FlushRequested`
+/// for the segment still open at stop. The other variants remain so older callers keep compiling.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub enum FinalizeReason {
+    None,
+    Silence,
+    PunctuationStable,
+    MaxSentenceLength,
+    MaxWait,
+    FlushRequested,
+}
+
 /// Events for the UI. Caption text never reaches the logs; only counts and codes do.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CaptionEvent {
     State(CaptionPipelineState),
-    /// Local mode: the live hypothesis. API mode: always both empty, meaning "speech detected /
-    /// a segment is being transcribed" (an activity indicator, no text).
+    /// Local mode: `partial_text` is the latest hypothesis of the open segment and `stable_text`
+    /// is empty. API mode: both empty, meaning "someone is speaking / a segment is being
+    /// transcribed" (an activity indicator, no text).
     Partial { partial_text: String, stable_text: String },
     /// A finished caption. `speaker` is "S1", "S2", ... when speaker labels are enabled.
     Final { text: String, start: Duration, end: Duration, reason: FinalizeReason, speaker: Option<String> },
-    /// API mode, non-fatal: one segment could not be transcribed (after the transcriber's own
-    /// retries) and was dropped; captioning continues. Emitted in segment order.
+    /// One segment could not be transcribed and was dropped; captioning continues. Emitted in
+    /// segment order.
     SegmentFailed { start: Duration, end: Duration, code: String, message: String },
     Faulted { message: String },
 }
 
-/// Performance and back-pressure metrics. The audio-accounting fields are filled in from the
-/// buffer by [`CaptionSession::metrics`].
+/// Performance and back-pressure metrics.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct CaptionMetrics {
     pub partial_count: u64,
@@ -72,82 +79,62 @@ pub struct CaptionMetrics {
     pub last_inference_ms: u64,
     pub partial_latency_ms: u64,
     pub final_latency_ms: u64,
+    /// Sum of [`Self::final_latency_ms`] over every emitted final (mean = sum / `final_count`).
+    pub final_latency_total_ms: u64,
     pub queue_depth_ms: u64,
+    /// Partials skipped because the previous partial decode was still running.
     pub skipped_cycles: u64,
     pub audio_received_seconds: f64,
     pub audio_finalized_seconds: f64,
     pub audio_discarded_seconds: f64,
     pub pending_audio_seconds: f64,
     pub empty_candidate_count: u64,
-    /// API mode: segments dropped after a failed request.
+    /// Segments dropped after a failed decode or request.
     pub failed_segment_count: u64,
 }
 
-/// Complete-utterance buffer, guarded by one lock. Everything accumulated since the previous
-/// final boundary; only ever shrunk by [`CaptionWorker::remove_finalized_prefix`].
-struct Buffer {
-    utterance: Vec<i16>,
-    /// Start of the utterance on the audio timeline.
-    utterance_start: Duration,
-    /// Wall-clock start of the utterance, for the max-wait rule.
-    wall_start: Instant,
-    silence_ms: u64,
-    /// True once any ingested chunk of the CURRENT utterance was above the silence threshold.
-    loud: bool,
-    /// Samples ever ingested; also the audio timeline position of the next sample.
-    received_samples: u64,
-    finalized_samples: u64,
-    discarded_samples: u64,
-    ended: bool,
-    faulted: Option<String>,
+/// How often to re-decode the open segment, and how long stop waits for a final already running.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LocalVadOptions {
+    pub partial_interval: Duration,
+    pub stop_timeout: Duration,
 }
 
-struct Shared {
-    buffer: Mutex<Buffer>,
-    metrics: Mutex<CaptionMetrics>,
-}
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
-fn samples_to_duration(samples: u64) -> Duration {
-    Duration::from_micros(samples * 1_000_000 / SAMPLE_RATE as u64)
-}
-
-fn rms(samples: &[i16]) -> f64 {
-    if samples.is_empty() {
-        return 0.0;
+impl Default for LocalVadOptions {
+    fn default() -> Self {
+        Self { partial_interval: Duration::from_secs(1), stop_timeout: Duration::from_secs(60) }
     }
-    let sum: f64 = samples
-        .iter()
-        .map(|&s| {
-            let v = f64::from(s) / 32768.0;
-            v * v
-        })
-        .sum();
-    (sum / samples.len() as f64).sqrt()
 }
 
-/// True if any ~10 ms window reaches the threshold. Short windows keep a brief loud moment from
-/// being diluted by the quiet audio around it.
-fn has_loud_audio(samples: &[i16], threshold: f64) -> bool {
-    samples.chunks(LOUD_WINDOW_SAMPLES).any(|w| rms(w) >= threshold)
-}
-
-/// Builds the captioning tasks for one meeting. Cheap to clone; each `start` call is one session.
 #[derive(Clone)]
-pub struct RealtimeCaptionPipeline {
-    provider: SpeechOptionsProvider,
-    options: ProgressiveCaptionOptions,
-    factory: RecognizerFactory,
-    prewarmer: Option<Arc<SpeechRecognizerPrewarmer>>,
-    speakers: Option<SpeakerConfig>,
+enum ModelSource {
+    Ready(Arc<dyn OfflineTranscriber>),
+    Prewarmed { prewarmer: Arc<SpeechRecognizerPrewarmer>, provider: SpeechOptionsProvider },
 }
 
-impl RealtimeCaptionPipeline {
-    pub fn new(factory: RecognizerFactory, options: ProgressiveCaptionOptions, provider: SpeechOptionsProvider) -> Self {
-        Self { provider, options, factory, prewarmer: None, speakers: None }
+/// Builds one local-mode meeting. Cheap to clone; each [`LocalVadPipeline::start`] is one session.
+#[derive(Clone)]
+pub struct LocalVadPipeline {
+    source: ModelSource,
+    vad: VadFactory,
+    speakers: Option<SpeakerConfig>,
+    options: LocalVadOptions,
+}
+
+impl LocalVadPipeline {
+    /// A pipeline over an already loaded CTC model.
+    pub fn new(transcriber: Arc<dyn OfflineTranscriber>, vad: VadFactory) -> Self {
+        Self { source: ModelSource::Ready(transcriber), vad, speakers: None, options: LocalVadOptions::default() }
+    }
+
+    /// Loads the model from the prewarmer (or its loader) when the session starts.
+    pub fn from_prewarmer(prewarmer: Arc<SpeechRecognizerPrewarmer>, vad: VadFactory, provider: SpeechOptionsProvider) -> Self {
+        Self {
+            source: ModelSource::Prewarmed { prewarmer, provider },
+            vad,
+            speakers: None,
+            options: LocalVadOptions::default(),
+        }
     }
 
     /// Labels every final with a speaker ("S1", ...). Without it `speaker` is always `None`.
@@ -156,14 +143,13 @@ impl RealtimeCaptionPipeline {
         self
     }
 
-    /// Takes the recognizer from the prewarmer (already loaded) instead of creating one.
-    pub fn with_prewarmer(mut self, prewarmer: Arc<SpeechRecognizerPrewarmer>) -> Self {
-        self.prewarmer = Some(prewarmer);
+    pub fn with_options(mut self, options: LocalVadOptions) -> Self {
+        self.options = options;
         self
     }
 
-    /// Acquires and initializes the recognizer for `language`, then starts captioning `audio`
-    /// (16 kHz mono i16 chunks). A failed model load is returned here; nothing is spawned.
+    /// Creates the VAD and resolves the model, then captions `audio` (16 kHz mono i16 chunks).
+    /// A VAD or model failure is returned here; nothing is spawned.
     pub async fn start<E>(
         &self,
         audio: mpsc::Receiver<Result<Arc<[i16]>, E>>,
@@ -173,233 +159,438 @@ impl RealtimeCaptionPipeline {
     where
         E: std::fmt::Display + Send + 'static,
     {
-        self.options.validate().map_err(|e| SpeechError::new("invalid_options", e))?;
         let _ = events.send(CaptionEvent::State(CaptionPipelineState::Starting));
-
-        // Full config plus ONLY this language's prompt and hotwords.
-        let speech_options = self.provider.for_language(language);
-        let recognizer: Box<dyn SpeechRecognizer> = match &self.prewarmer {
-            Some(prewarmer) => match prewarmer.acquire(&speech_options).await {
-                Ok(r) => r,
-                Err(e) => {
-                    let _ = events.send(CaptionEvent::State(CaptionPipelineState::Faulted));
-                    return Err(e);
-                }
-            },
-            None => {
-                let mut r = (self.factory)(&speech_options);
-                if let Err(e) = r.initialize(&speech_options).await {
-                    r.shutdown().await;
-                    let _ = events.send(CaptionEvent::State(CaptionPipelineState::Faulted));
-                    return Err(e);
-                }
-                r
+        let vad = match create_vad(self.vad.clone()).await {
+            Ok(vad) => vad,
+            Err(e) => {
+                let _ = events.send(CaptionEvent::State(CaptionPipelineState::Faulted));
+                return Err(e);
             }
         };
-
-        let session_id = Uuid::new_v4();
-        let shared = Arc::new(Shared {
-            buffer: Mutex::new(Buffer {
-                utterance: Vec::new(),
-                utterance_start: Duration::ZERO,
-                wall_start: Instant::now(),
-                silence_ms: 0,
-                loud: false,
-                received_samples: 0,
-                finalized_samples: 0,
-                discarded_samples: 0,
-                ended: false,
-                faulted: None,
-            }),
-            metrics: Mutex::new(CaptionMetrics::default()),
-        });
+        let model = match self.resolve_model(language).await {
+            Ok(model) => model,
+            Err(e) => {
+                let _ = events.send(CaptionEvent::State(CaptionPipelineState::Faulted));
+                return Err(e);
+            }
+        };
+        let shared = Arc::new(LocalShared::default());
         let cancel = CancellationToken::new();
-        let ingest = tokio::spawn(ingest_loop(
-            audio,
-            shared.clone(),
-            events.clone(),
-            cancel.clone(),
-            self.options.silence_rms_threshold,
-        ));
-        let worker = CaptionWorker {
-            options: self.options.clone(),
-            shared: shared.clone(),
+        let worker = LocalWorker {
+            model,
+            vad,
+            speakers: self.speakers.as_ref().map(SpeakerLabeler::new),
             events,
             cancel: cancel.clone(),
-            stabilizer: TranscriptStabilizer::new(&self.options, session_id, language),
-            gate: ShortFragmentGate::default(),
-            speakers: self.speakers.as_ref().map(SpeakerLabeler::new),
-            session_id,
-            seq: 0,
-            stable_unchanged: 0,
-            last_end: Duration::ZERO,
+            shared: shared.clone(),
+            log: AudioLog::new((RING_SECONDS * u64::from(SAMPLE_RATE)) as usize),
+            fed: 0,
+            open_start: None,
+            partial_gen: 0,
+            partial_dirty: false,
+            partials: JoinSet::new(),
+            queue: VecDeque::new(),
+            finals: JoinSet::new(),
+            flushing: false,
             last_final_end: Duration::ZERO,
-            epoch: Instant::now(),
+            // A zero period makes `Interval` panic. User settings clamp this further (200 ms–5 s).
+            partial_interval: self.options.partial_interval.max(Duration::from_millis(1)),
+            stop_timeout: self.options.stop_timeout,
         };
-        let task = tokio::spawn(worker.run(recognizer, ingest));
+        let task = tokio::spawn(worker.run(audio));
         Ok(CaptionSession { cancel, task, shared })
+    }
+
+    async fn resolve_model(&self, language: &str) -> Result<Arc<dyn OfflineTranscriber>, SpeechError> {
+        match &self.source {
+            ModelSource::Ready(model) => Ok(model.clone()),
+            ModelSource::Prewarmed { prewarmer, provider } => {
+                let options = provider.for_language(language);
+                prewarmer.acquire(&options).await
+            }
+        }
     }
 }
 
-/// A running captioning session. Dropping it without `stop` leaves the tasks running until the
-/// audio source ends, so call `stop` on every path.
+async fn create_vad(factory: VadFactory) -> Result<Box<dyn VoiceActivityDetector>, SpeechError> {
+    match tokio::task::spawn_blocking(move || factory()).await {
+        Ok(result) => result,
+        Err(e) => Err(SpeechError::new("internal", format!("VAD creation failed: {e}"))),
+    }
+}
+
+/// A running local session. Dropping it without [`CaptionSession::stop`] leaves the task running
+/// until the audio source ends.
 pub struct CaptionSession {
     cancel: CancellationToken,
-    task: JoinHandle<()>,
-    shared: Arc<Shared>,
+    task: tokio::task::JoinHandle<()>,
+    shared: Arc<LocalShared>,
 }
 
 impl CaptionSession {
     pub fn metrics(&self) -> CaptionMetrics {
+        let a = lock(&self.shared.audio);
         let mut m = lock(&self.shared.metrics).clone();
-        let b = lock(&self.shared.buffer);
-        let secs = |n: u64| n as f64 / SAMPLES_PER_SECOND as f64;
-        let pending = b.utterance.len() as f64 / SAMPLES_PER_SECOND as f64;
-        m.audio_received_seconds = secs(b.received_samples);
-        m.audio_finalized_seconds = secs(b.finalized_samples);
-        m.audio_discarded_seconds = secs(b.discarded_samples);
-        m.pending_audio_seconds = pending;
-        m.queue_depth_ms = (pending * 1000.0) as u64;
+        let secs = |n: u64| n as f64 / f64::from(SAMPLE_RATE);
+        m.audio_received_seconds = secs(a.received);
+        m.audio_finalized_seconds = secs(a.finalized);
+        m.audio_discarded_seconds = secs(a.discarded);
+        m.pending_audio_seconds = secs(a.outstanding);
+        m.queue_depth_ms = a.outstanding * 1000 / u64::from(SAMPLE_RATE);
         m
     }
 
-    /// True once the session has ended on its own (source ended or fault).
     pub fn is_finished(&self) -> bool {
         self.task.is_finished()
     }
 
-    /// Requests a stop, then waits for the in-flight cycle, the final flush and the worker shutdown.
+    /// Requests a stop, then waits for the VAD flush and (bounded) final decodes.
     pub async fn stop(self) {
         self.cancel.cancel();
         let _ = self.task.await;
     }
 }
 
-/// Reads audio into the shared buffer until the source ends or the session is cancelled.
-async fn ingest_loop<E: std::fmt::Display>(
-    mut audio: mpsc::Receiver<Result<Arc<[i16]>, E>>,
-    shared: Arc<Shared>,
-    events: mpsc::UnboundedSender<CaptionEvent>,
-    cancel: CancellationToken,
-    silence_threshold: f64,
-) {
-    loop {
-        // On stop, audio already queued in the channel is still ingested (recv is polled first),
-        // so the final flush sees everything captured before the stop request.
-        let item = tokio::select! {
-            biased;
-            item = audio.recv() => item,
-            _ = cancel.cancelled() => audio.try_recv().ok(),
-        };
-        match item {
-            None => break,
-            Some(Ok(samples)) => ingest(&shared, &samples, silence_threshold),
-            Some(Err(e)) => {
-                record_fault(&shared, &events, &cancel, e.to_string());
-                break;
-            }
+#[derive(Default)]
+struct AudioCounters {
+    received: u64,
+    finalized: u64,
+    discarded: u64,
+    outstanding: u64,
+}
+
+#[derive(Default)]
+struct LocalShared {
+    metrics: Mutex<CaptionMetrics>,
+    audio: Mutex<AudioCounters>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn samples_of(duration: Duration) -> u64 {
+    (duration.as_secs_f64() * f64::from(SAMPLE_RATE)).round() as u64
+}
+
+/// Recent PCM addressed by absolute sample index (the same clock as the VAD).
+struct AudioLog {
+    origin: u64,
+    samples: Vec<i16>,
+    capacity: usize,
+}
+
+impl AudioLog {
+    fn new(capacity: usize) -> Self {
+        Self { origin: 0, samples: Vec::new(), capacity }
+    }
+
+    fn push(&mut self, chunk: &[i16]) {
+        self.samples.extend_from_slice(chunk);
+        let overflow = self.samples.len().saturating_sub(self.capacity);
+        if overflow > 0 {
+            self.samples.drain(..overflow);
+            self.origin += overflow as u64;
         }
     }
-    // Set last, after every append (the cycle loop reads it before taking its snapshot).
-    lock(&shared.buffer).ended = true;
-}
 
-fn ingest(shared: &Shared, samples: &[i16], silence_threshold: f64) {
-    if samples.is_empty() {
-        return;
-    }
-    let chunk_ms = samples.len() as u64 * 1000 / SAMPLE_RATE as u64;
-    let level = rms(samples);
-    let mut b = lock(&shared.buffer);
-    if b.utterance.is_empty() {
-        b.utterance_start = samples_to_duration(b.received_samples);
-        b.wall_start = Instant::now();
-        b.loud = false;
-    }
-    b.utterance.extend_from_slice(samples);
-    b.received_samples += samples.len() as u64;
-    if level < silence_threshold {
-        b.silence_ms += chunk_ms;
-    } else {
-        b.silence_ms = 0;
-        b.loud = true;
+    fn slice(&self, start: u64, end: u64) -> Vec<i16> {
+        let start = start.max(self.origin);
+        let end = end.min(self.origin + self.samples.len() as u64);
+        if end <= start {
+            return Vec::new();
+        }
+        let a = (start - self.origin) as usize;
+        let b = (end - self.origin) as usize;
+        self.samples[a..b].to_vec()
     }
 }
 
-fn record_fault(
-    shared: &Shared,
-    events: &mpsc::UnboundedSender<CaptionEvent>,
-    cancel: &CancellationToken,
-    message: String,
-) {
-    tracing::error!(%message, "realtime caption pipeline faulted");
-    lock(&shared.buffer).faulted.get_or_insert_with(|| message.clone());
-    let _ = events.send(CaptionEvent::Faulted { message });
-    cancel.cancel();
+struct FinalJob {
+    start: Duration,
+    end: Duration,
+    speaker: Option<String>,
+    flushed: bool,
+    samples: Arc<[f32]>,
+    queued_at: Instant,
 }
 
-/// The cycle loop: one recognition per partial interval over the whole utterance, then stabilize
-/// and finalize. Owns the recognizer and shuts it down on every exit path.
-struct CaptionWorker {
-    options: ProgressiveCaptionOptions,
-    shared: Arc<Shared>,
+struct FinalDone {
+    start: Duration,
+    end: Duration,
+    speaker: Option<String>,
+    flushed: bool,
+    samples: u64,
+    queued_at: Instant,
+    elapsed: Duration,
+    result: Result<String, SpeechError>,
+}
+
+type PartialDone = (u64, Duration, Result<String, SpeechError>);
+
+struct LocalWorker {
+    model: Arc<dyn OfflineTranscriber>,
+    vad: Box<dyn VoiceActivityDetector>,
+    speakers: Option<SpeakerLabeler>,
     events: mpsc::UnboundedSender<CaptionEvent>,
     cancel: CancellationToken,
-    stabilizer: TranscriptStabilizer,
-    gate: ShortFragmentGate,
-    speakers: Option<SpeakerLabeler>,
-    session_id: Uuid,
-    seq: i64,
-    stable_unchanged: u32,
-    last_end: Duration,
+    shared: Arc<LocalShared>,
+    log: AudioLog,
+    fed: u64,
+    /// Absolute index where the open speech is taken to start. `None` while not in speech.
+    open_start: Option<u64>,
+    /// Bumped when the open segment closes, so an in-flight partial of it is discarded.
+    partial_gen: u64,
+    /// A tick arrived while a partial was running; decode the latest audio when it finishes.
+    partial_dirty: bool,
+    partials: JoinSet<PartialDone>,
+    queue: VecDeque<FinalJob>,
+    finals: JoinSet<FinalDone>,
+    flushing: bool,
     last_final_end: Duration,
-    epoch: Instant,
+    partial_interval: Duration,
+    stop_timeout: Duration,
 }
 
-impl CaptionWorker {
-    async fn run(mut self, mut recognizer: Box<dyn SpeechRecognizer>, ingest: JoinHandle<()>) {
+impl LocalWorker {
+    async fn run<E: std::fmt::Display>(mut self, mut audio: mpsc::Receiver<Result<Arc<[i16]>, E>>) {
         self.emit(CaptionEvent::State(CaptionPipelineState::Running));
-        let interval = Duration::from_millis(self.options.partial_interval_ms);
-
+        let mut faulted = false;
+        let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + self.partial_interval, self.partial_interval);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tokio::select! {
-                _ = tokio::time::sleep(interval) => {}
-                _ = self.cancel.cancelled() => break,
-            }
-
-            // `ended` is read in the same lock as the snapshot: once it is set, the snapshot holds
-            // every ingested sample, so the final cycle cannot leave a tail behind.
-            let (ended, snapshot, utterance_start) = {
-                let b = lock(&self.shared.buffer);
-                (b.ended, b.utterance.clone(), b.utterance_start)
-            };
-            let len = snapshot.len();
-
-            if len < MIN_SNAPSHOT_SAMPLES {
-                if ended {
-                    if len > 0 {
-                        lock(&self.shared.buffer).discarded_samples += len as u64;
+                biased;
+                Some(joined) = self.finals.join_next(), if !self.finals.is_empty() => self.on_final(joined),
+                Some(joined) = self.partials.join_next(), if !self.partials.is_empty() => self.on_partial(joined),
+                _ = tick.tick() => self.kick_partial(),
+                item = audio.recv() => match item {
+                    None => break,
+                    Some(Ok(samples)) => self.feed(&samples).await,
+                    Some(Err(e)) => {
+                        self.fault(e.to_string());
+                        faulted = true;
+                        break;
+                    }
+                },
+                _ = self.cancel.cancelled() => {
+                    while let Ok(item) = audio.try_recv() {
+                        match item {
+                            Ok(samples) => self.feed(&samples).await,
+                            Err(e) => {
+                                self.fault(e.to_string());
+                                faulted = true;
+                                break;
+                            }
+                        }
                     }
                     break;
                 }
-                continue;
-            }
-
-            if let Err(e) = self.run_cycle(recognizer.as_mut(), &snapshot, utterance_start, ended).await {
-                record_fault(&self.shared, &self.events, &self.cancel, e.message);
-                break;
-            }
-            if ended {
-                break;
             }
         }
+        drop(audio);
+        self.finish(faulted).await;
+    }
 
+    fn fault(&self, message: String) {
+        tracing::error!(%message, "local caption pipeline faulted");
+        self.emit(CaptionEvent::Faulted { message });
         self.cancel.cancel();
-        let _ = ingest.await;
-        self.finalize_flush(recognizer.as_mut()).await;
-        recognizer.shutdown().await;
+    }
 
-        let faulted = lock(&self.shared.buffer).faulted.is_some();
+    async fn feed(&mut self, samples: &[i16]) {
+        if samples.is_empty() {
+            return;
+        }
+        let chunk_start = self.fed;
+        lock(&self.shared.audio).received += samples.len() as u64;
+        self.log.push(samples);
+        self.fed += samples.len() as u64;
+        self.vad.accept(&i16_to_f32(samples));
+        self.take_segments(chunk_start).await;
+    }
+
+    /// Pops every segment the detector has closed and updates the open-speech window.
+    async fn take_segments(&mut self, chunk_start: u64) {
+        let mut last_end = None;
+        while let Some(segment) = self.vad.pop() {
+            last_end = Some(samples_of(segment.end()));
+            self.enqueue(segment).await;
+        }
+        if last_end.is_some() {
+            self.partial_gen = self.partial_gen.wrapping_add(1);
+        }
+        if self.vad.is_speech() {
+            if let Some(end) = last_end {
+                // A max-length cut: the next partial starts where the closed segment ended.
+                self.open_start = Some(end);
+            } else if self.open_start.is_none() {
+                self.open_start = Some(chunk_start.saturating_sub(samples_of(PREROLL)));
+            }
+        } else {
+            // Speech that never became a segment (shorter than the VAD minimum) drops its partial.
+            if self.open_start.take().is_some() && last_end.is_none() {
+                self.partial_gen = self.partial_gen.wrapping_add(1);
+            }
+            self.open_start = None;
+        }
+    }
+
+    async fn enqueue(&mut self, segment: SpeechSegment) {
+        if segment.samples.is_empty() {
+            return;
+        }
+        let (start, end) = (segment.start, segment.end());
+        let samples: Arc<[f32]> = segment.samples.into();
+        let speaker = match self.speakers.as_mut() {
+            Some(labeler) => labeler.label_samples(samples.clone()).await,
+            None => None,
+        };
+        lock(&self.shared.audio).outstanding += samples.len() as u64;
+        self.queue.push_back(FinalJob {
+            start,
+            end,
+            speaker,
+            flushed: self.flushing,
+            samples,
+            queued_at: Instant::now(),
+        });
+        self.launch_final();
+    }
+
+    fn launch_final(&mut self) {
+        if !self.finals.is_empty() {
+            return;
+        }
+        let Some(job) = self.queue.pop_front() else { return };
+        let model = self.model.clone();
+        let n = job.samples.len() as u64;
+        self.finals.spawn(async move {
+            let started = Instant::now();
+            let result = match tokio::task::spawn_blocking(move || model.transcribe(&job.samples)).await {
+                Ok(result) => result,
+                Err(e) => Err(SpeechError::new("internal", format!("local recognition task failed: {e}"))),
+            };
+            FinalDone {
+                start: job.start,
+                end: job.end,
+                speaker: job.speaker,
+                flushed: job.flushed,
+                samples: n,
+                queued_at: job.queued_at,
+                elapsed: started.elapsed(),
+                result,
+            }
+        });
+    }
+
+    fn on_final(&mut self, joined: Result<FinalDone, JoinError>) {
+        if let Ok(done) = joined {
+            self.emit_final(done);
+        }
+        self.launch_final();
+    }
+
+    fn emit_final(&mut self, done: FinalDone) {
+        {
+            let mut a = lock(&self.shared.audio);
+            a.outstanding = a.outstanding.saturating_sub(done.samples);
+            a.finalized += done.samples;
+        }
+        let audio_seconds = done.samples as f64 / f64::from(SAMPLE_RATE);
+        let mut m = lock(&self.shared.metrics);
+        match done.result {
+            Ok(text) => {
+                let elapsed_ms = done.elapsed.as_millis() as u64;
+                m.last_inference_ms = elapsed_ms;
+                m.rtf = if audio_seconds > 0.0 { done.elapsed.as_secs_f64() / audio_seconds } else { 0.0 };
+                let text = text.trim();
+                if text.is_empty() {
+                    m.empty_candidate_count += 1;
+                    return;
+                }
+                let latency_ms = done.queued_at.elapsed().as_millis() as u64;
+                m.final_count += 1;
+                m.final_latency_ms = latency_ms;
+                m.final_latency_total_ms += latency_ms;
+                drop(m);
+                let start = done.start.max(self.last_final_end);
+                let end = done.end.max(start);
+                self.last_final_end = end;
+                let reason = if done.flushed { FinalizeReason::FlushRequested } else { FinalizeReason::Silence };
+                self.emit(CaptionEvent::Final { text: text.to_string(), start, end, reason, speaker: done.speaker });
+            }
+            Err(e) => {
+                m.failed_segment_count += 1;
+                drop(m);
+                tracing::warn!(code = %e.code, "local segment transcription failed; segment dropped");
+                self.emit(CaptionEvent::SegmentFailed { start: done.start, end: done.end, code: e.code, message: e.message });
+            }
+        }
+    }
+
+    /// Decodes the open speech unless a partial is already running (then the latest audio wins
+    /// on the next completion).
+    fn kick_partial(&mut self) {
+        let Some(start) = self.open_start else { return };
+        if !self.partials.is_empty() {
+            self.partial_dirty = true;
+            lock(&self.shared.metrics).skipped_cycles += 1;
+            return;
+        }
+        let end = self.fed;
+        let start = start.max(end.saturating_sub(samples_of(Duration::from_secs(RING_SECONDS))));
+        let pcm = self.log.slice(start, end);
+        if pcm.len() < samples_of(MIN_PARTIAL) as usize {
+            return;
+        }
+        let generation = self.partial_gen;
+        let model = self.model.clone();
+        let started = Instant::now();
+        self.partials.spawn(async move {
+            let samples = i16_to_f32(&pcm);
+            let result = match tokio::task::spawn_blocking(move || model.transcribe(&samples)).await {
+                Ok(result) => result,
+                Err(e) => Err(SpeechError::new("internal", format!("partial recognition task failed: {e}"))),
+            };
+            (generation, started.elapsed(), result)
+        });
+    }
+
+    fn on_partial(&mut self, joined: Result<PartialDone, JoinError>) {
+        let Ok((generation, elapsed, result)) = joined else { return };
+        if generation == self.partial_gen
+            && self.open_start.is_some()
+            && let Ok(text) = result
+        {
+            let text = text.trim();
+            if !text.is_empty() {
+                let mut m = lock(&self.shared.metrics);
+                m.partial_count += 1;
+                m.partial_latency_ms = elapsed.as_millis() as u64;
+                drop(m);
+                self.emit(CaptionEvent::Partial { partial_text: text.to_string(), stable_text: String::new() });
+            }
+        } else if generation == self.partial_gen
+            && let Err(e) = result
+        {
+            tracing::warn!(code = %e.code, "local partial transcription failed");
+        }
+        if self.partial_dirty {
+            self.partial_dirty = false;
+            self.kick_partial();
+        }
+    }
+
+    async fn finish(&mut self, faulted: bool) {
+        self.vad.flush();
+        self.flushing = true;
+        self.take_segments(self.fed).await;
+        self.open_start = None;
+        self.partial_gen = self.partial_gen.wrapping_add(1);
+        self.partials.abort_all();
+        while self.partials.join_next().await.is_some() {}
+        self.wait_finals().await;
         self.emit(CaptionEvent::State(if faulted {
             CaptionPipelineState::Faulted
         } else {
@@ -407,216 +598,39 @@ impl CaptionWorker {
         }));
     }
 
-    async fn run_cycle(
-        &mut self,
-        recognizer: &mut dyn SpeechRecognizer,
-        snapshot: &[i16],
-        utterance_start: Duration,
-        ended: bool,
-    ) -> Result<(), SpeechError> {
-        let started = Instant::now();
-        let updates = recognizer.recognize(snapshot).await?;
-        let candidate = final_text(&updates);
-        let elapsed = started.elapsed();
-
-        let audio_seconds = snapshot.len() as f64 / SAMPLES_PER_SECOND as f64;
-        {
-            let mut m = lock(&self.shared.metrics);
-            if candidate.trim().is_empty() {
-                m.empty_candidate_count += 1;
-            }
-            let elapsed_ms = elapsed.as_millis() as u64;
-            m.last_inference_ms = elapsed_ms;
-            m.partial_latency_ms = elapsed_ms;
-            m.rtf = if audio_seconds > 0.0 { elapsed.as_secs_f64() / audio_seconds } else { 0.0 };
-            if elapsed > Duration::from_millis(self.options.partial_interval_ms) {
-                m.skipped_cycles += 1; // behind real time: the back-pressure signal
-            }
-        }
-
-        // The snapshot is the complete utterance so far, so this is the true end of everything
-        // transcribed in this cycle.
-        let end_time = utterance_start + Duration::from_secs_f64(audio_seconds);
-        self.last_end = end_time;
-        let update = self.candidate_update(utterance_start, end_time, candidate);
-        let result = self.stabilizer.process(&update);
-        self.stable_unchanged = if result.stable_advanced { 0 } else { self.stable_unchanged + 1 };
-        lock(&self.shared.metrics).partial_count += 1;
-        self.emit(CaptionEvent::Partial {
-            partial_text: result.partial_text.clone(),
-            stable_text: result.stable_text.clone(),
-        });
-
-        let pending = if result.stable_text.is_empty() { &result.partial_text } else { &result.stable_text };
-        let pending_runes = caption_text::significant_count(pending);
-        let ends_with_punct = caption_text::ends_with_sentence_punctuation(pending);
-        let (silence_ms, loud, wait_seconds) = {
-            let b = lock(&self.shared.buffer);
-            (b.silence_ms, b.loud, b.wall_start.elapsed().as_secs_f64())
+    async fn wait_finals(&mut self) {
+        let cancel = self.cancel.clone();
+        let timeout = self.stop_timeout;
+        let deadline = async move {
+            cancel.cancelled().await;
+            tokio::time::sleep(timeout).await;
         };
-        let signals = FinalizerSignals {
-            has_pending_text: !result.stable_text.trim().is_empty() || !result.partial_text.trim().is_empty(),
-            ends_with_sentence_punctuation: ends_with_punct,
-            stable_unchanged_count: self.stable_unchanged,
-            silence_ms,
-            utterance_seconds: audio_seconds,
-            wait_seconds,
-            flush_requested: ended,
-        };
-
-        let reason = evaluate(&self.options, &signals);
-        if reason == FinalizeReason::None {
-            // Hallucination bound: the model saw the full utterance and found nothing, and the
-            // utterance was silent throughout. Consume it so an endless silence cannot grow the
-            // buffer past the max-sentence / max-wait limits.
-            if !loud
-                && (audio_seconds >= self.options.max_sentence_seconds
-                    || wait_seconds >= self.options.max_wait_seconds)
-            {
-                let _ = self.stabilizer.flush(end_time);
-                self.remove_finalized_prefix(snapshot.len(), end_time);
-                self.after_decision();
+        tokio::pin!(deadline);
+        self.launch_final();
+        loop {
+            if self.finals.is_empty() && self.queue.is_empty() {
+                break;
             }
-            return Ok(());
+            tokio::select! {
+                biased;
+                Some(joined) = self.finals.join_next(), if !self.finals.is_empty() => self.on_final(joined),
+                _ = &mut deadline => break,
+            }
         }
-
-        let now_ms = self.epoch.elapsed().as_millis() as u64;
-        if self.gate.should_finalize(&self.options, reason, pending_runes, ends_with_punct, now_ms) {
-            self.finalize_current(reason, end_time, snapshot).await;
-        }
-        Ok(())
-    }
-
-    fn candidate_update(&mut self, start: Duration, end: Duration, text: String) -> TranscriptUpdate {
-        self.seq += 1;
-        TranscriptUpdate {
-            session_id: self.session_id,
-            kind: TranscriptUpdateKind::FinalCandidate,
-            start,
-            end,
-            text,
-            confidence: None,
-            sequence: self.seq,
-        }
-    }
-
-    /// Emits the finals for this snapshot, then removes exactly `snapshot.len()` samples.
-    async fn finalize_current(&mut self, reason: FinalizeReason, end_time: Duration, snapshot: &[i16]) {
-        // Captured before the removal recomputes the flag for whatever audio remains.
-        let had_loud = lock(&self.shared.buffer).loud;
-        let segments = self.stabilizer.flush(end_time);
-        if had_loud {
-            self.emit_finals(segments, reason, Some(snapshot)).await;
-        } else if !segments.is_empty() {
-            tracing::debug!("suppressed a final from a silent utterance (hallucination guard)");
-        }
-        self.remove_finalized_prefix(snapshot.len(), end_time);
-        self.after_decision();
-    }
-
-    /// Emits finals that all come from the utterance `audio` (one speaker label for all of them).
-    /// Without audio (stop without a final pass) the previous label is reused.
-    async fn emit_finals(&mut self, segments: Vec<TranscriptSegment>, reason: FinalizeReason, audio: Option<&[i16]>) {
-        if segments.iter().all(|s| s.text.is_empty()) {
+        let abandoned = self.finals.len() + self.queue.len();
+        if abandoned == 0 {
             return;
         }
-        let speaker = match (self.speakers.as_mut(), audio) {
-            (Some(labeler), Some(pcm)) => labeler.label_pcm(pcm).await,
-            (Some(labeler), None) => labeler.label_pcm(&[]).await,
-            (None, _) => None,
-        };
-        for segment in segments {
-            self.emit_final(segment, reason, speaker.clone());
-        }
-    }
-
-    /// Resets per-utterance state after a decision.
-    fn after_decision(&mut self) {
-        self.gate.reset();
-        self.stable_unchanged = 0;
-        let mut b = lock(&self.shared.buffer);
-        b.silence_ms = 0;
-        b.wall_start = Instant::now();
-    }
-
-    /// Removes exactly `snapshot_len` samples from the front. Samples that arrived during the
-    /// inference remain and start the next utterance at `end_time`.
-    fn remove_finalized_prefix(&mut self, snapshot_len: usize, end_time: Duration) {
-        let mut b = lock(&self.shared.buffer);
-        let remove = snapshot_len.min(b.utterance.len());
-        b.utterance.drain(..remove);
-        b.finalized_samples += remove as u64;
-        b.utterance_start = if b.utterance.is_empty() { Duration::ZERO } else { end_time };
-        b.loud = !b.utterance.is_empty() && has_loud_audio(&b.utterance, self.options.silence_rms_threshold);
-    }
-
-    /// Emits one final, keeping timestamps monotonic (never before the previous final's end).
-    fn emit_final(&mut self, segment: TranscriptSegment, reason: FinalizeReason, speaker: Option<String>) {
-        if segment.text.is_empty() {
-            return;
-        }
-        let start = segment.start.max(self.last_final_end);
-        let end = segment.end.max(start);
-        self.last_final_end = end;
-        {
-            let silence_ms = lock(&self.shared.buffer).silence_ms;
-            let mut m = lock(&self.shared.metrics);
-            m.final_count += 1;
-            m.final_latency_ms = silence_ms;
-        }
-        self.emit(CaptionEvent::Final { text: segment.text, start, end, reason, speaker });
-    }
-
-    async fn flush_stabilizer_only(&mut self, end_time: Duration) {
-        let had_loud = lock(&self.shared.buffer).loud;
-        let segments = self.stabilizer.flush(end_time);
-        if had_loud {
-            self.emit_finals(segments, FinalizeReason::FlushRequested, None).await;
-        }
-    }
-
-    /// One bounded recognition over the trailing buffer at stop, so audio captured just before
-    /// stop is not lost. If the pass fails, the audio stays buffered (reported as pending).
-    async fn finalize_flush(&mut self, recognizer: &mut dyn SpeechRecognizer) {
-        let (len, snapshot, utterance_start) = {
-            let b = lock(&self.shared.buffer);
-            (b.utterance.len(), b.utterance.clone(), b.utterance_start)
-        };
-        if len < MIN_SNAPSHOT_SAMPLES {
-            if len > 0 {
-                lock(&self.shared.buffer).discarded_samples += len as u64;
-            }
-            self.flush_stabilizer_only(self.last_end).await;
-            return;
-        }
-
-        let candidate = match tokio::time::timeout(STOP_FLUSH_TIMEOUT, recognizer.recognize(&snapshot)).await {
-            Ok(Ok(updates)) => final_text(&updates),
-            Ok(Err(e)) => {
-                tracing::warn!(code = %e.code, "final recognition failed at stop; trailing audio stays buffered");
-                self.flush_stabilizer_only(self.last_end).await;
-                return;
-            }
-            Err(_) => {
-                tracing::warn!("final recognition timed out at stop; trailing audio stays buffered");
-                self.flush_stabilizer_only(self.last_end).await;
-                return;
-            }
-        };
-
-        let end_time = utterance_start + Duration::from_secs_f64(len as f64 / SAMPLES_PER_SECOND as f64);
-        self.last_end = end_time;
-        let update = self.candidate_update(utterance_start, end_time, candidate);
-        self.stabilizer.process(&update);
-
-        let had_loud = lock(&self.shared.buffer).loud;
-        let segments = self.stabilizer.flush(end_time);
-        self.remove_finalized_prefix(len, end_time);
-        if had_loud {
-            self.emit_finals(segments, FinalizeReason::FlushRequested, Some(snapshot.as_slice())).await;
-        } else if !segments.is_empty() {
-            tracing::debug!("suppressed a final from a silent trailing utterance (hallucination guard)");
-        }
+        tracing::warn!(abandoned, "stop timed out; outstanding local segments were abandoned");
+        self.finals.abort_all();
+        while self.finals.join_next().await.is_some() {}
+        let mut a = lock(&self.shared.audio);
+        let lost: u64 = self.queue.drain(..).map(|j| j.samples.len() as u64).sum();
+        // The in-flight final's samples were already moved into the task. Count them as discarded
+        // by zeroing whatever is still outstanding after the queued jobs.
+        let inflight = a.outstanding.saturating_sub(lost);
+        a.outstanding = 0;
+        a.discarded += lost + inflight;
     }
 
     fn emit(&self, event: CaptionEvent) {
@@ -627,69 +641,72 @@ impl CaptionWorker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::tests::ThresholdVad;
+    use crate::local::TranscriberLoader;
     use crate::options::SpeechOptions;
-    use async_trait::async_trait;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use crate::speaker::tests::SignEmbedder;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-    /// Answers every buffer with one final candidate `"<samples>"` (the buffer length), or with an
-    /// empty candidate, so the test can see exactly which snapshots were transcribed.
-    struct Counting {
+    struct Len;
+    impl OfflineTranscriber for Len {
+        fn transcribe(&self, samples: &[f32]) -> Result<String, SpeechError> {
+            Ok(samples.len().to_string())
+        }
+    }
+
+    /// Text is the first sample converted back to i16 (ThresholdVad keeps the raw value as f32).
+    struct First;
+    impl OfflineTranscriber for First {
+        fn transcribe(&self, samples: &[f32]) -> Result<String, SpeechError> {
+            let v = samples.first().copied().unwrap_or(0.0);
+            Ok(format!("{}", (v * 32768.0).round() as i16))
+        }
+    }
+
+    struct Fixed(&'static str);
+    impl OfflineTranscriber for Fixed {
+        fn transcribe(&self, _: &[f32]) -> Result<String, SpeechError> {
+            Ok(self.0.into())
+        }
+    }
+
+    struct Boom;
+    impl OfflineTranscriber for Boom {
+        fn transcribe(&self, _: &[f32]) -> Result<String, SpeechError> {
+            Err(SpeechError::new("decode_failed", "ctc"))
+        }
+    }
+
+    /// The first call blocks until `hold` is cleared and signals `entered`. Later calls return.
+    struct HoldFirst {
+        hold: Arc<AtomicBool>,
+        entered: tokio::sync::mpsc::Sender<()>,
         calls: Arc<AtomicUsize>,
-        shutdowns: Arc<AtomicUsize>,
-        sizes: Arc<Mutex<Vec<usize>>>,
-        text: Option<&'static str>,
     }
 
-    #[async_trait]
-    impl SpeechRecognizer for Counting {
-        async fn initialize(&mut self, _: &SpeechOptions) -> Result<(), SpeechError> {
-            Ok(())
-        }
-        async fn recognize(&mut self, pcm: &[i16]) -> Result<Vec<TranscriptUpdate>, SpeechError> {
-            self.calls.fetch_add(1, Ordering::SeqCst);
-            lock(&self.sizes).push(pcm.len());
-            let text = self.text.map(str::to_string).unwrap_or_else(|| pcm.len().to_string());
-            Ok(vec![TranscriptUpdate {
-                session_id: Uuid::nil(),
-                kind: TranscriptUpdateKind::FinalCandidate,
-                start: Duration::ZERO,
-                end: Duration::ZERO,
-                text,
-                confidence: None,
-                sequence: 0,
-            }])
-        }
-        async fn shutdown(&mut self) {
-            self.shutdowns.fetch_add(1, Ordering::SeqCst);
+    impl OfflineTranscriber for HoldFirst {
+        fn transcribe(&self, samples: &[f32]) -> Result<String, SpeechError> {
+            let n = samples.len();
+            if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                let _ = self.entered.blocking_send(());
+                while self.hold.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+            Ok(n.to_string())
         }
     }
 
-    struct Harness {
-        calls: Arc<AtomicUsize>,
-        shutdowns: Arc<AtomicUsize>,
-        sizes: Arc<Mutex<Vec<usize>>>,
+    fn pipeline(model: Arc<dyn OfflineTranscriber>, options: LocalVadOptions) -> LocalVadPipeline {
+        LocalVadPipeline::new(model, ThresholdVad::factory()).with_options(options)
     }
 
-    fn pipeline(text: Option<&'static str>, options: ProgressiveCaptionOptions) -> (RealtimeCaptionPipeline, Harness) {
-        let h = Harness {
-            calls: Arc::new(AtomicUsize::new(0)),
-            shutdowns: Arc::new(AtomicUsize::new(0)),
-            sizes: Arc::new(Mutex::new(Vec::new())),
-        };
-        let (c, s, z) = (h.calls.clone(), h.shutdowns.clone(), h.sizes.clone());
-        let factory: RecognizerFactory = Arc::new(move |_| {
-            Box::new(Counting { calls: c.clone(), shutdowns: s.clone(), sizes: z.clone(), text })
-        });
-        let provider = SpeechOptionsProvider::new(SpeechOptions::default());
-        (RealtimeCaptionPipeline::new(factory, options, provider), h)
+    fn speech(value: i16, n: usize) -> Arc<[i16]> {
+        vec![value; n].into()
     }
 
-    fn fast_options() -> ProgressiveCaptionOptions {
-        ProgressiveCaptionOptions { partial_interval_ms: 500, ..Default::default() }
-    }
-
-    fn loud_chunk(samples: usize) -> Arc<[i16]> {
-        vec![8000i16; samples].into()
+    fn silence(n: usize) -> Arc<[i16]> {
+        vec![0; n].into()
     }
 
     async fn collect(mut rx: mpsc::UnboundedReceiver<CaptionEvent>) -> Vec<CaptionEvent> {
@@ -700,105 +717,287 @@ mod tests {
         out
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn source_end_flushes_the_whole_utterance_as_one_final() {
-        let (p, h) = pipeline(None, fast_options());
-        let (audio_tx, audio_rx) = mpsc::channel::<Result<Arc<[i16]>, String>>(8);
-        let (ev_tx, ev_rx) = mpsc::unbounded_channel();
-        let session = p.start(audio_rx, "ja", ev_tx).await.unwrap();
-
-        // 1.5 s of loud audio, then the source ends.
-        audio_tx.send(Ok(loud_chunk(16_000))).await.unwrap();
-        audio_tx.send(Ok(loud_chunk(8_000))).await.unwrap();
-        drop(audio_tx);
-
-        session.stop().await;
-        let events = collect(ev_rx).await;
-        assert_eq!(h.shutdowns.load(Ordering::SeqCst), 1);
-        assert!(matches!(events.last(), Some(CaptionEvent::State(CaptionPipelineState::Stopped))));
-        // No sample is lost: the transcribed sizes end with the full 24000 samples.
-        assert_eq!(*lock(&h.sizes).last().unwrap(), 24_000);
-        let finals: Vec<_> = events
+    fn finals(events: &[CaptionEvent]) -> Vec<(String, FinalizeReason, Option<String>)> {
+        events
             .iter()
             .filter_map(|e| match e {
                 CaptionEvent::Final { text, reason, speaker, .. } => Some((text.clone(), *reason, speaker.clone())),
                 _ => None,
             })
-            .collect();
-        assert_eq!(finals, vec![("24000".to_string(), FinalizeReason::FlushRequested, None)]);
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn finals_carry_the_speaker_label_when_configured() {
-        let (p, _h) = pipeline(None, fast_options());
-        let p = p.with_speakers(SpeakerConfig::new(Arc::new(crate::speaker::tests::SignEmbedder)));
-        let (audio_tx, audio_rx) = mpsc::channel::<Result<Arc<[i16]>, String>>(8);
-        let (ev_tx, ev_rx) = mpsc::unbounded_channel();
-        let session = p.start(audio_rx, "ja", ev_tx).await.unwrap();
-        audio_tx.send(Ok(loud_chunk(24_000))).await.unwrap();
-        drop(audio_tx);
-        session.stop().await;
-        let speakers: Vec<_> = collect(ev_rx)
-            .await
-            .into_iter()
-            .filter_map(|e| match e {
-                CaptionEvent::Final { speaker, .. } => Some(speaker),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(speakers, vec![Some("S1".to_string())]);
+            .collect()
     }
 
     #[tokio::test]
-    async fn local_model_load_failure_is_returned_from_start() {
-        use crate::local::{LocalCtcRecognizer, TranscriberLoader};
-        let loader: TranscriberLoader = Arc::new(|_| Err(SpeechError::new("model_not_found", "missing")));
-        let factory: RecognizerFactory = Arc::new(move |_| Box::new(LocalCtcRecognizer::new(loader.clone())));
-        let p = RealtimeCaptionPipeline::new(factory, fast_options(), SpeechOptionsProvider::new(SpeechOptions::default()));
-        let (_audio_tx, audio_rx) = mpsc::channel::<Result<Arc<[i16]>, String>>(8);
+    async fn a_closed_segment_is_one_final_and_the_open_window_is_not() {
+        // 0.5 s of silence, then 1 s of speech, then silence. The partial preroll reaches back
+        // into the silence, so a partial is longer than the VAD segment. The final must be the
+        // segment (16000 samples), not that window.
+        let p = pipeline(Arc::new(Len), LocalVadOptions { partial_interval: Duration::from_millis(40), ..Default::default() });
+        let (tx, rx) = mpsc::channel::<Result<Arc<[i16]>, String>>(8);
         let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
-        let err = p.start(audio_rx, "ja", ev_tx).await.err().unwrap();
-        assert_eq!(err.code, "model_not_found");
+        let session = p.start(rx, "ja", ev_tx).await.unwrap();
+        tx.send(Ok(silence(8_000))).await.unwrap();
+        tx.send(Ok(speech(1000, 16_000))).await.unwrap();
+        let partial = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                match ev_rx.recv().await {
+                    Some(CaptionEvent::Partial { partial_text, stable_text }) => return (partial_text, stable_text),
+                    Some(_) => {}
+                    None => panic!("events ended before a partial"),
+                }
+            }
+        })
+        .await
+        .expect("partial of the open segment");
+        assert_eq!(partial, ("24000".into(), String::new()));
+        tx.send(Ok(silence(1_600))).await.unwrap();
+        drop(tx);
+        while !session.is_finished() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        session.stop().await;
+        let events = collect(ev_rx).await;
+        assert_eq!(finals(&events), vec![("16000".into(), FinalizeReason::Silence, None)]);
+        assert!(matches!(events.last(), Some(CaptionEvent::State(CaptionPipelineState::Stopped))));
+    }
+
+    #[tokio::test]
+    async fn partials_are_emitted_once_per_interval_while_speech_stays_open() {
+        let interval = Duration::from_millis(80);
+        let p = pipeline(Arc::new(Len), LocalVadOptions { partial_interval: interval, ..Default::default() });
+        let (tx, rx) = mpsc::channel::<Result<Arc<[i16]>, String>>(4);
+        let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
+        let session = p.start(rx, "ja", ev_tx).await.unwrap();
+        tx.send(Ok(speech(1000, 48_000))).await.unwrap();
+        let mut times = Vec::new();
+        let waited = tokio::time::timeout(Duration::from_secs(2), async {
+            while let Some(event) = ev_rx.recv().await {
+                if matches!(event, CaptionEvent::Partial { .. }) {
+                    times.push(Instant::now());
+                    if times.len() == 2 {
+                        break;
+                    }
+                }
+            }
+        })
+        .await;
+        assert!(waited.is_ok() && times.len() == 2, "expected two partials, got {}", times.len());
+        let gap = times[1].saturating_duration_since(times[0]);
+        assert!(gap >= interval / 2, "partials arrived as a burst: {gap:?}");
+        assert!(gap <= interval * 8, "partials were not paced by the interval: {gap:?}");
+        drop(tx);
+        session.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_busy_partial_is_skipped_and_the_retry_sees_the_latest_audio() {
+        let hold = Arc::new(AtomicBool::new(true));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let (entered_tx, mut entered_rx) = tokio::sync::mpsc::channel(1);
+        let model = Arc::new(HoldFirst { hold: hold.clone(), entered: entered_tx, calls: calls.clone() });
+        let p = pipeline(model, LocalVadOptions { partial_interval: Duration::from_millis(40), ..Default::default() });
+        let (tx, rx) = mpsc::channel::<Result<Arc<[i16]>, String>>(4);
+        let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
+        let session = p.start(rx, "ja", ev_tx).await.unwrap();
+        tx.send(Ok(speech(1000, 16_000))).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(2), entered_rx.recv()).await.expect("partial entered").expect("entered");
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        tx.send(Ok(speech(1000, 16_000))).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let metrics = session.metrics();
+                let caught_up = metrics.audio_received_seconds >= 2.0 && metrics.skipped_cycles >= 1;
+                if caught_up && calls.load(Ordering::SeqCst) == 1 {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("a later tick must skip while the first partial still holds the decode");
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        hold.store(false, Ordering::SeqCst);
+        let retry = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                match ev_rx.recv().await {
+                    Some(CaptionEvent::Partial { partial_text, .. }) if partial_text == "32000" => return partial_text,
+                    Some(_) => {}
+                    None => panic!("events ended before the retry partial"),
+                }
+            }
+        })
+        .await
+        .expect("retry partial of the audio fed while the first decode was busy");
+        assert_eq!(retry, "32000");
+        tx.send(Ok(silence(1_600))).await.unwrap();
+        drop(tx);
+        while !session.is_finished() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        session.stop().await;
+        let events = collect(ev_rx).await;
+        assert_eq!(finals(&events), vec![("32000".into(), FinalizeReason::Silence, None)]);
+    }
+
+    #[tokio::test]
+    async fn a_partial_of_a_closed_segment_is_not_emitted() {
+        let hold = Arc::new(AtomicBool::new(true));
+        let (entered_tx, mut entered_rx) = tokio::sync::mpsc::channel(1);
+        let model = Arc::new(HoldFirst { hold: hold.clone(), entered: entered_tx, calls: Arc::new(AtomicUsize::new(0)) });
+        let p = pipeline(model, LocalVadOptions { partial_interval: Duration::from_millis(40), ..Default::default() });
+        let (tx, rx) = mpsc::channel::<Result<Arc<[i16]>, String>>(4);
+        let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
+        let session = p.start(rx, "ja", ev_tx).await.unwrap();
+        tx.send(Ok(speech(4, 16_000))).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(2), entered_rx.recv()).await.expect("partial entered").expect("entered");
+        tx.send(Ok(silence(1_600))).await.unwrap();
+        // The final is emitted only after the close bumps the partial generation. Release the
+        // held decode after that, so a late result cannot be mistaken for a still-open segment.
+        let mut events = Vec::new();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let event = ev_rx.recv().await.expect("events ended before the final");
+                let closed = matches!(event, CaptionEvent::Final { .. });
+                events.push(event);
+                if closed {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("final of the closed segment while its partial decode is still held");
+        assert!(events.iter().all(|e| !matches!(e, CaptionEvent::Partial { .. })), "partial before release: {events:?}");
+        hold.store(false, Ordering::SeqCst);
+        drop(tx);
+        while !session.is_finished() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        session.stop().await;
+        events.extend(collect(ev_rx).await);
+        assert!(events.iter().all(|e| !matches!(e, CaptionEvent::Partial { .. })), "stale partial was emitted: {events:?}");
+        assert_eq!(finals(&events).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn finals_follow_segment_order_and_can_carry_a_speaker() {
+        let p = pipeline(Arc::new(First), LocalVadOptions { partial_interval: Duration::from_secs(5), ..Default::default() })
+            .with_speakers(SpeakerConfig::new(Arc::new(SignEmbedder)));
+        let (tx, rx) = mpsc::channel::<Result<Arc<[i16]>, String>>(4);
+        let (ev_tx, ev_rx) = mpsc::unbounded_channel();
+        let session = p.start(rx, "ja", ev_tx).await.unwrap();
+        for v in [3, -4] {
+            tx.send(Ok(speech(v, 16_000))).await.unwrap();
+            tx.send(Ok(silence(1_600))).await.unwrap();
+        }
+        drop(tx);
+        while !session.is_finished() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        session.stop().await;
+        let got = finals(&collect(ev_rx).await);
+        assert_eq!(got[0].0, "3");
+        assert_eq!(got[1].0, "-4");
+        assert_eq!(got[0].2.as_deref(), Some("S1"));
+        assert_eq!(got[1].2.as_deref(), Some("S2"));
+    }
+
+    #[tokio::test]
+    async fn stop_flushes_the_open_segment() {
+        let p = pipeline(Arc::new(First), Default::default());
+        let (tx, rx) = mpsc::channel::<Result<Arc<[i16]>, String>>(2);
+        let (ev_tx, ev_rx) = mpsc::unbounded_channel();
+        let session = p.start(rx, "ja", ev_tx).await.unwrap();
+        tx.send(Ok(speech(6, 16_000))).await.unwrap();
+        session.stop().await;
+        drop(tx);
+        let events = collect(ev_rx).await;
+        assert!(events.iter().any(|e| matches!(
+            e,
+            CaptionEvent::Final { text, reason: FinalizeReason::FlushRequested, .. } if text == "6"
+        )));
+    }
+
+    #[tokio::test]
+    async fn an_empty_or_failed_segment_does_not_stop_the_next_one() {
+        let p = pipeline(Arc::new(Fixed("   ")), Default::default());
+        let (tx, rx) = mpsc::channel::<Result<Arc<[i16]>, String>>(2);
+        let (ev_tx, ev_rx) = mpsc::unbounded_channel();
+        let session = p.start(rx, "ja", ev_tx).await.unwrap();
+        tx.send(Ok(speech(1, 16_000))).await.unwrap();
+        tx.send(Ok(silence(1_600))).await.unwrap();
+        drop(tx);
+        while !session.is_finished() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let metrics = session.metrics();
+        session.stop().await;
+        let events = collect(ev_rx).await;
+        assert!(finals(&events).is_empty());
+        assert_eq!(metrics.empty_candidate_count, 1);
+
+        let p = pipeline(Arc::new(Boom), Default::default());
+        let (tx, rx) = mpsc::channel::<Result<Arc<[i16]>, String>>(2);
+        let (ev_tx, ev_rx) = mpsc::unbounded_channel();
+        let session = p.start(rx, "ja", ev_tx).await.unwrap();
+        tx.send(Ok(speech(1, 16_000))).await.unwrap();
+        tx.send(Ok(silence(800))).await.unwrap();
+        tx.send(Ok(speech(1, 16_000))).await.unwrap();
+        tx.send(Ok(silence(800))).await.unwrap();
+        drop(tx);
+        while !session.is_finished() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let metrics = session.metrics();
+        session.stop().await;
+        let events = collect(ev_rx).await;
+        assert_eq!(events.iter().filter(|e| matches!(e, CaptionEvent::SegmentFailed { code, .. } if code == "decode_failed")).count(), 2);
+        assert_eq!(metrics.failed_segment_count, 2);
+        assert!(matches!(events.last(), Some(CaptionEvent::State(CaptionPipelineState::Stopped))));
+    }
+
+    #[tokio::test]
+    async fn vad_or_model_failure_is_returned_from_start() {
+        let p = LocalVadPipeline::new(Arc::new(Len), Arc::new(|| Err(SpeechError::new("vad_missing", "no silero"))));
+        let (_tx, rx) = mpsc::channel::<Result<Arc<[i16]>, String>>(1);
+        let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
+        assert_eq!(p.start(rx, "ja", ev_tx).await.err().unwrap().code, "vad_missing");
+        assert_eq!(ev_rx.recv().await, Some(CaptionEvent::State(CaptionPipelineState::Starting)));
+        assert_eq!(ev_rx.recv().await, Some(CaptionEvent::State(CaptionPipelineState::Faulted)));
+
+        let loader: TranscriberLoader = Arc::new(|_| Err(SpeechError::new("model_not_found", "missing")));
+        let p = LocalVadPipeline::from_prewarmer(
+            Arc::new(SpeechRecognizerPrewarmer::new(loader)),
+            ThresholdVad::factory(),
+            SpeechOptionsProvider::new(SpeechOptions::default()),
+        );
+        let (_tx, rx) = mpsc::channel::<Result<Arc<[i16]>, String>>(1);
+        let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
+        assert_eq!(p.start(rx, "ja", ev_tx).await.err().unwrap().code, "model_not_found");
         assert_eq!(ev_rx.recv().await, Some(CaptionEvent::State(CaptionPipelineState::Starting)));
         assert_eq!(ev_rx.recv().await, Some(CaptionEvent::State(CaptionPipelineState::Faulted)));
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn silent_utterance_is_never_emitted_as_text() {
-        let (p, _h) = pipeline(Some("幻覚"), ProgressiveCaptionOptions { max_wait_seconds: 2.0, max_sentence_seconds: 1.0, ..fast_options() });
-        let (audio_tx, audio_rx) = mpsc::channel::<Result<Arc<[i16]>, String>>(8);
+    #[tokio::test]
+    async fn source_error_faults_the_session() {
+        let p = pipeline(Arc::new(Len), Default::default());
+        let (tx, rx) = mpsc::channel::<Result<Arc<[i16]>, String>>(2);
         let (ev_tx, ev_rx) = mpsc::unbounded_channel();
-        let session = p.start(audio_rx, "ja", ev_tx).await.unwrap();
-        for _ in 0..4 {
-            audio_tx.send(Ok(vec![0i16; 16_000].into())).await.unwrap();
-        }
-        drop(audio_tx);
-        session.stop().await;
-        let events = collect(ev_rx).await;
-        assert!(!events.iter().any(|e| matches!(e, CaptionEvent::Final { .. })));
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn source_error_faults_and_still_releases_the_recognizer() {
-        let (p, h) = pipeline(None, fast_options());
-        let (audio_tx, audio_rx) = mpsc::channel::<Result<Arc<[i16]>, String>>(8);
-        let (ev_tx, ev_rx) = mpsc::unbounded_channel();
-        let session = p.start(audio_rx, "zh", ev_tx).await.unwrap();
-        audio_tx.send(Err("device lost".into())).await.unwrap();
+        let session = p.start(rx, "ja", ev_tx).await.unwrap();
+        tx.send(Err("device lost".into())).await.unwrap();
         session.stop().await;
         let events = collect(ev_rx).await;
         assert!(events.iter().any(|e| matches!(e, CaptionEvent::Faulted { message } if message == "device lost")));
         assert!(matches!(events.last(), Some(CaptionEvent::State(CaptionPipelineState::Faulted))));
-        assert_eq!(h.shutdowns.load(Ordering::SeqCst), 1);
+        drop(tx);
     }
 
     #[test]
-    fn audio_timeline_and_loudness_helpers() {
-        assert_eq!(samples_to_duration(16_000), Duration::from_secs(1));
-        assert!(!has_loud_audio(&[0; 1000], 0.012));
-        let mut quiet = vec![0i16; 1600];
-        quiet[900] = 20_000; // one loud sample inside a later 10 ms window
-        assert!(has_loud_audio(&quiet, 0.012));
-        assert_eq!(rms(&[]), 0.0);
+    fn ring_drops_audio_older_than_its_capacity() {
+        let mut log = AudioLog::new(4);
+        log.push(&[1, 2, 3]);
+        log.push(&[4, 5]);
+        assert_eq!(log.slice(0, 10), vec![2, 3, 4, 5]);
+        assert_eq!(log.origin, 1);
+        assert!(log.slice(0, 1).is_empty());
     }
 }

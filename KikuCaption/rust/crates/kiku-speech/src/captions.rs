@@ -2,7 +2,7 @@
 
 use crate::api::{ApiCaptionSession, SegmentedApiPipeline};
 use crate::options::CaptionMode;
-use crate::pipeline::{CaptionEvent, CaptionMetrics, CaptionSession, RealtimeCaptionPipeline};
+use crate::pipeline::{CaptionEvent, CaptionMetrics, CaptionSession, LocalVadPipeline};
 use crate::SpeechError;
 use std::sync::Arc;
 use tokio::sync::mpsc;
@@ -10,7 +10,7 @@ use tokio::sync::mpsc;
 /// The configured caption engine for one meeting. Cheap to clone.
 #[derive(Clone)]
 pub enum CaptionEngine {
-    Local(RealtimeCaptionPipeline),
+    Local(LocalVadPipeline),
     Api(SegmentedApiPipeline),
 }
 
@@ -82,8 +82,8 @@ impl RunningCaptions {
 mod tests {
     use super::*;
     use crate::api::tests::ThresholdVad;
-    use crate::local::LocalCtcRecognizer;
-    use crate::{OfflineTranscriber, ProgressiveCaptionOptions, SpeechOptions, SpeechOptionsProvider};
+    use crate::pipeline::LocalVadOptions;
+    use crate::{OfflineTranscriber, SpeechOptions, SpeechOptionsProvider};
     use crate::{SegmentTranscriber, TranscribeContext};
     use async_trait::async_trait;
 
@@ -117,14 +117,11 @@ mod tests {
         texts
     }
 
-    #[tokio::test(start_paused = true)]
+    #[tokio::test]
     async fn both_modes_start_through_one_entry_point() {
         let provider = SpeechOptionsProvider::new(SpeechOptions::default());
-        let local = RealtimeCaptionPipeline::new(
-            Arc::new(|_| Box::new(LocalCtcRecognizer::with_transcriber(Arc::new(Fixed)))),
-            ProgressiveCaptionOptions { partial_interval_ms: 500, ..Default::default() },
-            provider.clone(),
-        );
+        let local = LocalVadPipeline::new(Arc::new(Fixed), ThresholdVad::factory())
+            .with_options(LocalVadOptions { partial_interval: std::time::Duration::from_secs(30), ..Default::default() });
         assert_eq!(run(CaptionEngine::Local(local)).await, ["ローカル"]);
         let api = SegmentedApiPipeline::new(Arc::new(Fixed), ThresholdVad::factory(), provider);
         assert_eq!(run(CaptionEngine::Api(api)).await, ["API"]);

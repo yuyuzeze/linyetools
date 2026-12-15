@@ -20,10 +20,15 @@ pub struct AppConfig {
 #[serde(rename_all = "PascalCase", default)]
 pub struct SpeechSettings {
     pub language: String,
+    /// How often local mode re-decodes the VAD segment that is still open.
     pub partial_interval_ms: i32,
+    /// Kept so older appsettings.json files still load. The VAD pipeline does not read it.
     pub silence_final_ms: i32,
+    /// Kept so older appsettings.json files still load. The VAD pipeline does not read it.
     pub stable_repeat_count: i32,
+    /// Kept so older appsettings.json files still load. The VAD pipeline does not read it.
     pub max_sentence_seconds: f64,
+    /// Kept so older appsettings.json files still load. The VAD pipeline does not read it.
     pub max_wait_seconds: f64,
     /// Per-language decoding context ("ja"/"zh"), seeding the built-in dictionaries.
     pub contexts: BTreeMap<String, SpeechContextSettings>,
@@ -46,7 +51,7 @@ impl Default for SpeechSettings {
     fn default() -> Self {
         Self {
             language: "ja".into(),
-            partial_interval_ms: 2000,
+            partial_interval_ms: 1000,
             silence_final_ms: 700,
             stable_repeat_count: 2,
             max_sentence_seconds: 12.0,

@@ -15,6 +15,7 @@
   let settings = $state<Settings | null>(null);
   let lines = $state<Line[]>([]);
   let partial = $state("");
+  let partialActive = $state(false);
   let partialSpeaker = $state<string | null>(null);
   let hovering = $state(false);
 
@@ -34,16 +35,19 @@
         if (m.isLive) {
           lines = [];
           partial = "";
+          partialActive = false;
           partialSpeaker = null;
         }
       }),
       on("caption", (c) => {
         if (c.kind === "partial") {
           partial = c.text;
+          partialActive = true;
           partialSpeaker = c.speaker ?? null;
           return;
         }
         partial = "";
+        partialActive = false;
         partialSpeaker = null;
         if (!c.text.trim() || !c.segmentId) return;
         lines.push({ id: c.segmentId, text: c.text, translation: null, speaker: c.speaker ?? null });
@@ -89,7 +93,7 @@
       <button class="close" title={t("Overlay.Close")} onclick={() => api.hideOverlay()}>✕</button>
     </div>
     <div class="lines">
-      {#if visible.length === 0 && !partial}
+      {#if visible.length === 0 && !partialActive}
         <p class="empty">{t("Overlay.Empty")}</p>
       {/if}
       {#each visible as line (line.id)}
@@ -102,8 +106,12 @@
           {/if}
         </div>
       {/each}
-      {#if partial && settings.SubtitleShowOriginal}
-        <p style="color: {settings.SubtitleOriginalColor}; opacity: {settings.SubtitlePartialOpacity}"><SpeakerBadge speaker={partialSpeaker} />{partial}</p>
+      {#if partialActive && settings.SubtitleShowOriginal}
+        {#if partial}
+          <p style="color: {settings.SubtitleOriginalColor}; opacity: {settings.SubtitlePartialOpacity}"><SpeakerBadge speaker={partialSpeaker} />{partial}</p>
+        {:else}
+          <p class="activity">{t("Timeline.Transcribing")}</p>
+        {/if}
       {/if}
     </div>
   </div>
@@ -172,5 +180,10 @@
   .empty {
     color: rgba(255, 255, 255, 0.5);
     font-size: 0.6em;
+  }
+  .activity {
+    color: rgba(255, 255, 255, 0.55);
+    font-style: italic;
+    font-size: 0.85em;
   }
 </style>
