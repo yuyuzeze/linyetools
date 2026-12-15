@@ -1,0 +1,55 @@
+  [partial] seg   0 clock    10.4s  decode  0.206s  '其实有好多的老年人， 他们是呃出门是特别不方便的， 但是呢天也冷了， 然后我们就'
+  [partial] seg   1 clock    19.8s  decode  0.090s  '完了以后呢， 我们就是附近三十公里或是二十公里。'
+  [partial] seg   1 clock    29.9s  decode  0.243s  '完了以后呢， 我们就是附近三十公里或者是二十公里以内呢， 免费嗯给这个把这个菜呢'
+  [partial] seg   2 clock    38.9s  decode  0.136s  '呃， 超市的话我们针对于超市有一些促销的产品， 比如说每天。'
+  [partial] seg   2 clock    49.1s  decode  0.294s  '呃， 超市的话， 我们针对于超市有一些促销的产品， 比如说每天呢我们超市中有一款'
+  [partial] seg   3 clock    58.8s  decode  0.178s  '比如说我们菜品区里面有呃三种蔬菜是呃低于市场价的， 我们专门针针对出来两三种菜。'
+  [partial] seg   4 clock    68.1s  decode  0.060s  '哦， 六毛钱一斤。'
+  [partial] seg   4 clock    78.3s  decode  0.241s  '哦， 六毛钱一斤， 呃然后就是他进超市买菜， 他可能想想买到一些便宜的东西， 其'
+  [partial] seg   5 clock    87.6s  decode  0.138s  '然后嗯其他的菜他可能也需要， 然后就是一个捆绑也算是一个。'
+  [partial] seg   5 clock    97.8s  decode  0.271s  '然后嗯其他的菜它可能也需要， 然后就是一个捆绑， 也算是一个看不见的捆绑式的一个'
+  [partial] seg   6 clock   107.7s  decode  0.155s  '然后价格的不同， 呃从这方面下手， 然后让呃更多的人走进我们的超市， 完了以后呢'
+  [partial] seg   7 clock   117.8s  decode  0.061s  '就是促进它的销售吧， 算是。'
+  [final  ] seg  10 clock   131.9s  decode  0.076s  '嗯， 那我说吧。'
+  [partial] seg  13 clock   142.3s  decode  0.075s  '因为是蛋糕嘛， 就是糕点之类的， 然后。'
+  [final  ] seg  13 clock   152.4s  decode  0.227s  '因为是蛋糕嘛， 就是糕点之类的， 然后就是嗯需要的人群肯定就是嗯小孩儿还有老人，'
+  [partial] seg  16 clock   162.2s  decode  0.104s  '嗯， 首先从这个咱们这个店面的装修， 我感觉就是呃。'
+  [partial] seg  18 clock   172.3s  decode  0.062s  '嗯， 厨房前厅就是。'
+  [final  ] seg  19 clock   182.1s  decode  0.073s  '嗯， 就这些地方， 然后。'
+  [partial] seg  22 clock   191.9s  decode  0.107s  '设立一个糕点销售区， 然后形成一个井然有序的这种店面。'
+  [partial] seg  23 clock   203.4s  decode  0.096s  '这种这种氛围吧， 从装修上就是要就是这种。'
+  [partial] seg  24 clock   213.9s  decode  0.086s  '嗯， 就是营造一种温馨的感觉。嗯， 比如说在电。'
+  [partial] seg  25 clock   224.2s  decode  0.134s  '制作蛋糕的这个过制作蛋糕过程的这个照片啦嗯还有。'
+  [final  ] seg  27 clock   234.4s  decode  0.088s  '就是可以起到起到一个很好的宣传效果。'
+  [partial] seg  30 clock   245.3s  decode  0.137s  '嗯， 咱可以就是促进就是这个打折优惠， 就是每次就是不同种类的蛋。'
+  [partial] seg  30 clock   255.5s  decode  0.307s  '嗯， 咱可以就是促进就是这个打折优惠， 就是每次就是不同种类的蛋糕， 嗯不不限于'
+  [partial] seg  32 clock   266.1s  decode  0.074s  '嗯， 还有就是这个。'
+  [partial] seg  33 clock   277.2s  decode  0.156s  '嗯， 这个蛋糕店的这个人群分类就是呃一方面就是这个学校的在学在校学生嗯就是。'
+  [final  ] seg  34 clock   287.8s  decode  0.103s  '嗯嗯主要就是他们的就是经济来源来自于父母嘛。'
+{
+ "model": "x-asr (sherpa-onnx int8)",
+ "load_time_sec": 2.26,
+ "peak_rss_mb": 559.1,
+ "rtf_final_only": 0.021,
+ "busy_ratio": 0.1316,
+ "final_latency_from_speech_end_sec": {
+  "mean": 0.585,
+  "p50": 0.587,
+  "p90": 0.699,
+  "max": 0.755
+ },
+ "time_to_first_caption_sec": {
+  "mean": 1.041,
+  "p50": 1.035,
+  "p90": 1.062,
+  "max": 1.067
+ },
+ "partial_display_lag_sec": {
+  "mean": 0.136,
+  "p50": 0.124,
+  "p90": 0.257,
+  "max": 0.44
+ },
+ "partials_run": 249,
+ "partials_dropped": 0
+}

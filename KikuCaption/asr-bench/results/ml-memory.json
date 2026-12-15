@@ -1,0 +1,53 @@
+{
+ "ja": {
+  "models": [
+   "ja"
+  ],
+  "rss_mb": 756.5,
+  "peak_wset_mb": 756.5,
+  "python_baseline_mb": 32.2
+ },
+ "en": {
+  "models": [
+   "en"
+  ],
+  "rss_mb": 832.7,
+  "peak_wset_mb": 832.7,
+  "python_baseline_mb": 31.3
+ },
+ "zh": {
+  "models": [
+   "zh"
+  ],
+  "rss_mb": 390.3,
+  "peak_wset_mb": 390.3,
+  "python_baseline_mb": 32.1
+ },
+ "ja+en": {
+  "models": [
+   "ja",
+   "en"
+  ],
+  "rss_mb": 1526.9,
+  "peak_wset_mb": 1526.9,
+  "python_baseline_mb": 31.3
+ },
+ "ja+zh": {
+  "models": [
+   "ja",
+   "zh"
+  ],
+  "rss_mb": 1085.1,
+  "peak_wset_mb": 1085.1,
+  "python_baseline_mb": 31.2
+ },
+ "en+zh": {
+  "models": [
+   "en",
+   "zh"
+  ],
+  "rss_mb": 1161.3,
+  "peak_wset_mb": 1161.3,
+  "python_baseline_mb": 31.2
+ }
+}

@@ -1,0 +1,1831 @@
+{
+ "model": "parakeet-v3 (sherpa-onnx int8) +hotwords",
+ "segments_file": "data/segments_en_2026-12-15.json",
+ "info": {
+  "model": "nvidia/parakeet-tdt-0.6b-v3",
+  "runtime": "sherpa-onnx 2.0.4",
+  "model_files_bytes": {
+   "decoder.int8.onnx": 11845274,
+   "encoder.int8.onnx": 653312901,
+   "joiner.int8.onnx": 6355277,
+   "tokens.txt": 93939
+  },
+  "model_size_mb": 640.5,
+  "precision": "int8",
+  "architecture": "FastConformer + TDT transducer, 0.6B",
+  "decoding": "modified_beam_search",
+  "hotwords": {
+   "file": "hotwords_en.txt",
+   "sequences": 39,
+   "score": 1.5,
+   "beam": 4
+  },
+  "language_hint": "auto",
+  "detected_languages": {},
+  "threads": 4
+ },
+ "threads": 4,
+ "partials_enabled": true,
+ "partial_step_sec": 1.0,
+ "audio_duration_sec": 300.0,
+ "speech_sec": 267.502,
+ "segments": 23,
+ "load_time_sec": 3.27,
+ "rss_after_load_mb": 699.1,
+ "peak_rss_mb": 1199.0,
+ "rtf_final_only": 0.0676,
+ "busy_ratio": 0.488,
+ "final_decode_sec": {
+  "mean": 0.787,
+  "p50": 0.865,
+  "p90": 1.213,
+  "max": 1.351
+ },
+ "final_latency_from_speech_end_sec": {
+  "mean": 1.394,
+  "p50": 1.335,
+  "p90": 1.964,
+  "max": 2.635
+ },
+ "time_to_first_caption_sec": {
+  "mean": 1.532,
+  "p50": 1.203,
+  "p90": 2.156,
+  "max": 2.726
+ },
+ "partial_display_lag_sec": {
+  "mean": 0.521,
+  "p50": 0.47,
+  "p90": 0.925,
+  "max": 1.924
+ },
+ "partials_run": 257,
+ "partials_dropped": 1,
+ "processing_finished_at_sec": 300.58,
+ "hypothesis": "Houston, we have a podcast. Welcome to the official podcast of the NASA Johnson Space Center, Episode 403, Positive Impacts. I'm Dane Turner and I'll be your host today. On this podcast, we bring in the experts, scientists, engineers, and astronauts all to let you know what's going on in the world of human spaceflight and more.The second member of Astronaut Group twenty three, also known as the Flies, is headed to the International Space Station.Chris Williams will be traveling to the ISS aboard Soyuz MS-28 to be part of Expedition 73 and 74 alongside the crew of NASA's SpaceX Crew 11.Chris grew up in Potomac, Maryland. He graduated from Stanford University in 2005 with a bachelor's degree in physics and earned a doctorate in physics from MIT in 2012, where his research was in astrophysics and early universe cosmology. He then became a board certified medical physicist, completing his residency training at Harvard Medical School in Boston.Before he became an astronaut, he worked as a clinical physicist and researcher in the radiation oncology department at the Bringham and Women's Hospital and Dana Farber Cancer Institute in Boston. His research focused on developing new image guidance techniques for cancer treatments, and he was the lead physicist for the Institute's MRI guided adaptive radiation therapy department.Let's find out more about this multi-talented astronaut ahead of his first spaceflight.Chris, welcome to Houston we have a super excited to be here. I'm a big fan of the podcast, so it's uh it's uh it's a real pleasure to to be on it, uh get a chance to be on it. That's wonderful.So let's start from the beginning. Where are you from and what was life like growing up for you?Yeah, so uh I was born in New York City, but uh grew up mostly uh in uh Potomac, Maryland, so the D C suburbs. UmAnd uh yeah, I don't I was always uhI don't know where it came from, but I was always super interested in space and wanting to be an astronaut as as far back as I can remember as a kid. And sothat kind of led me down the path of wanting to be a scientist. And so I, you know, I kind of always grew up interested in science, interested in uh in exploring and uh wanting to to kind of kind of follow that that path.You've got multiple physics degrees, a bachelor's from Stanford and a doctorate from Massachusetts Institute of Technology.And you did research in astrophysics, radio astronomy, and cosmology. I'd love to know some more about what you were studying. Yeah, absolutely. So uh what I worked on uh for my uh for my my doctorate, my PhD was trying to study the very, very early universe.And so the I can give you a really brief history of the universe uh in in in in five minutes. That'd be great. We we think the universe is about thirteen point eight billion or so years old. Our our Earth has only been around for four and a half of that. UmBut if you look at the universe today, we see a lot of structure. We see stars and galaxies with you know that are big dense objects with the vacuum of space with nothing between them.But if you uh if you look back at the very early universe, and we have something called the cosmic microwave background, which uh kind of gives us this little baby picture of the universe at only three hundred and eighty thousand years old, and we see that uh at the time of the cosmic microwave background, the universe wasSuper uniform, like to one part in a hundred thousand, the same everywhere seventy percent uh hydrogen, thirty percent helium.Over the intervening billions of years, little just areas of slightly higher density caused gravity to sort of collapse that super uniform, uh, super homogeneous, super the same everywhere universe down into the stars and galaxies we see today.And one of the challenges is that uh as astronomers, we look at stars and galaxies to tell us what's going on in the universe. And before stars and galaxies existed, it's kinda hard to figure that out.So one of the things that we can use is uh I told you the universe is seventy percent hydrogen. Well hydrogen uh actually interacts with radio waves. It can produce or absorb uh radio waves. Uh and uh so we can actually build auh an array of radio antennas that can look for this radio signal from hydrogen and try to look at how did this sort of collapse of the universe happen from this very uh very uniform universe to this clumpy universe where we have stars and galaxies today to see how those first stars formed.Uh so radio waves are a great way to do that. We're also trying to use things like the James Webb telescope to look back for older and older galaxies. Uh it's all kind of different ways of getting",
+ "segments_detail": [
+  {
+   "id": 0,
+   "start": 0.582,
+   "end": 17.372,
+   "ready": 17.5,
+   "partials": [
+    {
+     "audio_upto": 1.582,
+     "done": 1.785,
+     "text": "Houston we have a"
+    },
+    {
+     "audio_upto": 2.582,
+     "done": 2.888,
+     "text": "Houston we have"
+    },
+    {
+     "audio_upto": 3.582,
+     "done": 4.004,
+     "text": "Houston, we have a podcast. Welcome to the official podcast."
+    },
+    {
+     "audio_upto": 4.582,
+     "done": 5.095,
+     "text": "Houston we have a"
+    },
+    {
+     "audio_upto": 5.582,
+     "done": 6.021,
+     "text": "Houston we have a"
+    },
+    {
+     "audio_upto": 6.582,
+     "done": 7.102,
+     "text": "Houston we have a three."
+    },
+    {
+     "audio_upto": 7.582,
+     "done": 8.073,
+     "text": "Houston, we have a podcast. Welcome to the official podcast of the NASA Johnson Space Center, episode 403, Positive Impact."
+    },
+    {
+     "audio_upto": 8.582,
+     "done": 9.104,
+     "text": "Houston, we have a podcast. Welcome to the official podcast of the NASA Johnson Space Center, episode four oh three, Positive Impacts."
+    },
+    {
+     "audio_upto": 9.582,
+     "done": 10.22,
+     "text": "Houston, we have a podcast. Welcome to the official podcast of the NASA Johnson Space Center, episode 403: Positive Impacts. I'm Dane Turner and I'll be your host."
+    },
+    {
+     "audio_upto": 10.582,
+     "done": 11.303,
+     "text": "Houston we have a three Positive Impacts. I'm Dane Turner and I'll be your host today. On this podcast"
+    },
+    {
+     "audio_upto": 11.582,
+     "done": 12.388,
+     "text": "Houston, we have a podcast. Welcome to the official podcast of the NASA Johnson Space Center, Episode 403, Positive Impacts. I'm Dane Turner and I'll be your host today. On this podcast, we bring in the"
+    },
+    {
+     "audio_upto": 12.582,
+     "done": 13.424,
+     "text": "Houston, we have a podcast. Welcome to the official podcast of the NASA Johnson Space Center, Episode 403, Positive Impacts. I'm Dane Turner and I'll be your host today. On this podcast, we bring in the experts, scientists,"
+    },
+    {
+     "audio_upto": 13.582,
+     "done": 14.425,
+     "text": "Houston, we have a podcast. Welcome to the official podcast of the NASA Johnson Space Center, episode 403, Positive Impacts. I'm Dane Turner, and I'll be your host today. On this podcast, we bring in the experts, scientists, engineers, and athletes."
+    },
+    {
+     "audio_upto": 14.582,
+     "done": 15.499,
+     "text": "Houston, we have a podcast. Welcome to the official podcast of the NASA Johnson Space Center, Episode four hundred three, Positive Impacts. I'm Dane Turner and I'll be your host today. On this podcast, we bring in the experts, scientists, engineers, and astronauts all to let you know."
+    },
+    {
+     "audio_upto": 15.582,
+     "done": 16.554,
+     "text": "Houston, we have a podcast. Welcome to the official podcast of the NASA Johnson Space Center, Episode 403, Positive Impacts. I'm Dane Turner, and I'll be your host today. On this podcast, we bring in the experts, scientists, engineers, and astronauts all to let you know what's going on in the world."
+    },
+    {
+     "audio_upto": 16.582,
+     "done": 17.59,
+     "text": "Houston, we have a podcast. Welcome to the official podcast of the NASA Johnson Space Center, episode four oh three, Positive Impacts. I'm Dane Turner and I'll be your host today. On this podcast, we bring in the experts, scientists, engineers, and astronauts all to let you know what's going on in the world of human spaceflight."
+    }
+   ],
+   "final": {
+    "text": "Houston, we have a podcast. Welcome to the official podcast of the NASA Johnson Space Center, Episode 403, Positive Impacts. I'm Dane Turner and I'll be your host today. On this podcast, we bring in the experts, scientists, engineers, and astronauts all to let you know what's going on in the world of human spaceflight and more.",
+    "done": 18.796,
+    "decode": 1.2059,
+    "latency_from_speech_end": 1.424
+   }
+  },
+  {
+   "id": 1,
+   "start": 17.862,
+   "end": 23.5,
+   "ready": 24.0,
+   "partials": [
+    {
+     "audio_upto": 18.862,
+     "done": 18.962,
+     "text": "Second member of Ash."
+    },
+    {
+     "audio_upto": 19.862,
+     "done": 20.036,
+     "text": "Second member of Astronaut Group twenty three"
+    },
+    {
+     "audio_upto": 20.862,
+     "done": 21.095,
+     "text": "The second member of Astronaut Group twenty three, also known as the"
+    },
+    {
+     "audio_upto": 21.862,
+     "done": 22.142,
+     "text": "The second member of Astronaut Group twenty three, also known as the Flies, is headed to the"
+    },
+    {
+     "audio_upto": 22.862,
+     "done": 23.246,
+     "text": "The second member of Astronaut Group twenty three, also known as the Flies, is headed to the International Space Force."
+    }
+   ],
+   "final": {
+    "text": "The second member of Astronaut Group twenty three, also known as the Flies, is headed to the International Space Station.",
+    "done": 24.405,
+    "decode": 0.4054,
+    "latency_from_speech_end": 0.905
+   }
+  },
+  {
+   "id": 2,
+   "start": 24.166,
+   "end": 33.58,
+   "ready": 34.1,
+   "partials": [
+    {
+     "audio_upto": 25.166,
+     "done": 25.369,
+     "text": "Williams will be travelling."
+    },
+    {
+     "audio_upto": 26.166,
+     "done": 26.481,
+     "text": "Chris Williams will be travelling to the"
+    },
+    {
+     "audio_upto": 27.166,
+     "done": 27.536,
+     "text": "Chris Williams will be travelling to the ISS aboard Soyuz"
+    },
+    {
+     "audio_upto": 28.166,
+     "done": 28.442,
+     "text": "Chris Williams will be travelling to the ISS aboard Soyuz M S twenty eight to be"
+    },
+    {
+     "audio_upto": 29.166,
+     "done": 29.521,
+     "text": "Chris Williams will be traveling to the ISS aboard Soyuz M S twenty eight to be part of Exhibition."
+    },
+    {
+     "audio_upto": 30.166,
+     "done": 30.6,
+     "text": "Chris Williams will be traveling to the ISS aboard Soyuz MS twenty eight to be part of Expedition seventy three and"
+    },
+    {
+     "audio_upto": 31.166,
+     "done": 31.631,
+     "text": "Chris Williams will be traveling to the ISS aboard Soyuz MS-28 to be part of Expedition 73 and 74 alongside"
+    },
+    {
+     "audio_upto": 32.166,
+     "done": 32.703,
+     "text": "Chris Williams will be traveling to the ISS aboard Soyuz MS-28 to be part of Expedition 73 and 74 alongside the crew of NASA."
+    },
+    {
+     "audio_upto": 33.166,
+     "done": 33.821,
+     "text": "Chris Williams will be traveling to the ISS aboard Soyuz MS-28 to be part of Expedition 73 and 74 alongside the crew of NASA's SpaceX crew."
+    }
+   ],
+   "final": {
+    "text": "Chris Williams will be traveling to the ISS aboard Soyuz MS-28 to be part of Expedition 73 and 74 alongside the crew of NASA's SpaceX Crew 11.",
+    "done": 35.113,
+    "decode": 1.0128,
+    "latency_from_speech_end": 1.533
+   }
+  },
+  {
+   "id": 3,
+   "start": 34.086,
+   "end": 52.892,
+   "ready": 53.0,
+   "partials": [
+    {
+     "audio_upto": 35.086,
+     "done": 35.313,
+     "text": ""
+    },
+    {
+     "audio_upto": 36.086,
+     "done": 36.36,
+     "text": "Chris grew up in Potomac, Maryland."
+    },
+    {
+     "audio_upto": 37.086,
+     "done": 37.485,
+     "text": "Chris grew up in Potomac, Maryland. He graduated from Stanford University."
+    },
+    {
+     "audio_upto": 38.086,
+     "done": 38.549,
+     "text": "Chris grew up in Potomac, Maryland. He graduated from Stanford University in 2005."
+    },
+    {
+     "audio_upto": 39.086,
+     "done": 39.443,
+     "text": "Chris grew up in Potomac, Maryland. He graduated from Stanford University in 2005 with a bachelor's degree."
+    },
+    {
+     "audio_upto": 40.086,
+     "done": 40.503,
+     "text": "Chris grew up in Potomac, Maryland. He graduated from Stanford University in 2005 with a bachelor's degree in physics."
+    },
+    {
+     "audio_upto": 41.086,
+     "done": 41.623,
+     "text": "Chris grew up in Potomac, Maryland. He graduated from Stanford University in 2005 with a bachelor's degree in physics and earned a doctorate in."
+    },
+    {
+     "audio_upto": 42.086,
+     "done": 42.658,
+     "text": "Chris grew up in Potomac, Maryland. He graduated from Stanford University in 2005 with a bachelor's degree in physics and earned a doctorate in physics from MIT."
+    },
+    {
+     "audio_upto": 43.086,
+     "done": 43.712,
+     "text": "Chris grew up in Potomac, Maryland. He graduated from Stanford University in 2005 with a bachelor's degree in physics and earned a doctorate in physics from MIT in 2012."
+    },
+    {
+     "audio_upto": 44.086,
+     "done": 44.743,
+     "text": "Chris grew up in Potomac, Maryland. He graduated from Stanford University in 2005 with a bachelor's degree in physics and earned a doctorate in physics from MIT in 2012, where his research was in"
+    },
+    {
+     "audio_upto": 45.086,
+     "done": 45.84,
+     "text": "Chris grew up in Potomac, Maryland. He graduated from Stanford University in 2005 with a bachelor's degree in physics and earned a doctorate in physics from MIT in 2012, where his research was in astrophysics and"
+    },
+    {
+     "audio_upto": 46.086,
+     "done": 46.905,
+     "text": "Chris grew up in Potomac, Maryland. He graduated from Stanford University in 2005 with a bachelor's degree in physics and earned a doctorate in physics from MIT in 2012, where his research was in astrophysics and early universe cosmos."
+    },
+    {
+     "audio_upto": 47.086,
+     "done": 48.014,
+     "text": "Chris grew up in Potomac, Maryland. He graduated from Stanford University in 2005 with a bachelor's degree in physics and earned a doctorate in physics from MIT in 2012, where his research was in astrophysics and early universe cosmology."
+    },
+    {
+     "audio_upto": 48.086,
+     "done": 49.027,
+     "text": "Chris grew up in Potomac, Maryland. He graduated from Stanford University in 2005 with a bachelor's degree in physics and earned a doctorate in physics from MIT in 2012, where his research was in astrophysics and early universe cosmology. He then became a board"
+    },
+    {
+     "audio_upto": 49.086,
+     "done": 50.047,
+     "text": "Chris grew up in Potomac, Maryland. He graduated from Stanford University in 2005 with a bachelor's degree in physics and earned a doctorate in physics from MIT in 2012, where his research was in astrophysics and early universe cosmology. He then became a board-certified medical physicist."
+    },
+    {
+     "audio_upto": 50.086,
+     "done": 51.147,
+     "text": "Chris grew up in Potomac, Maryland. He graduated from Stanford University in 2005 with a bachelor's degree in physics and earned a doctorate in physics from MIT in 2012, where his research was in astrophysics and early universe cosmology. He then became a board certified medical physicist, completing his"
+    },
+    {
+     "audio_upto": 51.086,
+     "done": 52.285,
+     "text": "Chris grew up in Potomac, Maryland. He graduated from Stanford University in 2005 with a bachelor's degree in physics and earned a doctorate in physics from MIT in 2012, where his research was in astrophysics and early universe cosmology. He then became a board certified medical physicist, completing his residency training."
+    },
+    {
+     "audio_upto": 52.086,
+     "done": 53.535,
+     "text": "Chris grew up in Potomac, Maryland. He graduated from Stanford University in 2005 with a bachelor's degree in physics and earned a doctorate in physics from MIT in 2012, where his research was in astrophysics and early universe cosmology. He then became a board certified medical physicist, completing his residency training at Harvard Medical School."
+    }
+   ],
+   "final": {
+    "text": "Chris grew up in Potomac, Maryland. He graduated from Stanford University in 2005 with a bachelor's degree in physics and earned a doctorate in physics from MIT in 2012, where his research was in astrophysics and early universe cosmology. He then became a board certified medical physicist, completing his residency training at Harvard Medical School in Boston.",
+    "done": 54.886,
+    "decode": 1.3512,
+    "latency_from_speech_end": 1.994
+   }
+  },
+  {
+   "id": 4,
+   "start": 53.158,
+   "end": 71.9,
+   "ready": 72.0,
+   "partials": [
+    {
+     "audio_upto": 54.158,
+     "done": 54.987,
+     "text": "Before he became an astronaut."
+    },
+    {
+     "audio_upto": 55.158,
+     "done": 55.325,
+     "text": "Before he became an astronaut, he worked as a"
+    },
+    {
+     "audio_upto": 56.158,
+     "done": 56.39,
+     "text": "Before he became an astronaut, he worked as a clinical physicist and"
+    },
+    {
+     "audio_upto": 57.158,
+     "done": 57.444,
+     "text": "Before he became an astronaut, he worked as a clinical physicist and researcher in the radio."
+    },
+    {
+     "audio_upto": 58.158,
+     "done": 58.545,
+     "text": "Before he became an astronaut, he worked as a clinical physicist and researcher in the radiation oncology department."
+    },
+    {
+     "audio_upto": 59.158,
+     "done": 59.724,
+     "text": "Before he became an astronaut, he worked as a clinical physicist and researcher in the radiation oncology department at the Bringham and"
+    },
+    {
+     "audio_upto": 60.158,
+     "done": 61.128,
+     "text": "Before he became an astronaut, he worked as a clinical physicist and researcher in the radiation oncology department at the Bringham and Women's Hospital."
+    },
+    {
+     "audio_upto": 61.158,
+     "done": 62.121,
+     "text": "Before he became an astronaut, he worked as a clinical physicist and researcher in the radiation oncology department at the Bringham and Women's Hospital and Dana Farber campus."
+    },
+    {
+     "audio_upto": 62.158,
+     "done": 62.822,
+     "text": "Before he became an astronaut, he worked as a clinical physicist and researcher in the radiation oncology department at the Bringham and Women's Hospital and Dana Farber Cancer Institute in Boston."
+    },
+    {
+     "audio_upto": 63.158,
+     "done": 63.824,
+     "text": "Before he became an astronaut, he worked as a clinical physicist and researcher in the radiation oncology department at the Bringham and Women's Hospital and Dana Farber Cancer Institute in Boston."
+    },
+    {
+     "audio_upto": 64.158,
+     "done": 64.891,
+     "text": "Before he became an astronaut, he worked as a clinical physicist and researcher in the radiation oncology department at the Bringham and Women's Hospital and Dana Farber Cancer Institute in Boston. His research focused on developing"
+    },
+    {
+     "audio_upto": 65.158,
+     "done": 65.924,
+     "text": "Before he became an astronaut, he worked as a clinical physicist and researcher in the radiation oncology department at the Bringham and Women's Hospital and Dana Farber Cancer Institute in Boston. His research focused on developing new image guidance."
+    },
+    {
+     "audio_upto": 66.158,
+     "done": 66.982,
+     "text": "Before he became an astronaut, he worked as a clinical physicist and researcher in the radiation oncology department at the Bringham and Women's Hospital and Dana Farber Cancer Institute in Boston. His research focused on developing new image guidance techniques for."
+    },
+    {
+     "audio_upto": 67.158,
+     "done": 68.026,
+     "text": "Before he became an astronaut, he worked as a clinical physicist and researcher in the radiation oncology department at the Bringham and Women's Hospital and Dana Farber Cancer Institute in Boston. His research focused on developing new image guidance techniques for cancer treatments and"
+    },
+    {
+     "audio_upto": 68.158,
+     "done": 69.144,
+     "text": "Before he became an astronaut, he worked as a clinical physicist and researcher in the radiation oncology department at the Bringham and Women's Hospital and Dana Farber Cancer Institute in Boston. His research focused on developing new image guidance techniques for cancer treatments, and he was the lead physicist."
+    },
+    {
+     "audio_upto": 69.158,
+     "done": 70.171,
+     "text": "Before he became an astronaut, he worked as a clinical physicist and researcher in the radiation oncology department at the Bringham and Women's Hospital and Dana Farber Cancer Institute in Boston. His research focused on developing new image guidance techniques for cancer treatments, and he was the lead physicist for the Institute's"
+    },
+    {
+     "audio_upto": 70.158,
+     "done": 71.39,
+     "text": "Before he became an astronaut, he worked as a clinical physicist and researcher in the radiation oncology department at the Bringham and Women's Hospital and Dana Farber Cancer Institute in Boston. His research focused on developing new image guidance techniques for cancer treatments, and he was the lead physicist for the Institute's MRI guided adaptability."
+    },
+    {
+     "audio_upto": 71.158,
+     "done": 72.529,
+     "text": "Before he became an astronaut, he worked as a clinical physicist and researcher in the radiation oncology department at the Bringham and Women's Hospital and Dana Farber Cancer Institute in Boston. His research focused on developing new image guidance techniques for cancer treatments, and he was the lead physicist for the Institute's MRI guided adaptive radiation therapy."
+    }
+   ],
+   "final": {
+    "text": "Before he became an astronaut, he worked as a clinical physicist and researcher in the radiation oncology department at the Bringham and Women's Hospital and Dana Farber Cancer Institute in Boston. His research focused on developing new image guidance techniques for cancer treatments, and he was the lead physicist for the Institute's MRI guided adaptive radiation therapy department.",
+    "done": 73.744,
+    "decode": 1.2153,
+    "latency_from_speech_end": 1.844
+   }
+  },
+  {
+   "id": 5,
+   "start": 72.166,
+   "end": 76.396,
+   "ready": 76.9,
+   "partials": [
+    {
+     "audio_upto": 73.166,
+     "done": 73.842,
+     "text": ""
+    },
+    {
+     "audio_upto": 74.166,
+     "done": 74.32,
+     "text": "Let's find out more about this multi talented"
+    },
+    {
+     "audio_upto": 75.166,
+     "done": 75.378,
+     "text": "Let's find out more about this multi talented astronaut ahead of his"
+    },
+    {
+     "audio_upto": 76.166,
+     "done": 76.457,
+     "text": "Let's find out more about this multi-talented astronaut ahead of his first spaceflight."
+    }
+   ],
+   "final": {
+    "text": "Let's find out more about this multi-talented astronaut ahead of his first spaceflight.",
+    "done": 77.203,
+    "decode": 0.3027,
+    "latency_from_speech_end": 0.807
+   }
+  },
+  {
+   "id": 6,
+   "start": 96.582,
+   "end": 108.588,
+   "ready": 109.1,
+   "partials": [
+    {
+     "audio_upto": 97.582,
+     "done": 97.687,
+     "text": "Chris."
+    },
+    {
+     "audio_upto": 98.582,
+     "done": 98.785,
+     "text": "Chris, welcome to Houston we have a podcast."
+    },
+    {
+     "audio_upto": 99.582,
+     "done": 99.825,
+     "text": "Chris, welcome to Houston we have a podcast. Thanks for coming on the show today."
+    },
+    {
+     "audio_upto": 100.582,
+     "done": 100.914,
+     "text": "Chris, welcome to Houston we have a"
+    },
+    {
+     "audio_upto": 101.582,
+     "done": 102.133,
+     "text": "Chris, welcome to Houston we have a"
+    },
+    {
+     "audio_upto": 102.582,
+     "done": 103.391,
+     "text": "Chris, welcome to Houston we have a coming on the show today."
+    },
+    {
+     "audio_upto": 103.582,
+     "done": 104.491,
+     "text": "Chris, welcome to Houston we have a super excited to be here. I'm a big fan of the podcast."
+    },
+    {
+     "audio_upto": 104.582,
+     "done": 105.205,
+     "text": "Chris, welcome to Houston we have a coming on the show today. Oh, thanks very much for having me. I'm super excited to be here. I'm a big fan of the podcast, so it's uh"
+    },
+    {
+     "audio_upto": 105.582,
+     "done": 106.271,
+     "text": "Chris, welcome to Houston we have a coming on the show today. Oh, thanks very much for having me. I'm super excited to be here. I'm a big fan of the podcast, so it's a real pleasure."
+    },
+    {
+     "audio_upto": 106.582,
+     "done": 107.367,
+     "text": "Chris, welcome to Houston we have a super excited to be here. I'm a big fan of the podcast, so it's uh it's uh it's a real pleasure to to be on it."
+    },
+    {
+     "audio_upto": 107.582,
+     "done": 108.329,
+     "text": "Chris, welcome to Houston we have a coming on the show today. Oh, thanks very much for having me. I'm super excited to be here. I'm a big fan of the podcast, so it's uh it's uh it's a real pleasure to to be on it, uh get a chance to be on it."
+    },
+    {
+     "audio_upto": 108.582,
+     "done": 109.456,
+     "text": "Chris, welcome to Houston we have a super excited to be here. I'm a big fan of the podcast, so it's uh it's uh it's a real pleasure to to be on it, uh get a chance to be on it. That's wonderful."
+    }
+   ],
+   "final": {
+    "text": "Chris, welcome to Houston we have a super excited to be here. I'm a big fan of the podcast, so it's uh it's uh it's a real pleasure to to be on it, uh get a chance to be on it. That's wonderful.",
+    "done": 110.322,
+    "decode": 0.8651,
+    "latency_from_speech_end": 1.734
+   }
+  },
+  {
+   "id": 7,
+   "start": 108.966,
+   "end": 113.1,
+   "ready": 113.6,
+   "partials": [
+    {
+     "audio_upto": 109.966,
+     "done": 110.421,
+     "text": "So let's start from the beginning."
+    },
+    {
+     "audio_upto": 110.966,
+     "done": 111.122,
+     "text": "So let's start from the beginning. Where are you"
+    },
+    {
+     "audio_upto": 111.966,
+     "done": 112.181,
+     "text": "So let's start from the beginning. Where are you from?"
+    },
+    {
+     "audio_upto": 112.966,
+     "done": 113.25,
+     "text": "So let's start from the beginning. Where are you from and what was life like growing up for you?"
+    }
+   ],
+   "final": {
+    "text": "So let's start from the beginning. Where are you from and what was life like growing up for you?",
+    "done": 113.865,
+    "decode": 0.2653,
+    "latency_from_speech_end": 0.765
+   }
+  },
+  {
+   "id": 8,
+   "start": 113.574,
+   "end": 122.188,
+   "ready": 122.7,
+   "partials": [
+    {
+     "audio_upto": 114.574,
+     "done": 114.669,
+     "text": "Yeah."
+    },
+    {
+     "audio_upto": 115.574,
+     "done": 115.725,
+     "text": "Yeah, so uh I was born in"
+    },
+    {
+     "audio_upto": 116.574,
+     "done": 116.789,
+     "text": "Yeah, so uh I was born in New York City but"
+    },
+    {
+     "audio_upto": 117.574,
+     "done": 117.824,
+     "text": "Yeah, so uh I was born in New York City but uh grew up"
+    },
+    {
+     "audio_upto": 118.574,
+     "done": 118.889,
+     "text": "Yeah, so uh I was born in New York City but uh grew up mostly uh"
+    },
+    {
+     "audio_upto": 119.574,
+     "done": 119.957,
+     "text": "Yeah, so uh I was born in New York City but uh grew up mostly uh in uh Potoma"
+    },
+    {
+     "audio_upto": 120.574,
+     "done": 121.011,
+     "text": "Yeah, so uh I was born in New York City but uh grew up mostly uh in uh potomac, Maryland, so the"
+    },
+    {
+     "audio_upto": 121.574,
+     "done": 122.068,
+     "text": "Yeah, so uh I was born in New York City but uh grew up mostly uh in uh Potomac, Maryland, so the D C suburbs."
+    }
+   ],
+   "final": {
+    "text": "Yeah, so uh I was born in New York City, but uh grew up mostly uh in uh Potomac, Maryland, so the D C suburbs. Um",
+    "done": 123.234,
+    "decode": 0.5338,
+    "latency_from_speech_end": 1.046
+   }
+  },
+  {
+   "id": 9,
+   "start": 122.758,
+   "end": 125.996,
+   "ready": 126.5,
+   "partials": [
+    {
+     "audio_upto": 123.758,
+     "done": 123.839,
+     "text": "And uh"
+    },
+    {
+     "audio_upto": 124.758,
+     "done": 124.918,
+     "text": "And uh yeah, I don't I was"
+    },
+    {
+     "audio_upto": 125.758,
+     "done": 125.945,
+     "text": "And uh yeah, I don't I was always uh"
+    }
+   ],
+   "final": {
+    "text": "And uh yeah, I don't I was always uh",
+    "done": 126.721,
+    "decode": 0.2208,
+    "latency_from_speech_end": 0.725
+   }
+  },
+  {
+   "id": 10,
+   "start": 126.47,
+   "end": 135.98,
+   "ready": 136.5,
+   "partials": [
+    {
+     "audio_upto": 127.47,
+     "done": 127.616,
+     "text": "I don't know where it came from."
+    },
+    {
+     "audio_upto": 128.47,
+     "done": 128.636,
+     "text": ""
+    },
+    {
+     "audio_upto": 129.47,
+     "done": 129.712,
+     "text": ""
+    },
+    {
+     "audio_upto": 130.47,
+     "done": 130.719,
+     "text": ""
+    },
+    {
+     "audio_upto": 131.47,
+     "done": 131.801,
+     "text": "I don't know where it came from, but I was always super interested in space and wanting"
+    },
+    {
+     "audio_upto": 132.47,
+     "done": 132.857,
+     "text": "I don't know where it came from, but I was always super interested in space and wanting to be an astronaut."
+    },
+    {
+     "audio_upto": 133.47,
+     "done": 133.903,
+     "text": "Know where it came from, but I was always super interested in space and wanting to be an astronaut as as far back."
+    },
+    {
+     "audio_upto": 134.47,
+     "done": 135.002,
+     "text": "I don't know where it came from, but I was always super interested in space and wanting to be an astronaut as as far back as I can remember."
+    },
+    {
+     "audio_upto": 135.47,
+     "done": 136.029,
+     "text": "know where it came from, but I was always super interested in space and wanting to be an astronaut as as far back as I can remember as a kid. And so"
+    }
+   ],
+   "final": {
+    "text": "I don't know where it came from, but I was always super interested in space and wanting to be an astronaut as as far back as I can remember as a kid. And so",
+    "done": 137.075,
+    "decode": 0.5745,
+    "latency_from_speech_end": 1.095
+   }
+  },
+  {
+   "id": 11,
+   "start": 136.87,
+   "end": 150.7,
+   "ready": 151.2,
+   "partials": [
+    {
+     "audio_upto": 137.87,
+     "done": 137.958,
+     "text": "That kinda led me"
+    },
+    {
+     "audio_upto": 138.87,
+     "done": 139.031,
+     "text": "That kinda led me down the path."
+    },
+    {
+     "audio_upto": 139.87,
+     "done": 140.09,
+     "text": "That kinda led me down the path of wanting to be a"
+    },
+    {
+     "audio_upto": 140.87,
+     "done": 141.129,
+     "text": "That kinda led me down the path of wanting to be a scientist and so"
+    },
+    {
+     "audio_upto": 141.87,
+     "done": 142.192,
+     "text": "that kinda led me down the path of wanting to be a scientist and so I you know I kind of"
+    },
+    {
+     "audio_upto": 142.87,
+     "done": 143.272,
+     "text": "That kind of led me down the path of wanting to be a scientist, and so I you know, I kind of always grew up interested."
+    },
+    {
+     "audio_upto": 143.87,
+     "done": 144.345,
+     "text": "That kind of led me down the path of wanting to be a scientist. And so I, you know, I kind of always grew up interested in science."
+    },
+    {
+     "audio_upto": 144.87,
+     "done": 145.37,
+     "text": "That kind of led me down the path of wanting to be a scientist. And so I, you know, I kind of always grew up interested in science, interested in"
+    },
+    {
+     "audio_upto": 145.87,
+     "done": 146.445,
+     "text": "That kind of led me down the path of wanting to be a scientist. And so I, you know, I kind of always grew up interested in science, interested in uh"
+    },
+    {
+     "audio_upto": 146.87,
+     "done": 147.5,
+     "text": "that kind of led me down the path of wanting to be a scientist. And so I you know, I kind of always grew up interested in science, interested in uh in exploring."
+    },
+    {
+     "audio_upto": 147.87,
+     "done": 148.569,
+     "text": "that kinda led me down the path of wanting to be a scientist and so I you know I kind of always grew up interested in science, interested in uh in exploring and uh want"
+    },
+    {
+     "audio_upto": 148.87,
+     "done": 149.6,
+     "text": "that kinda led me down the path of wanting to be a scientist. And so I you know, I kind of always grew up interested in science, interested in uh in exploring and uh wanting to to kinda"
+    },
+    {
+     "audio_upto": 149.87,
+     "done": 150.674,
+     "text": "that kinda led me down the path of wanting to be a scientist. And so I, you know, I kind of always grew up interested in science, interested in uh in exploring and uh wanting to to kinda kinda follow that"
+    }
+   ],
+   "final": {
+    "text": "that kind of led me down the path of wanting to be a scientist. And so I, you know, I kind of always grew up interested in science, interested in uh in exploring and uh wanting to to kind of kind of follow that that path.",
+    "done": 151.997,
+    "decode": 0.797,
+    "latency_from_speech_end": 1.297
+   }
+  },
+  {
+   "id": 12,
+   "start": 152.87,
+   "end": 159.276,
+   "ready": 159.8,
+   "partials": [
+    {
+     "audio_upto": 153.87,
+     "done": 153.959,
+     "text": "You've got multiple"
+    },
+    {
+     "audio_upto": 154.87,
+     "done": 155.039,
+     "text": "You've got multiple physics degrees, uh"
+    },
+    {
+     "audio_upto": 155.87,
+     "done": 156.088,
+     "text": "You've got multiple physics degrees, a bachelor's from Stanford."
+    },
+    {
+     "audio_upto": 156.87,
+     "done": 157.126,
+     "text": "You've got multiple physics degrees, a bachelor's from Stanford and a doctor's"
+    },
+    {
+     "audio_upto": 157.87,
+     "done": 158.18,
+     "text": "You've got multiple physics degrees, a bachelor's from Stanford and a doctorate from Massachusetts."
+    },
+    {
+     "audio_upto": 158.87,
+     "done": 159.273,
+     "text": "You've got multiple physics degrees, a bachelor's from Stanford and a doctorate from Massachusetts Institute of Technology."
+    }
+   ],
+   "final": {
+    "text": "You've got multiple physics degrees, a bachelor's from Stanford and a doctorate from Massachusetts Institute of Technology.",
+    "done": 160.24,
+    "decode": 0.4397,
+    "latency_from_speech_end": 0.964
+   }
+  },
+  {
+   "id": 13,
+   "start": 159.686,
+   "end": 177.084,
+   "ready": 177.2,
+   "partials": [
+    {
+     "audio_upto": 160.686,
+     "done": 160.797,
+     "text": ""
+    },
+    {
+     "audio_upto": 161.686,
+     "done": 161.842,
+     "text": "And you did research in astrophysics?"
+    },
+    {
+     "audio_upto": 162.686,
+     "done": 162.909,
+     "text": "And you did research in astrophysics, radio astronomy"
+    },
+    {
+     "audio_upto": 163.686,
+     "done": 163.954,
+     "text": "And you did research in astrophysics, radio astronomy, and cosmology."
+    },
+    {
+     "audio_upto": 164.686,
+     "done": 165.008,
+     "text": "And you did research in astrophysics, radio astronomy, and cosmology."
+    },
+    {
+     "audio_upto": 165.686,
+     "done": 166.067,
+     "text": "And you did research in astrophysics, radio astronomy, and cosmology. I'd love to know some more about what you were."
+    },
+    {
+     "audio_upto": 166.686,
+     "done": 167.116,
+     "text": "And you did research in astrophysics, radioastronomy, and cosmology. I'd love to know some more about what you were studying."
+    },
+    {
+     "audio_upto": 167.686,
+     "done": 168.228,
+     "text": "And you did research in astrophysics, radio astronomy, and cosmology. I'd love to know some more about what you were studying. Yeah, absolutely."
+    },
+    {
+     "audio_upto": 168.686,
+     "done": 169.237,
+     "text": "And you did research in astrophysics, radio astronomy, and cosmology. I'd love to know some more about what you were studying. Yeah, absolutely."
+    },
+    {
+     "audio_upto": 169.686,
+     "done": 170.302,
+     "text": "And you did research in astrophysics, radio astronomy, and cosmology. I'd love to know some more about what you were studying. Yeah, absolutely. So uh what I"
+    },
+    {
+     "audio_upto": 170.686,
+     "done": 171.386,
+     "text": "And you did research in astrophysics, radio astronomy, and cosmology. I'd love to know some more about what you were studying. Yeah, absolutely. So uh what I worked on uh"
+    },
+    {
+     "audio_upto": 171.686,
+     "done": 172.478,
+     "text": "And you did research in astrophysics, radio astronomy, and cosmology. I'd love to know some more about what you were studying. Yeah, absolutely. So uh what I worked on uh for my"
+    },
+    {
+     "audio_upto": 172.686,
+     "done": 173.642,
+     "text": "And you did research in astrophysics, radio astronomy, and cosmology. I'd love to know some more about what you were studying. Yeah, absolutely. So uh what I worked on uh for my uh for my my doctor."
+    },
+    {
+     "audio_upto": 173.686,
+     "done": 174.646,
+     "text": "And you did research in astrophysics, radio astronomy, and cosmology. I'd love to know some more about what you were studying. Yeah, absolutely. So uh what I worked on uh for my uh for my my doctorate, my PhD."
+    },
+    {
+     "audio_upto": 174.686,
+     "done": 175.7,
+     "text": "And you did research in astrophysics, radio astronomy, and cosmology. I'd love to know some more about what you were studying. Yeah, absolutely. So uh what I worked on uh for my uh for my my doctorate, my PhD was trying to"
+    },
+    {
+     "audio_upto": 175.686,
+     "done": 176.811,
+     "text": "And you did research in astrophysics, radio astronomy, and cosmology. I'd love to know some more about what you were studying. Yeah, absolutely. So uh what I worked on uh for my uh for my my doctorate, my PhD was trying to study the very"
+    },
+    {
+     "audio_upto": 176.686,
+     "done": 178.61,
+     "text": "And you did research in astrophysics, radio astronomy, and cosmology. I'd love to know some more about what you were studying. Yeah, absolutely. So uh what I worked on uh for my uh for my my doctorate, my PhD was trying to study the very, very early universe."
+    }
+   ],
+   "final": {
+    "text": "And you did research in astrophysics, radio astronomy, and cosmology. I'd love to know some more about what you were studying. Yeah, absolutely. So uh what I worked on uh for my uh for my my doctorate, my PhD was trying to study the very, very early universe.",
+    "done": 179.719,
+    "decode": 1.1091,
+    "latency_from_speech_end": 2.635
+   }
+  },
+  {
+   "id": 14,
+   "start": 177.158,
+   "end": 192.188,
+   "ready": 192.3,
+   "partials": [
+    {
+     "audio_upto": 179.158,
+     "done": 179.884,
+     "text": "So the I can give you a"
+    },
+    {
+     "audio_upto": 180.158,
+     "done": 180.383,
+     "text": "And so the I can give you a really brief"
+    },
+    {
+     "audio_upto": 181.158,
+     "done": 181.465,
+     "text": "And so the I can give you a really brief history of the universe."
+    },
+    {
+     "audio_upto": 182.158,
+     "done": 182.481,
+     "text": "And so the I can give you a really brief history of the universe uh in in in"
+    },
+    {
+     "audio_upto": 183.158,
+     "done": 183.554,
+     "text": "And so the I can give you a really brief history of the universe uh in in in in five minutes."
+    },
+    {
+     "audio_upto": 184.158,
+     "done": 184.616,
+     "text": "And so the I can give you a really brief history of the universe uh in in in in five minutes. That'd be great."
+    },
+    {
+     "audio_upto": 185.158,
+     "done": 185.678,
+     "text": "And so the I can give you a really brief history of the universe uh in in in in five minutes. That'd be great. We we think the universe is a"
+    },
+    {
+     "audio_upto": 186.158,
+     "done": 186.739,
+     "text": "And so the I can give you a really brief history of the universe uh in in in in five minutes. We we think the universe is about thirteen"
+    },
+    {
+     "audio_upto": 187.158,
+     "done": 187.78,
+     "text": "And so the I can give you a really brief history of the universe uh in in in in five minutes. We we think the universe is about thirteen point eight billion"
+    },
+    {
+     "audio_upto": 188.158,
+     "done": 188.86,
+     "text": "And so the I can give you a really brief history of the universe uh in in in in five minutes. That'd be great. We we think the universe is about thirteen point eight billion or so years."
+    },
+    {
+     "audio_upto": 189.158,
+     "done": 189.92,
+     "text": "And so the I can give you a really brief history of the universe uh in in in in five minutes."
+    },
+    {
+     "audio_upto": 190.158,
+     "done": 191.029,
+     "text": "And so the I can give you a really brief history of the universe uh in in in in five minutes."
+    },
+    {
+     "audio_upto": 191.158,
+     "done": 192.058,
+     "text": "And so the I can give you a really brief history of the universe uh in in in in five minutes. That'd be great. We we think the universe is about thirteen point eight billion or so years old. Our our Earth has only been around for four and a half of that."
+    },
+    {
+     "audio_upto": 192.158,
+     "done": 193.091,
+     "text": "And so the I can give you a really brief history of the universe uh in in in in five minutes. That'd be great. We we think the universe is about thirteen point eight billion or so years old. Our our Earth has only been around for four and a half of that. Um"
+    }
+   ],
+   "final": {
+    "text": "And so the I can give you a really brief history of the universe uh in in in in five minutes. That'd be great. We we think the universe is about thirteen point eight billion or so years old. Our our Earth has only been around for four and a half of that. Um",
+    "done": 194.023,
+    "decode": 0.9314,
+    "latency_from_speech_end": 1.835
+   }
+  },
+  {
+   "id": 15,
+   "start": 192.262,
+   "end": 204.492,
+   "ready": 205.0,
+   "partials": [
+    {
+     "audio_upto": 193.262,
+     "done": 194.145,
+     "text": "Yeah."
+    },
+    {
+     "audio_upto": 194.262,
+     "done": 194.425,
+     "text": "But if you look at the university"
+    },
+    {
+     "audio_upto": 195.262,
+     "done": 195.464,
+     "text": "But if you look at the universe today, we see"
+    },
+    {
+     "audio_upto": 196.262,
+     "done": 196.552,
+     "text": "But if you look at the universe today, we see a lot of structure."
+    },
+    {
+     "audio_upto": 197.262,
+     "done": 197.602,
+     "text": "But if you look at the universe today, we see a lot of structure. We see stars."
+    },
+    {
+     "audio_upto": 198.262,
+     "done": 198.707,
+     "text": "But if you look at the universe today, we see a lot of structure. We see stars and galaxies."
+    },
+    {
+     "audio_upto": 199.262,
+     "done": 199.74,
+     "text": "But if you look at the universe today, we see a lot of structure. We see stars and galaxies with you know that"
+    },
+    {
+     "audio_upto": 200.262,
+     "done": 200.774,
+     "text": "But if you look at the universe today, we see a lot of structure. We see stars and galaxies with you know that are big, dense objects."
+    },
+    {
+     "audio_upto": 201.262,
+     "done": 201.888,
+     "text": "But if you look at the universe today, we see a lot of structure. We see stars and galaxies with you know that are big, dense objects with the vast"
+    },
+    {
+     "audio_upto": 202.262,
+     "done": 202.907,
+     "text": "But if you look at the universe today we see a lot of structure. We see stars and galaxies with you know that are big dense objects with the vacuum of space"
+    },
+    {
+     "audio_upto": 203.262,
+     "done": 203.986,
+     "text": "But if you look at the universe today, we see a lot of structure. We see stars and galaxies with you know that are big dense objects with the vacuum of space"
+    },
+    {
+     "audio_upto": 204.262,
+     "done": 205.016,
+     "text": "But if you look at the universe today, we see a lot of structure. We see stars and galaxies with you know that are big dense objects with the vacuum of space with nothing between them."
+    }
+   ],
+   "final": {
+    "text": "But if you look at the universe today, we see a lot of structure. We see stars and galaxies with you know that are big dense objects with the vacuum of space with nothing between them.",
+    "done": 206.297,
+    "decode": 1.2805,
+    "latency_from_speech_end": 1.805
+   }
+  },
+  {
+   "id": 16,
+   "start": 205.478,
+   "end": 220.7,
+   "ready": 220.8,
+   "partials": [
+    {
+     "audio_upto": 206.478,
+     "done": 206.66,
+     "text": "Yeah."
+    },
+    {
+     "audio_upto": 207.478,
+     "done": 207.727,
+     "text": "But if you uh if you look back at the very"
+    },
+    {
+     "audio_upto": 208.478,
+     "done": 208.681,
+     "text": "But if you uh if you look back at the very early universe"
+    },
+    {
+     "audio_upto": 209.478,
+     "done": 209.789,
+     "text": "But if you uh if you look back at the very early universe and we have something called the"
+    },
+    {
+     "audio_upto": 210.478,
+     "done": 210.806,
+     "text": "But if you uh if you look back at the very early universe and we have something called the cosmic microwave"
+    },
+    {
+     "audio_upto": 211.478,
+     "done": 211.885,
+     "text": "But if you uh if you look back at the very early universe and we have something called the cosmic microwave background, which uh kind of"
+    },
+    {
+     "audio_upto": 212.478,
+     "done": 212.95,
+     "text": "But if you uh if you look back at the very early universe, and we have something called the cosmic microwave background, which uh kind of gives us this little"
+    },
+    {
+     "audio_upto": 213.478,
+     "done": 213.991,
+     "text": "But if you look back at the very early universe, and we have something called the cosmic microwave background, which uh kind of gives us this little baby picture of the universe."
+    },
+    {
+     "audio_upto": 214.478,
+     "done": 215.086,
+     "text": "But if you look back at the very early universe, and we have something called the cosmic microwave background, which uh kind of gives us this little baby picture of the universe that only"
+    },
+    {
+     "audio_upto": 215.478,
+     "done": 216.109,
+     "text": "But if you uh if you look back at the very early universe, and we have something called the cosmic microwave background, which uh kind of gives us this little baby picture of the universe at only three hundred and eighty thousand."
+    },
+    {
+     "audio_upto": 216.478,
+     "done": 217.189,
+     "text": "But if you uh if you look back at the very early universe and we have something called the cosmic microwave background, which uh kind of gives us this little baby picture of the universe at only three hundred and eighty thousand years old."
+    },
+    {
+     "audio_upto": 217.478,
+     "done": 218.243,
+     "text": "But if you uh if you look back at the very early universe and we have something called the cosmic microwave background, which uh kind of gives us this little baby picture of the universe at only three hundred and eighty thousand years old, and we see that."
+    },
+    {
+     "audio_upto": 218.478,
+     "done": 219.367,
+     "text": "But if you uh if you look back at the very early universe, and we have something called the cosmic microwave background, which uh kind of gives us this little baby picture of the universe at only three hundred and eighty thousand years old, and we see that uh at the time of the"
+    },
+    {
+     "audio_upto": 219.478,
+     "done": 220.356,
+     "text": "But if you uh if you look back at the very early universe, and we have something called the cosmic microwave background, which uh kind of gives us this little baby picture of the universe at only 380,000 years old, and we see that uh at the time of the cosmic microwave background."
+    },
+    {
+     "audio_upto": 220.478,
+     "done": 221.516,
+     "text": "But if you uh if you look back at the very early universe, and we have something called the cosmic microwave background, which uh kind of gives us this little baby picture of the universe at only 380,000 years old, and we see that uh at the time of the cosmic microwave background, the universe was"
+    }
+   ],
+   "final": {
+    "text": "But if you uh if you look back at the very early universe, and we have something called the cosmic microwave background, which uh kind of gives us this little baby picture of the universe at only three hundred and eighty thousand years old, and we see that uh at the time of the cosmic microwave background, the universe was",
+    "done": 222.485,
+    "decode": 0.9688,
+    "latency_from_speech_end": 1.785
+   }
+  },
+  {
+   "id": 17,
+   "start": 220.774,
+   "end": 228.492,
+   "ready": 229.0,
+   "partials": [
+    {
+     "audio_upto": 221.774,
+     "done": 222.587,
+     "text": "Super"
+    },
+    {
+     "audio_upto": 222.774,
+     "done": 222.965,
+     "text": "super uniform. Like to one"
+    },
+    {
+     "audio_upto": 223.774,
+     "done": 223.978,
+     "text": "super uniform like to one part in a hundred thousand"
+    },
+    {
+     "audio_upto": 224.774,
+     "done": 225.061,
+     "text": ""
+    },
+    {
+     "audio_upto": 225.774,
+     "done": 226.14,
+     "text": "super uniform like to one part in a hundred thousand the same everywhere."
+    },
+    {
+     "audio_upto": 226.774,
+     "done": 227.174,
+     "text": "Super uniform, like to one part in a hundred thousand, the same everywhere. Seventy percent uh"
+    },
+    {
+     "audio_upto": 227.774,
+     "done": 228.237,
+     "text": "super uniform like to one part in a hundred thousand the same everywhere seventy percent uh hydrogen thirty"
+    }
+   ],
+   "final": {
+    "text": "Super uniform, like to one part in a hundred thousand, the same everywhere seventy percent uh hydrogen, thirty percent helium.",
+    "done": 229.483,
+    "decode": 0.4833,
+    "latency_from_speech_end": 0.991
+   }
+  },
+  {
+   "id": 18,
+   "start": 229.382,
+   "end": 246.396,
+   "ready": 246.5,
+   "partials": [
+    {
+     "audio_upto": 230.382,
+     "done": 230.484,
+     "text": ""
+    },
+    {
+     "audio_upto": 231.382,
+     "done": 231.538,
+     "text": "Over the intervening billions of years."
+    },
+    {
+     "audio_upto": 232.382,
+     "done": 232.613,
+     "text": "Over the intervening billions of years, little"
+    },
+    {
+     "audio_upto": 233.382,
+     "done": 233.638,
+     "text": "Over the intervening billions of years, little just areas of"
+    },
+    {
+     "audio_upto": 234.382,
+     "done": 234.693,
+     "text": "Over the intervening billions of years, little just areas of slightly"
+    },
+    {
+     "audio_upto": 235.382,
+     "done": 235.727,
+     "text": "Over the intervening billions of years, little just areas of slightly higher density"
+    },
+    {
+     "audio_upto": 236.382,
+     "done": 236.852,
+     "text": "Over the intervening billions of years, little just areas of slightly higher density caused gravity."
+    },
+    {
+     "audio_upto": 237.382,
+     "done": 237.917,
+     "text": "Over the intervening billions of years, little just areas of slightly higher density caused gravity to sort of collapse."
+    },
+    {
+     "audio_upto": 238.382,
+     "done": 238.988,
+     "text": "Over the intervening billions of years, little just areas of slightly higher density caused gravity to sort of collapse that super."
+    },
+    {
+     "audio_upto": 239.382,
+     "done": 239.976,
+     "text": "Over the intervening billions of years, little just areas of slightly higher density caused gravity to sort of collapse that super uniform uh"
+    },
+    {
+     "audio_upto": 240.382,
+     "done": 241.059,
+     "text": "Over the intervening billions of years, little just areas of slightly higher density caused gravity to sort of collapse that super uniform uh super"
+    },
+    {
+     "audio_upto": 241.382,
+     "done": 242.08,
+     "text": "Over the intervening billions of years, little just areas of slightly higher density caused gravity to sort of collapse that super uniform uh super."
+    },
+    {
+     "audio_upto": 242.382,
+     "done": 243.184,
+     "text": "Over the intervening billions of years, little just areas of slightly higher density caused gravity to sort of collapse that super uniform, uh super homogeneous, super"
+    },
+    {
+     "audio_upto": 243.382,
+     "done": 244.265,
+     "text": "Over the intervening billions of years, little just areas of slightly higher density caused gravity to sort of collapse that super uniform, uh, super homogeneous, super the same everywhere."
+    },
+    {
+     "audio_upto": 244.382,
+     "done": 245.305,
+     "text": "Over the intervening billions of years, little just areas of slightly higher density caused gravity to sort of collapse that super uniform, super homogeneous, super the same everywhere universe down to the"
+    },
+    {
+     "audio_upto": 245.382,
+     "done": 246.347,
+     "text": "Over the intervening billions of years, little just areas of slightly higher density caused gravity to sort of collapse that super uniform, uh, super homogeneous, super the same everywhere universe down into the stars and galaxies."
+    },
+    {
+     "audio_upto": 246.382,
+     "done": 247.396,
+     "text": "Over the intervening billions of years, little just areas of slightly higher density caused gravity to sort of collapse that super uniform, uh, super homogeneous, super the same everywhere universe down into the stars and galaxies we see today."
+    }
+   ],
+   "final": {
+    "text": "Over the intervening billions of years, little just areas of slightly higher density caused gravity to sort of collapse that super uniform, uh, super homogeneous, super the same everywhere universe down into the stars and galaxies we see today.",
+    "done": 248.457,
+    "decode": 1.0616,
+    "latency_from_speech_end": 2.061
+   }
+  },
+  {
+   "id": 19,
+   "start": 247.078,
+   "end": 258.284,
+   "ready": 258.8,
+   "partials": [
+    {
+     "audio_upto": 248.078,
+     "done": 248.542,
+     "text": "And"
+    },
+    {
+     "audio_upto": 249.078,
+     "done": 249.226,
+     "text": "And one of the challenges"
+    },
+    {
+     "audio_upto": 250.078,
+     "done": 250.285,
+     "text": "And one of the challenges is that uh as a"
+    },
+    {
+     "audio_upto": 251.078,
+     "done": 251.357,
+     "text": "And one of the challenges is that uh as astronomers we"
+    },
+    {
+     "audio_upto": 252.078,
+     "done": 252.396,
+     "text": "And one of the challenges is that uh as astronomers we look at stars"
+    },
+    {
+     "audio_upto": 253.078,
+     "done": 253.479,
+     "text": "And one of the challenges is that uh as astronomers, we look at stars and galaxies to"
+    },
+    {
+     "audio_upto": 254.078,
+     "done": 254.53,
+     "text": "And one of the challenges is that uh as astronomers, we look at stars and galaxies to tell us what's going on in"
+    },
+    {
+     "audio_upto": 255.078,
+     "done": 255.568,
+     "text": "And one of the challenges is that uh as astronomers, we look at stars and galaxies to tell us what's going on in the universe and before"
+    },
+    {
+     "audio_upto": 256.078,
+     "done": 256.643,
+     "text": "And one of the challenges is that as astronomers, we look at stars and galaxies to tell us what's going on in the universe, and before stars and galaxies exist."
+    },
+    {
+     "audio_upto": 257.078,
+     "done": 257.739,
+     "text": "And one of the challenges is that uh as astronomers, we look at stars and galaxies to tell us what's going on in the universe. And before stars and galaxies existed it's"
+    },
+    {
+     "audio_upto": 258.078,
+     "done": 258.785,
+     "text": "And one of the challenges is that uh as astronomers, we look at stars and galaxies to tell us what's going on in the universe. And before stars and galaxies existed, it's kinda hard to figure that out."
+    }
+   ],
+   "final": {
+    "text": "And one of the challenges is that uh as astronomers, we look at stars and galaxies to tell us what's going on in the universe. And before stars and galaxies existed, it's kinda hard to figure that out.",
+    "done": 259.473,
+    "decode": 0.6728,
+    "latency_from_speech_end": 1.189
+   }
+  },
+  {
+   "id": 20,
+   "start": 258.982,
+   "end": 274.076,
+   "ready": 274.2,
+   "partials": [
+    {
+     "audio_upto": 259.982,
+     "done": 260.104,
+     "text": "So one"
+    },
+    {
+     "audio_upto": 260.982,
+     "done": 261.141,
+     "text": "So one of the things that we can"
+    },
+    {
+     "audio_upto": 261.982,
+     "done": 262.181,
+     "text": "So one of the things that we can use is"
+    },
+    {
+     "audio_upto": 262.982,
+     "done": 263.254,
+     "text": "So one of the things that we can use is uh I told you the"
+    },
+    {
+     "audio_upto": 263.982,
+     "done": 264.344,
+     "text": "So one of the things that we can use is uh I told you the universe is seventy percent"
+    },
+    {
+     "audio_upto": 264.982,
+     "done": 265.38,
+     "text": "So one of the things that we can use is uh I told you the universe is seventy percent hydrogen. Well"
+    },
+    {
+     "audio_upto": 265.982,
+     "done": 266.409,
+     "text": "So one of the things that we can use is uh I told you the universe is seventy percent hydrogen. Well hydrogen"
+    },
+    {
+     "audio_upto": 266.982,
+     "done": 267.513,
+     "text": "So one of the things that we can use is uh I told you the universe is seventy percent hydrogen. Well hydrogen uh actually in"
+    },
+    {
+     "audio_upto": 267.982,
+     "done": 268.544,
+     "text": "So one of the things that we can use is uh I told you the universe is seventy percent hydrogen. Well hydrogen uh actually interacts with radio waves."
+    },
+    {
+     "audio_upto": 268.982,
+     "done": 269.611,
+     "text": "So one of the things that we can use is uh I told you the universe is seventy percent hydrogen. Well hydrogen uh actually interacts with radio waves. It can produce or absorb"
+    },
+    {
+     "audio_upto": 269.982,
+     "done": 270.7,
+     "text": "So one of the things that we can use is uh I told you the universe is seventy percent hydrogen. Well hydrogen uh actually interacts with radio waves. It can produce or absorb uh"
+    },
+    {
+     "audio_upto": 270.982,
+     "done": 272.202,
+     "text": "So one of the things that we can use is uh I told you the universe is seventy percent hydrogen. Well hydrogen uh actually interacts with radio waves. It can produce or absorb uh radio waves."
+    },
+    {
+     "audio_upto": 271.982,
+     "done": 272.99,
+     "text": "So one of the things that we can use is uh I told you the universe is seventy percent hydrogen. Well hydrogen uh actually interacts with radio waves. It can produce or absorb uh radio waves. Uh and"
+    },
+    {
+     "audio_upto": 272.982,
+     "done": 273.88,
+     "text": "So one of the things that we can use is uh I told you the universe is seventy percent hydrogen. Well hydrogen uh actually interacts with radio waves. It can produce or absorb uh radio waves. Uh and uh so we can actually"
+    },
+    {
+     "audio_upto": 273.982,
+     "done": 274.881,
+     "text": "So one of the things that we can use is uh I told you the universe is seventy percent hydrogen. Well hydrogen uh actually interacts with radio waves. It can produce or absorb uh radio waves. Uh and uh so we can actually build a"
+    }
+   ],
+   "final": {
+    "text": "So one of the things that we can use is uh I told you the universe is seventy percent hydrogen. Well hydrogen uh actually interacts with radio waves. It can produce or absorb uh radio waves. Uh and uh so we can actually build a",
+    "done": 275.775,
+    "decode": 0.8936,
+    "latency_from_speech_end": 1.699
+   }
+  },
+  {
+   "id": 21,
+   "start": 274.086,
+   "end": 289.596,
+   "ready": 289.7,
+   "partials": [
+    {
+     "audio_upto": 275.086,
+     "done": 275.884,
+     "text": "An array of radio."
+    },
+    {
+     "audio_upto": 276.086,
+     "done": 276.245,
+     "text": "uh an array of radio antennas that can"
+    },
+    {
+     "audio_upto": 277.086,
+     "done": 277.313,
+     "text": ""
+    },
+    {
+     "audio_upto": 278.086,
+     "done": 278.346,
+     "text": "uh an array of radio antennas that can look for this radio signal from hydrogen"
+    },
+    {
+     "audio_upto": 279.086,
+     "done": 279.407,
+     "text": "uh an array of radio antennas that can look for this radio signal from hydrogen and try to look at"
+    },
+    {
+     "audio_upto": 280.086,
+     "done": 280.467,
+     "text": "uh an array of radio antennas that can look for this radio signal from hydrogen and try to look at how did this"
+    },
+    {
+     "audio_upto": 281.086,
+     "done": 281.534,
+     "text": "an array of radio antennas that can look for this radio signal from hydrogen and try to look at how did this sort of"
+    },
+    {
+     "audio_upto": 282.086,
+     "done": 282.593,
+     "text": "An array of radio antennas that can look for this radio signal from hydrogen and try to look at how did this sort of collapse of the universe happen"
+    },
+    {
+     "audio_upto": 283.086,
+     "done": 283.643,
+     "text": "uh an array of radio antennas that can look for this radio signal from hydrogen and try to look at how did this sort of collapse of the universe happen from this very"
+    },
+    {
+     "audio_upto": 284.086,
+     "done": 284.713,
+     "text": "uh an array of radio antennas that can look for this radio signal from hydrogen and try to look at how did this sort of collapse of the universe happen from this very uh"
+    },
+    {
+     "audio_upto": 285.086,
+     "done": 285.739,
+     "text": "uh an array of radio antennas that can look for this radio signal from hydrogen and try to look at how did this sort of collapse of the universe happen from this very uh very uniform universe"
+    },
+    {
+     "audio_upto": 286.086,
+     "done": 286.85,
+     "text": "uh an array of radio antennas that can look for this radio signal from hydrogen and try to look at how did this sort of collapse of the universe happen from this very uh very uniform universe to this clumpy"
+    },
+    {
+     "audio_upto": 287.086,
+     "done": 287.892,
+     "text": "uh an array of radio antennas that can look for this radio signal from hydrogen and try to look at how did this sort of collapse of the universe happen from this very uh very uniform universe to this clumpy universe where we have stars and"
+    },
+    {
+     "audio_upto": 288.086,
+     "done": 288.927,
+     "text": "uh an array of radio antennas that can look for this radio signal from hydrogen and try to look at how did this sort of collapse of the universe happen from this very uh very uniform universe to this clumpy universe where we have stars and galaxies today."
+    },
+    {
+     "audio_upto": 289.086,
+     "done": 290.014,
+     "text": "uh an array of radio antennas that can look for this radio signal from hydrogen and try to look at how did this sort of collapse of the universe happen from this very uh very uniform universe to this clumpy universe where we have stars and galaxies today to see how those first stars"
+    }
+   ],
+   "final": {
+    "text": "uh an array of radio antennas that can look for this radio signal from hydrogen and try to look at how did this sort of collapse of the universe happen from this very uh very uniform universe to this clumpy universe where we have stars and galaxies today to see how those first stars formed.",
+    "done": 290.931,
+    "decode": 0.9173,
+    "latency_from_speech_end": 1.335
+   }
+  },
+  {
+   "id": 22,
+   "start": 290.278,
+   "end": 300.0,
+   "ready": 300.0,
+   "partials": [
+    {
+     "audio_upto": 291.278,
+     "done": 291.384,
+     "text": "Uh so"
+    },
+    {
+     "audio_upto": 292.278,
+     "done": 292.432,
+     "text": "Uh so radio waves are a great"
+    },
+    {
+     "audio_upto": 293.278,
+     "done": 293.503,
+     "text": "Uh so radio waves are a great way to do that. We're also"
+    },
+    {
+     "audio_upto": 294.278,
+     "done": 294.558,
+     "text": "Uh so radio waves are a great way to do that. We're also trying to use things like"
+    },
+    {
+     "audio_upto": 295.278,
+     "done": 295.646,
+     "text": "Uh so radio waves are a great way to do that. We're also trying to use things like the James Webb telescope."
+    },
+    {
+     "audio_upto": 296.278,
+     "done": 296.668,
+     "text": "Uh so radio waves are a great way to do that. We're also trying to use things like the James Webb telescope to look back"
+    },
+    {
+     "audio_upto": 297.278,
+     "done": 297.706,
+     "text": "Uh so radio waves are a great way to do that. We're also trying to use things like the James Webb telescope to look back for older and older"
+    },
+    {
+     "audio_upto": 298.278,
+     "done": 298.814,
+     "text": "Uh so radio waves are a great way to do that. We're also trying to use things like the James Webb telescope to look back for older and older galaxies."
+    },
+    {
+     "audio_upto": 299.278,
+     "done": 299.892,
+     "text": "Uh so radio waves are a great way to do that. We're also trying to use things like the James Webb telescope to look back for older and older galaxies. Uh it's all kind of different"
+    }
+   ],
+   "final": {
+    "text": "Uh so radio waves are a great way to do that. We're also trying to use things like the James Webb telescope to look back for older and older galaxies. Uh it's all kind of different ways of getting",
+    "done": 300.585,
+    "decode": 0.5849,
+    "latency_from_speech_end": 0.585
+   }
+  }
+ ],
+ "score": {
+  "wer": 0.0621,
+  "sub": 6,
+  "del": 33,
+  "ins": 14,
+  "ref_words": 854,
+  "hyp_words": 835,
+  "cer": 0.0504,
+  "reference": "fixed"
+ },
+ "hotword_stats": {
+  "hotwords_en.txt": {
+   "matched": 22,
+   "ref_occurrences": 24,
+   "false_insertions": 0,
+   "per_word": [
+    {
+     "word": "Houston We Have a Podcast",
+     "ref": 2,
+     "hyp": 1
+    },
+    {
+     "word": "Dane Turner",
+     "ref": 1,
+     "hyp": 1
+    },
+    {
+     "word": "Chris Williams",
+     "ref": 1,
+     "hyp": 1
+    },
+    {
+     "word": "Astronaut Group",
+     "ref": 1,
+     "hyp": 1
+    },
+    {
+     "word": "Soyuz",
+     "ref": 1,
+     "hyp": 1
+    },
+    {
+     "word": "Expedition",
+     "ref": 1,
+     "hyp": 1
+    },
+    {
+     "word": "SpaceX",
+     "ref": 1,
+     "hyp": 1
+    },
+    {
+     "word": "Potomac",
+     "ref": 2,
+     "hyp": 2
+    },
+    {
+     "word": "Stanford",
+     "ref": 2,
+     "hyp": 2
+    },
+    {
+     "word": "Brigham",
+     "ref": 1,
+     "hyp": 0
+    },
+    {
+     "word": "Dana Farber",
+     "ref": 1,
+     "hyp": 1
+    },
+    {
+     "word": "radiation oncology",
+     "ref": 1,
+     "hyp": 1
+    },
+    {
+     "word": "cosmology",
+     "ref": 2,
+     "hyp": 2
+    },
+    {
+     "word": "cosmic microwave background",
+     "ref": 2,
+     "hyp": 2
+    },
+    {
+     "word": "hydrogen",
+     "ref": 4,
+     "hyp": 4
+    },
+    {
+     "word": "James Webb",
+     "ref": 1,
+     "hyp": 1
+    }
+   ]
+  },
+  "hotwords_en_negative.txt": {
+   "matched": 0,
+   "ref_occurrences": 0,
+   "false_insertions": 0,
+   "per_word": [
+    {
+     "word": "Kubernetes",
+     "ref": 0,
+     "hyp": 0
+    },
+    {
+     "word": "Claude Code",
+     "ref": 0,
+     "hyp": 0
+    },
+    {
+     "word": "Gemini",
+     "ref": 0,
+     "hyp": 0
+    },
+    {
+     "word": "Starliner",
+     "ref": 0,
+     "hyp": 0
+    },
+    {
+     "word": "Ganymede",
+     "ref": 0,
+     "hyp": 0
+    },
+    {
+     "word": "quantum entanglement",
+     "ref": 0,
+     "hyp": 0
+    },
+    {
+     "word": "Snowflake",
+     "ref": 0,
+     "hyp": 0
+    },
+    {
+     "word": "Copenhagen",
+     "ref": 0,
+     "hyp": 0
+    },
+    {
+     "word": "Artemis",
+     "ref": 0,
+     "hyp": 0
+    },
+    {
+     "word": "Zoom",
+     "ref": 0,
+     "hyp": 0
+    }
+   ]
+  }
+ }
+}

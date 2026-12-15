@@ -1,0 +1,30 @@
+{
+ "meeting": {
+  "source": "AISHELL-4 test S_R004S03C01.flac, channel 0",
+  "start_sec": 695.544,
+  "duration_sec": 300.0,
+  "speech_sec": 284.2,
+  "overlap_sec": 0.0,
+  "intervals": 29,
+  "speakers": [
+   "003-F",
+   "004-F"
+  ]
+ },
+ "ascend": {
+  "source": "ASCEND test, session 3",
+  "start_sec": 23.72,
+  "duration_sec": 300.0,
+  "utterances": 89,
+  "languages": {
+   "zh": 55,
+   "en": 15,
+   "mixed": 19
+  },
+  "speakers": [
+   3,
+   17
+  ],
+  "topic": "technology"
+ }
+}

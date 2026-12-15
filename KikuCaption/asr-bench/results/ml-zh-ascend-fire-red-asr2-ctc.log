@@ -1,0 +1,47 @@
+  [partial] seg   5 clock    23.4s  decode  0.648s  '在未来有可能但是现在的'
+  [final  ] seg   7 clock    34.2s  decode  1.234s  '因为现在的我认为现在的 AI比如说在'
+  [final  ] seg  10 clock    44.4s  decode  0.642s  '因为这东西我们不能'
+  [partial] seg  14 clock    55.2s  decode  0.889s  '去全部堵在 A去全部压在 AI身'
+  [partial] seg  18 clock    65.6s  decode  0.480s  'U他 HOW MAKE A MISTAKE'
+  [partial] seg  20 clock    76.8s  decode  0.896s  '是我觉得会关系到一个 PASSEN的一个性命'
+  [partial] seg  23 clock    85.7s  decode  0.247s  '因为像你说'
+  [partial] seg  25 clock    95.8s  decode  0.243s  '所以可能多做一点'
+  [partial] seg  26 clock   106.5s  decode  1.052s  '然后到高高中的时候我觉得作业还是有必要的因为某种程度'
+  [partial] seg  28 clock   118.2s  decode  0.661s  '道怎么去理解和掌握但'
+  [partial] seg  30 clock   128.5s  decode  0.857s  '首先呢我要问就是有没有一个圈'
+  [partial] seg  32 clock   139.2s  decode  0.419s  'UNIMITATED'
+  [partial] seg  35 clock   157.7s  decode  1.284s  '高中不是考高考好像还得就是改成什么啊'
+  [partial] seg  37 clock   166.7s  decode  0.658s  '就是 HARD CHOICE所以对于两'
+  [final  ] seg  40 clock   177.6s  decode  0.253s  'MASTER'
+  [partial] seg  48 clock   230.2s  decode  0.646s  '那 WHY YOU CH H'
+  [partial] seg  51 clock   255.4s  decode  0.404s  "ACTUALLY I DID' NOT CONSIDER ABOUT THE D"
+  [final  ] seg  51 clock   280.5s  decode  7.200s  "ACTUALLY I DID' NOT CONSIDER ABOUT THE D"
+  [final  ] seg  58 clock   288.9s  decode  0.191s  ''
+  [final  ] seg  60 clock   299.9s  decode  0.760s  'BIGIG CITIES IN MANY CHINA'
+{
+ "model": "fire-red-asr2-ctc (sherpa-onnx int8)",
+ "load_time_sec": 2.54,
+ "peak_rss_mb": 931.4,
+ "rtf_final_only": 0.2532,
+ "busy_ratio": 0.4796,
+ "final_latency_from_speech_end_sec": {
+  "mean": 1.747,
+  "p50": 1.151,
+  "p90": 2.399,
+  "max": 11.379
+ },
+ "time_to_first_caption_sec": {
+  "mean": 1.932,
+  "p50": 1.302,
+  "p90": 2.129,
+  "max": 11.053
+ },
+ "partial_display_lag_sec": {
+  "mean": 0.771,
+  "p50": 0.646,
+  "p90": 1.291,
+  "max": 5.296
+ },
+ "partials_run": 139,
+ "partials_dropped": 16
+}

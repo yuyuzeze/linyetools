@@ -1,0 +1,48 @@
+  [partial] seg   5 clock    22.9s  decode  0.078s  '在未来有可能但是现在的'
+  [final  ] seg   7 clock    33.2s  decode  0.151s  '因为现在的我认为现在的 A I 比如说在'
+  [final  ] seg  10 clock    43.9s  decode  0.075s  '因为这东西我们不能'
+  [partial] seg  14 clock    54.4s  decode  0.093s  '去全部堵在 A 去全部压在 A I 身'
+  [partial] seg  18 clock    65.1s  decode  0.061s  'H HO MAKE A MISTAKE'
+  [partial] seg  20 clock    76.0s  decode  0.087s  '但我觉会关系到一个 PASSENGER 的一个性命'
+  [partial] seg  23 clock    85.5s  decode  0.056s  '因为像你说'
+  [partial] seg  25 clock    95.6s  decode  0.032s  '对可能多做一点'
+  [partial] seg  26 clock   105.6s  decode  0.119s  '然后到高高中的时候我觉得作业还是有必要的因某种程度'
+  [partial] seg  28 clock   115.5s  decode  0.048s  '怎么去'
+  [partial] seg  30 clock   125.7s  decode  0.063s  '首先呢'
+  [partial] seg  31 clock   135.8s  decode  0.076s  'DOING HOMEWORKS AND'
+  [partial] seg  35 clock   153.5s  decode  0.078s  '高中不是考高考'
+  [final  ] seg  36 clock   163.3s  decode  0.135s  '就是对于人来人类来说这是都是一个'
+  [partial] seg  39 clock   173.7s  decode  0.029s  '呃当初为什么选择'
+  [final  ] seg  47 clock   225.7s  decode  0.025s  '人头'
+  [final  ] seg  49 clock   244.0s  decode  0.022s  'Y'
+  [partial] seg  51 clock   261.1s  decode  0.174s  "ACTUALLY I DID N'T CONSDER ABOUT THE DIS"
+  [final  ] seg  52 clock   270.9s  decode  0.045s  '嗯'
+  [final  ] seg  55 clock   281.6s  decode  0.043s  '嗯'
+  [partial] seg  59 clock   292.8s  decode  0.109s  'ORE CONVENIENT FOR ME TO FIND JOBS IN'
+{
+ "model": "sense-voice (sherpa-onnx int8)",
+ "load_time_sec": 1.23,
+ "peak_rss_mb": 413.5,
+ "rtf_final_only": 0.0295,
+ "busy_ratio": 0.0651,
+ "final_latency_from_speech_end_sec": {
+  "mean": 0.599,
+  "p50": 0.583,
+  "p90": 0.671,
+  "max": 0.726
+ },
+ "time_to_first_caption_sec": {
+  "mean": 1.08,
+  "p50": 1.042,
+  "p90": 1.246,
+  "max": 1.572
+ },
+ "partial_display_lag_sec": {
+  "mean": 0.091,
+  "p50": 0.075,
+  "p90": 0.159,
+  "max": 0.383
+ },
+ "partials_run": 155,
+ "partials_dropped": 0
+}

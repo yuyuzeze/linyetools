@@ -1,0 +1,48 @@
+  [partial] seg   5 clock    22.9s  decode  0.085s  '在未来有可能， 但是现在的。'
+  [final  ] seg   7 clock    33.1s  decode  0.112s  '因为现在的我认为现在的 AI 比如说在'
+  [final  ] seg  10 clock    43.9s  decode  0.083s  '因为这东西我们不能。'
+  [partial] seg  14 clock    54.4s  decode  0.085s  '去全部堵在 a 去全部压在 ai 身上'
+  [partial] seg  18 clock    65.1s  decode  0.047s  'How make a mistake.'
+  [partial] seg  20 clock    76.0s  decode  0.087s  '但是我觉得会关系到一个 passenger 的一个性命。'
+  [partial] seg  23 clock    85.5s  decode  0.052s  '因为像你说。'
+  [partial] seg  25 clock    95.6s  decode  0.029s  '所以可能多做一点'
+  [partial] seg  26 clock   105.6s  decode  0.135s  '然后到高高中的时候， 我觉得作业还是有必要的。因为某种程度。'
+  [partial] seg  28 clock   115.5s  decode  0.049s  '要怎么去。'
+  [partial] seg  30 clock   125.8s  decode  0.081s  '首先呢关。'
+  [partial] seg  31 clock   135.8s  decode  0.128s  'Um doing homeworks and'
+  [partial] seg  35 clock   153.5s  decode  0.080s  '高中不是考高考上海。'
+  [final  ] seg  36 clock   163.3s  decode  0.135s  '就是对于人来人类来说， 这都是一个。'
+  [partial] seg  39 clock   173.7s  decode  0.056s  '呃， 当初为什么选择'
+  [final  ] seg  47 clock   225.7s  decode  0.032s  ''
+  [final  ] seg  49 clock   244.0s  decode  0.033s  'Yeah.'
+  [partial] seg  51 clock   261.1s  decode  0.164s  'Actually, I did not consider about the d'
+  [final  ] seg  52 clock   271.0s  decode  0.071s  '嗯。'
+  [final  ] seg  55 clock   281.7s  decode  0.051s  'Um'
+  [partial] seg  59 clock   292.8s  decode  0.095s  'More convenient for me to find jobs in.'
+{
+ "model": "x-asr-hf (sherpa-onnx int8)",
+ "load_time_sec": 2.5,
+ "peak_rss_mb": 489.0,
+ "rtf_final_only": 0.0278,
+ "busy_ratio": 0.0651,
+ "final_latency_from_speech_end_sec": {
+  "mean": 0.593,
+  "p50": 0.586,
+  "p90": 0.651,
+  "max": 0.718
+ },
+ "time_to_first_caption_sec": {
+  "mean": 1.106,
+  "p50": 1.056,
+  "p90": 1.295,
+  "max": 1.56
+ },
+ "partial_display_lag_sec": {
+  "mean": 0.093,
+  "p50": 0.08,
+  "p90": 0.159,
+  "max": 0.375
+ },
+ "partials_run": 155,
+ "partials_dropped": 0
+}

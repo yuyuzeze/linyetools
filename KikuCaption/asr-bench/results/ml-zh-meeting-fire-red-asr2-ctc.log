@@ -1,0 +1,46 @@
+  [partial] seg   0 clock    15.3s  decode  2.601s  '是有好多的老年人他们是嗯出门是特别不方便的但是呢天也冷了然后我们就是想到了一个这'
+  [partial] seg   2 clock    39.4s  decode  1.414s  '呃超市的话我们针对于超市有一些促销的产'
+  [partial] seg   3 clock    62.6s  decode  2.263s  '比如说我们菜品区里面有呃三种蔬菜是呃低于市场价的我们专门针针对出来两三种菜就是'
+  [partial] seg   5 clock    87.2s  decode  0.672s  '然后嗯其他的菜他可能也需要然后就是一个'
+  [partial] seg   6 clock   106.1s  decode  1.091s  '然后价格的不同呃从这方面下手然后让呃更多的人'
+  [partial] seg   8 clock   122.3s  decode  0.474s  '先想到的就有这么多'
+  [partial] seg  12 clock   136.8s  decode  0.510s  '蛋糕店儿这类这块儿嗯'
+  [partial] seg  13 clock   148.2s  decode  1.505s  '因为是蛋糕嘛就是糕点之类的然后就是嗯需要的人群肯定就是'
+  [partial] seg  16 clock   162.2s  decode  1.089s  '嗯首先从这个咱们这个店面的装修我感觉就是'
+  [partial] seg  18 clock   173.9s  decode  0.671s  '嗯厨房前厅就是接待顾客'
+  [partial] seg  21 clock   185.4s  decode  0.249s  '也可以'
+  [partial] seg  22 clock   198.3s  decode  2.071s  '设立一个高糕点销售区然后形成一个井有序的这种店面就是给顾客一种这种轻松轻松就是'
+  [final  ] seg  23 clock   213.2s  decode  2.157s  '这种这种氛围吧从装修上就是要就是这种还是要以这种淡蛋黄粉红淡紫色主为主'
+  [partial] seg  25 clock   224.1s  decode  1.057s  '制作蛋糕的这个过制作蛋糕过程的这个照片儿啦'
+  [partial] seg  27 clock   234.1s  decode  0.690s  '就是可以起到起到一个很好的宣传效'
+  [partial] seg  30 clock   245.6s  decode  1.259s  '嗯咱可以就是促进就是这个打折优惠就每次就是'
+  [final  ] seg  31 clock   265.5s  decode  1.649s  '比如说买大大蛋糕送小蛋糕也可以办理这个优惠积积分卡嗯'
+  [partial] seg  33 clock   276.8s  decode  1.446s  '嗯这个蛋糕店的这个人群分类就是呃一方面就是这个学校的在训'
+  [partial] seg  35 clock   291.4s  decode  0.702s  '嗯就是销售肯定就是不'
+{
+ "model": "fire-red-asr2-ctc (sherpa-onnx int8)",
+ "load_time_sec": 2.53,
+ "peak_rss_mb": 975.1,
+ "rtf_final_only": 0.2212,
+ "busy_ratio": 0.839,
+ "final_latency_from_speech_end_sec": {
+  "mean": 2.627,
+  "p50": 1.683,
+  "p90": 5.141,
+  "max": 6.521
+ },
+ "time_to_first_caption_sec": {
+  "mean": 2.741,
+  "p50": 1.295,
+  "p90": 6.126,
+  "max": 7.65
+ },
+ "partial_display_lag_sec": {
+  "mean": 1.504,
+  "p50": 1.297,
+  "p90": 3.021,
+  "max": 4.0
+ },
+ "partials_run": 156,
+ "partials_dropped": 93
+}

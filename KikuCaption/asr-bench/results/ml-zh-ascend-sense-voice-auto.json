@@ -1,0 +1,1827 @@
+{
+ "model": "sense-voice (sherpa-onnx int8)",
+ "segments_file": "data/segments_zh_ascend.json",
+ "info": {
+  "model": "ASLP-lab/WSYue-ASR sensevoice_small_yue (SenseVoiceSmall fine-tuned on Cantonese)",
+  "runtime": "sherpa-onnx 2.0.4",
+  "model_files_bytes": {
+   "model.int8.onnx": 237115547,
+   "tokens.txt": 315894
+  },
+  "model_size_mb": 226.4,
+  "precision": "int8",
+  "architecture": "SANM encoder, CTC, 234M",
+  "decoding": "greedy",
+  "hotwords": null,
+  "language_hint": "auto",
+  "detected_languages": {
+   "<|yue|>": 217
+  },
+  "threads": 4
+ },
+ "threads": 4,
+ "partials_enabled": true,
+ "partial_step_sec": 1.0,
+ "audio_duration_sec": 300.0,
+ "speech_sec": 184.734,
+ "segments": 61,
+ "load_time_sec": 1.23,
+ "rss_after_load_mb": 302.4,
+ "peak_rss_mb": 413.5,
+ "rtf_final_only": 0.0295,
+ "busy_ratio": 0.0651,
+ "final_decode_sec": {
+  "mean": 0.089,
+  "p50": 0.074,
+  "p90": 0.171,
+  "max": 0.392
+ },
+ "final_latency_from_speech_end_sec": {
+  "mean": 0.599,
+  "p50": 0.583,
+  "p90": 0.671,
+  "max": 0.726
+ },
+ "time_to_first_caption_sec": {
+  "mean": 1.08,
+  "p50": 1.042,
+  "p90": 1.246,
+  "max": 1.572
+ },
+ "partial_display_lag_sec": {
+  "mean": 0.091,
+  "p50": 0.075,
+  "p90": 0.159,
+  "max": 0.383
+ },
+ "partials_run": 155,
+ "partials_dropped": 0,
+ "processing_finished_at_sec": 299.18,
+ "hypothesis": "能就是帮人类做很多 WORK啊嗯嗯谂法在未来有可能但是现在的话就是 STILL LONG WAY TO GO 对因为现在的我认为现在的 A I 比如说在SELF DRIVING 方面自动驾驶方面嗯我们还是不能够 TRUST A I因为这东西我们不能RISKY 我们不能不能够把就是人命去全部堵在 A 去全部压在 A I 身上嗯因为如果你让 A I 去 DRIVE A CAR你他他 MAKE A MISTAKE A I 做出了一个错误的判断可能就是但是我觉得会关系到一个 PASSENGER 的一个我觉得我来说是一个 QUANTITY 的问题是也像你说的分阶段可能小学跟初中可量可以多一点因为像你说可能当时的难度比较低然后空余时间比较多可以多一点而且因为小学生的知识力比较差嘛对可能多做一点作业对他们来说可以强化他们的 MERRY 啊什么的然后到高高中的时候我觉得作业还是有必要的因某种程度上来说作业还是能让我们有对学到的一些 COCEPT 能有一进一步的运用不知怎么去理解和掌握但是应该太多就是还是要留出一些时间让我们自己去首先呢我要问就是有没有一个 CHACE 就是说可以停车就学习不应该是整天DOING HOMEWORKS ANDIMITATED EXAMSS嗯对而且现在好像高中不是考高考我觉得就是改成什么对于我来就是对于人来人类来说这是都是一个就是 HARD CHOICE 所以对于两对无论是哪一个选择都是一个 HARD CHOICE那你呃当初为什么选择来 US S TAMSTER嗯比如嗯嗯嗯人头OW WHY YOU CHOOSE HONG KONG INSTEAD OF O OTHER FOREING COUNTRIES LIKE US OR AUSTRALIAYW'S THE DISTANCEACTUALLY I DI NT CONSDER ABUT TH DISTANCE PROBEM WHEN I WHEN I FACED THIS PROBLEN OF CHOOSING THE UNIVERSITIES BUT MY PARENTS PREFER ME TO STUDY IN HONG KONG BECAUSE IT'S CLOSE TO MY HOMETOW嗯AFTERURDISCUSSION WITH MY PARENTS I ALSO BESIDES THE DISTANCE ISSUE I ALSO CONSIDER ABOUT THE嗯CR YIF I STUDY IN HONG KONG IS嗯ORE CONVENIENT FOR ME TO FIND JOBS IN CHENZHEN OR OTHERG BIG CITIES IN MANY CHINA",
+ "segments_detail": [
+  {
+   "id": 0,
+   "start": 0.678,
+   "end": 3.18,
+   "ready": 3.7,
+   "partials": [
+    {
+     "audio_upto": 1.678,
+     "done": 1.74,
+     "text": "能就是帮"
+    },
+    {
+     "audio_upto": 2.678,
+     "done": 2.729,
+     "text": "能就是帮人类做很多"
+    }
+   ],
+   "final": {
+    "text": "能就是帮人类做很多 WORK",
+    "done": 3.801,
+    "decode": 0.1014,
+    "latency_from_speech_end": 0.621
+   }
+  },
+  {
+   "id": 1,
+   "start": 4.262,
+   "end": 4.78,
+   "ready": 5.3,
+   "partials": [],
+   "final": {
+    "text": "啊",
+    "done": 5.325,
+    "decode": 0.0251,
+    "latency_from_speech_end": 0.545
+   }
+  },
+  {
+   "id": 2,
+   "start": 12.966,
+   "end": 13.484,
+   "ready": 14.0,
+   "partials": [],
+   "final": {
+    "text": "嗯",
+    "done": 14.05,
+    "decode": 0.0498,
+    "latency_from_speech_end": 0.566
+   }
+  },
+  {
+   "id": 3,
+   "start": 15.27,
+   "end": 15.692,
+   "ready": 16.2,
+   "partials": [],
+   "final": {
+    "text": "嗯",
+    "done": 16.226,
+    "decode": 0.0262,
+    "latency_from_speech_end": 0.534
+   }
+  },
+  {
+   "id": 4,
+   "start": 16.582,
+   "end": 17.196,
+   "ready": 17.7,
+   "partials": [],
+   "final": {
+    "text": "谂法",
+    "done": 17.75,
+    "decode": 0.0496,
+    "latency_from_speech_end": 0.554
+   }
+  },
+  {
+   "id": 5,
+   "start": 19.782,
+   "end": 23.372,
+   "ready": 23.9,
+   "partials": [
+    {
+     "audio_upto": 20.782,
+     "done": 20.814,
+     "text": "在未来"
+    },
+    {
+     "audio_upto": 21.782,
+     "done": 21.844,
+     "text": "在未来有可能"
+    },
+    {
+     "audio_upto": 22.782,
+     "done": 22.86,
+     "text": "在未来有可能但是现在的"
+    }
+   ],
+   "final": {
+    "text": "在未来有可能但是现在的话",
+    "done": 23.991,
+    "decode": 0.0913,
+    "latency_from_speech_end": 0.619
+   }
+  },
+  {
+   "id": 6,
+   "start": 23.974,
+   "end": 26.284,
+   "ready": 26.8,
+   "partials": [
+    {
+     "audio_upto": 24.974,
+     "done": 25.021,
+     "text": "这是 STLL"
+    },
+    {
+     "audio_upto": 25.974,
+     "done": 26.044,
+     "text": "就是 STILL LONG WAY TO GO"
+    }
+   ],
+   "final": {
+    "text": "就是 STILL LONG WAY TO GO 对",
+    "done": 26.875,
+    "decode": 0.0753,
+    "latency_from_speech_end": 0.591
+   }
+  },
+  {
+   "id": 7,
+   "start": 26.886,
+   "end": 32.492,
+   "ready": 33.0,
+   "partials": [
+    {
+     "audio_upto": 27.886,
+     "done": 27.924,
+     "text": "因为"
+    },
+    {
+     "audio_upto": 28.886,
+     "done": 28.949,
+     "text": "因为现在的"
+    },
+    {
+     "audio_upto": 29.886,
+     "done": 29.971,
+     "text": "因为现在的我认为"
+    },
+    {
+     "audio_upto": 30.886,
+     "done": 31.0,
+     "text": "因为现在的我认为现在的 A I"
+    },
+    {
+     "audio_upto": 31.886,
+     "done": 32.005,
+     "text": "因为现在的我认为现在的 A I 比如说"
+    }
+   ],
+   "final": {
+    "text": "因为现在的我认为现在的 A I 比如说在",
+    "done": 33.151,
+    "decode": 0.151,
+    "latency_from_speech_end": 0.659
+   }
+  },
+  {
+   "id": 8,
+   "start": 33.158,
+   "end": 36.172,
+   "ready": 36.7,
+   "partials": [
+    {
+     "audio_upto": 34.158,
+     "done": 34.202,
+     "text": "SELF DRIVING"
+    },
+    {
+     "audio_upto": 35.158,
+     "done": 35.222,
+     "text": "SELF DRIVING 方面自动"
+    },
+    {
+     "audio_upto": 36.158,
+     "done": 36.233,
+     "text": "SELF DRIVING 方面自动驾驶方面"
+    }
+   ],
+   "final": {
+    "text": "SELF DRIVING 方面自动驾驶方面",
+    "done": 36.78,
+    "decode": 0.0801,
+    "latency_from_speech_end": 0.608
+   }
+  },
+  {
+   "id": 9,
+   "start": 36.582,
+   "end": 39.5,
+   "ready": 40.0,
+   "partials": [
+    {
+     "audio_upto": 37.582,
+     "done": 37.613,
+     "text": "嗯我们"
+    },
+    {
+     "audio_upto": 38.582,
+     "done": 38.646,
+     "text": "嗯我们还是不能够"
+    }
+   ],
+   "final": {
+    "text": "嗯我们还是不能够 TRUST A I",
+    "done": 40.083,
+    "decode": 0.0831,
+    "latency_from_speech_end": 0.583
+   }
+  },
+  {
+   "id": 10,
+   "start": 40.358,
+   "end": 43.276,
+   "ready": 43.8,
+   "partials": [
+    {
+     "audio_upto": 41.358,
+     "done": 41.407,
+     "text": "为这"
+    },
+    {
+     "audio_upto": 42.358,
+     "done": 42.418,
+     "text": "因为这东西我们"
+    }
+   ],
+   "final": {
+    "text": "因为这东西我们不能",
+    "done": 43.875,
+    "decode": 0.0749,
+    "latency_from_speech_end": 0.599
+   }
+  },
+  {
+   "id": 11,
+   "start": 44.166,
+   "end": 45.9,
+   "ready": 46.4,
+   "partials": [
+    {
+     "audio_upto": 45.166,
+     "done": 45.197,
+     "text": "RISKY我们不"
+    }
+   ],
+   "final": {
+    "text": "RISKY 我们不能",
+    "done": 46.456,
+    "decode": 0.0561,
+    "latency_from_speech_end": 0.556
+   }
+  },
+  {
+   "id": 12,
+   "start": 46.47,
+   "end": 47.596,
+   "ready": 48.1,
+   "partials": [
+    {
+     "audio_upto": 47.47,
+     "done": 47.505,
+     "text": "不能够把"
+    }
+   ],
+   "final": {
+    "text": "不能够把",
+    "done": 48.167,
+    "decode": 0.067,
+    "latency_from_speech_end": 0.571
+   }
+  },
+  {
+   "id": 13,
+   "start": 48.358,
+   "end": 49.676,
+   "ready": 50.2,
+   "partials": [
+    {
+     "audio_upto": 49.358,
+     "done": 49.403,
+     "text": "就是人命"
+    }
+   ],
+   "final": {
+    "text": "就是人命",
+    "done": 50.262,
+    "decode": 0.0618,
+    "latency_from_speech_end": 0.586
+   }
+  },
+  {
+   "id": 14,
+   "start": 50.278,
+   "end": 54.7,
+   "ready": 55.2,
+   "partials": [
+    {
+     "audio_upto": 51.278,
+     "done": 51.312,
+     "text": "去全部"
+    },
+    {
+     "audio_upto": 52.278,
+     "done": 52.337,
+     "text": "去全部堵在 A"
+    },
+    {
+     "audio_upto": 53.278,
+     "done": 53.368,
+     "text": "去全部堵在 A去全部"
+    },
+    {
+     "audio_upto": 54.278,
+     "done": 54.371,
+     "text": "去全部堵在 A 去全部压在 A I 身"
+    }
+   ],
+   "final": {
+    "text": "去全部堵在 A 去全部压在 A I 身上",
+    "done": 55.313,
+    "decode": 0.1133,
+    "latency_from_speech_end": 0.613
+   }
+  },
+  {
+   "id": 15,
+   "start": 55.078,
+   "end": 59.084,
+   "ready": 59.6,
+   "partials": [
+    {
+     "audio_upto": 56.078,
+     "done": 56.114,
+     "text": "嗯因为如"
+    },
+    {
+     "audio_upto": 57.078,
+     "done": 57.145,
+     "text": "嗯因为如果你让"
+    },
+    {
+     "audio_upto": 58.078,
+     "done": 58.164,
+     "text": "嗯因为如果你让 A I 去"
+    },
+    {
+     "audio_upto": 59.078,
+     "done": 59.208,
+     "text": "嗯因为如果你让 A I 去 DRIVE A CAR"
+    }
+   ],
+   "final": {
+    "text": "嗯因为如果你让 A I 去 DRIVE A CAR",
+    "done": 59.738,
+    "decode": 0.1376,
+    "latency_from_speech_end": 0.654
+   }
+  },
+  {
+   "id": 16,
+   "start": 59.974,
+   "end": 60.588,
+   "ready": 61.1,
+   "partials": [],
+   "final": {
+    "text": "你",
+    "done": 61.123,
+    "decode": 0.023,
+    "latency_from_speech_end": 0.535
+   }
+  },
+  {
+   "id": 17,
+   "start": 61.574,
+   "end": 62.572,
+   "ready": 63.1,
+   "partials": [],
+   "final": {
+    "text": "",
+    "done": 63.15,
+    "decode": 0.0501,
+    "latency_from_speech_end": 0.578
+   }
+  },
+  {
+   "id": 18,
+   "start": 63.078,
+   "end": 67.692,
+   "ready": 68.2,
+   "partials": [
+    {
+     "audio_upto": 64.078,
+     "done": 64.112,
+     "text": "下下"
+    },
+    {
+     "audio_upto": 65.078,
+     "done": 65.139,
+     "text": "H HO MAKE A MISTAKE"
+    },
+    {
+     "audio_upto": 66.078,
+     "done": 66.15,
+     "text": "H HOW MAKE A MISTAKE A I"
+    },
+    {
+     "audio_upto": 67.078,
+     "done": 67.178,
+     "text": "他他 MAKE A MISTAKE A I 做出了一个错误的"
+    }
+   ],
+   "final": {
+    "text": "他他 MAKE A MISTAKE A I 做出了一个错误的判断",
+    "done": 68.328,
+    "decode": 0.1282,
+    "latency_from_speech_end": 0.636
+   }
+  },
+  {
+   "id": 19,
+   "start": 68.966,
+   "end": 71.084,
+   "ready": 71.6,
+   "partials": [
+    {
+     "audio_upto": 69.966,
+     "done": 69.998,
+     "text": "可能"
+    },
+    {
+     "audio_upto": 70.966,
+     "done": 71.034,
+     "text": "可能就是"
+    }
+   ],
+   "final": {
+    "text": "可能就是",
+    "done": 71.674,
+    "decode": 0.0739,
+    "latency_from_speech_end": 0.59
+   }
+  },
+  {
+   "id": 20,
+   "start": 71.878,
+   "end": 77.388,
+   "ready": 77.9,
+   "partials": [
+    {
+     "audio_upto": 72.878,
+     "done": 72.927,
+     "text": "但是我觉得会"
+    },
+    {
+     "audio_upto": 73.878,
+     "done": 73.924,
+     "text": "但是我觉得会关系到一个"
+    },
+    {
+     "audio_upto": 74.878,
+     "done": 74.982,
+     "text": "但是我觉得会关系到一个 PASSENGER 的一个"
+    },
+    {
+     "audio_upto": 75.878,
+     "done": 75.965,
+     "text": "但我觉会关系到一个 PASSENGER 的一个性命"
+    },
+    {
+     "audio_upto": 76.878,
+     "done": 76.987,
+     "text": "但是我觉得会关系到一个 PASSENGER 的一个我觉得说是一个 Q"
+    }
+   ],
+   "final": {
+    "text": "但是我觉得会关系到一个 PASSENGER 的一个我觉得我来说是一个 QUANTITY 的问题",
+    "done": 78.083,
+    "decode": 0.1834,
+    "latency_from_speech_end": 0.695
+   }
+  },
+  {
+   "id": 21,
+   "start": 77.862,
+   "end": 81.996,
+   "ready": 82.5,
+   "partials": [
+    {
+     "audio_upto": 78.862,
+     "done": 78.898,
+     "text": "就是也像"
+    },
+    {
+     "audio_upto": 79.862,
+     "done": 79.923,
+     "text": "就是也像你说的分间"
+    },
+    {
+     "audio_upto": 80.862,
+     "done": 80.938,
+     "text": "就是也像你说的分阶段能"
+    },
+    {
+     "audio_upto": 81.862,
+     "done": 81.953,
+     "text": "就是也像你说的分阶段可能小学跟初中"
+    }
+   ],
+   "final": {
+    "text": "是也像你说的分阶段可能小学跟初中",
+    "done": 82.625,
+    "decode": 0.1253,
+    "latency_from_speech_end": 0.629
+   }
+  },
+  {
+   "id": 22,
+   "start": 82.566,
+   "end": 83.98,
+   "ready": 84.5,
+   "partials": [
+    {
+     "audio_upto": 83.566,
+     "done": 83.598,
+     "text": "可量可度"
+    }
+   ],
+   "final": {
+    "text": "可量可以多一点",
+    "done": 84.555,
+    "decode": 0.0549,
+    "latency_from_speech_end": 0.575
+   }
+  },
+  {
+   "id": 23,
+   "start": 84.486,
+   "end": 90.796,
+   "ready": 91.3,
+   "partials": [
+    {
+     "audio_upto": 85.486,
+     "done": 85.542,
+     "text": "因为像你说"
+    },
+    {
+     "audio_upto": 86.486,
+     "done": 86.535,
+     "text": "因为像你说可能当时"
+    },
+    {
+     "audio_upto": 87.486,
+     "done": 87.59,
+     "text": "因为像你说可能当时的难度比较"
+    },
+    {
+     "audio_upto": 88.486,
+     "done": 88.578,
+     "text": "因为像你说可能当时的难度比较低然后"
+    },
+    {
+     "audio_upto": 89.486,
+     "done": 89.595,
+     "text": "因为像你说可能当时的难度比较低然后空余时间比较多可以"
+    },
+    {
+     "audio_upto": 90.486,
+     "done": 90.642,
+     "text": "因为像你说可能当时的难度比较低然后空余时间比较多可以多一点而且"
+    }
+   ],
+   "final": {
+    "text": "因为像你说可能当时的难度比较低然后空余时间比较多可以多一点而且",
+    "done": 91.462,
+    "decode": 0.1618,
+    "latency_from_speech_end": 0.666
+   }
+  },
+  {
+   "id": 24,
+   "start": 91.27,
+   "end": 93.9,
+   "ready": 94.4,
+   "partials": [
+    {
+     "audio_upto": 92.27,
+     "done": 92.315,
+     "text": "因为小学生的"
+    },
+    {
+     "audio_upto": 93.27,
+     "done": 93.314,
+     "text": "因为小学生的知识力比较"
+    }
+   ],
+   "final": {
+    "text": "因为小学生的知识力比较差嘛",
+    "done": 94.498,
+    "decode": 0.098,
+    "latency_from_speech_end": 0.598
+   }
+  },
+  {
+   "id": 25,
+   "start": 94.566,
+   "end": 100.076,
+   "ready": 100.6,
+   "partials": [
+    {
+     "audio_upto": 95.566,
+     "done": 95.598,
+     "text": "对可能多做一点"
+    },
+    {
+     "audio_upto": 96.566,
+     "done": 96.632,
+     "text": "对可能多做一点作业"
+    },
+    {
+     "audio_upto": 97.566,
+     "done": 97.639,
+     "text": "对可能多做一点作业对他们来说可以"
+    },
+    {
+     "audio_upto": 98.566,
+     "done": 98.666,
+     "text": "对可能多做一点作业对他们来说可以强化他们的"
+    },
+    {
+     "audio_upto": 99.566,
+     "done": 99.697,
+     "text": "对可能多做一点作业对他们来说可以强化他们的 MERRY 啊么"
+    }
+   ],
+   "final": {
+    "text": "对可能多做一点作业对他们来说可以强化他们的 MERRY 啊什么的",
+    "done": 100.733,
+    "decode": 0.1332,
+    "latency_from_speech_end": 0.657
+   }
+  },
+  {
+   "id": 26,
+   "start": 100.486,
+   "end": 106.476,
+   "ready": 107.0,
+   "partials": [
+    {
+     "audio_upto": 101.486,
+     "done": 101.518,
+     "text": "然后到高"
+    },
+    {
+     "audio_upto": 102.486,
+     "done": 102.546,
+     "text": "然后到高高中的时候"
+    },
+    {
+     "audio_upto": 103.486,
+     "done": 103.561,
+     "text": "然后到高高中的时候我觉得作"
+    },
+    {
+     "audio_upto": 104.486,
+     "done": 104.582,
+     "text": "然后到高高中的时候我觉得作业还是有必要"
+    },
+    {
+     "audio_upto": 105.486,
+     "done": 105.605,
+     "text": "然后到高高中的时候我觉得作业还是有必要的因某种程度"
+    }
+   ],
+   "final": {
+    "text": "然后到高高中的时候我觉得作业还是有必要的因某种程度上来说",
+    "done": 107.146,
+    "decode": 0.1456,
+    "latency_from_speech_end": 0.67
+   }
+  },
+  {
+   "id": 27,
+   "start": 106.886,
+   "end": 113.9,
+   "ready": 114.4,
+   "partials": [
+    {
+     "audio_upto": 107.886,
+     "done": 107.917,
+     "text": "作业还是能"
+    },
+    {
+     "audio_upto": 108.886,
+     "done": 108.949,
+     "text": "作业还是能让我们有"
+    },
+    {
+     "audio_upto": 109.886,
+     "done": 109.969,
+     "text": "作业还是能让我们有对学到的"
+    },
+    {
+     "audio_upto": 110.886,
+     "done": 110.98,
+     "text": "作业还是能让我们有对学到的一些空"
+    },
+    {
+     "audio_upto": 111.886,
+     "done": 112.01,
+     "text": "作业还是能让我们有对学到的一些 CONCEPT 能有"
+    },
+    {
+     "audio_upto": 112.886,
+     "done": 113.026,
+     "text": "作业还是能让我们有对学到的一些 COCEPT 能有一些进一步的"
+    },
+    {
+     "audio_upto": 113.886,
+     "done": 114.054,
+     "text": "作业还是能让我们有对学到的一些 COCEPT 能有一进一步的运用"
+    }
+   ],
+   "final": {
+    "text": "作业还是能让我们有对学到的一些 COCEPT 能有一进一步的运用",
+    "done": 114.571,
+    "decode": 0.1706,
+    "latency_from_speech_end": 0.671
+   }
+  },
+  {
+   "id": 28,
+   "start": 114.47,
+   "end": 118.092,
+   "ready": 118.6,
+   "partials": [
+    {
+     "audio_upto": 115.47,
+     "done": 115.518,
+     "text": "怎么去"
+    },
+    {
+     "audio_upto": 116.47,
+     "done": 116.541,
+     "text": "怎么去理解"
+    },
+    {
+     "audio_upto": 117.47,
+     "done": 117.549,
+     "text": "不道怎么去理解和掌握"
+    }
+   ],
+   "final": {
+    "text": "不知怎么去理解和掌握但是",
+    "done": 118.686,
+    "decode": 0.0856,
+    "latency_from_speech_end": 0.594
+   }
+  },
+  {
+   "id": 29,
+   "start": 118.566,
+   "end": 122.7,
+   "ready": 123.2,
+   "partials": [
+    {
+     "audio_upto": 119.566,
+     "done": 119.598,
+     "text": "不应该太多"
+    },
+    {
+     "audio_upto": 120.566,
+     "done": 120.623,
+     "text": "不应该太多就是还是要留"
+    },
+    {
+     "audio_upto": 121.566,
+     "done": 121.644,
+     "text": "不应该太多就是还是要留出一些时间让"
+    },
+    {
+     "audio_upto": 122.566,
+     "done": 122.653,
+     "text": "不应该太多就是还是要留出一些时间让我们自己去"
+    }
+   ],
+   "final": {
+    "text": "应该太多就是还是要留出一些时间让我们自己去",
+    "done": 123.316,
+    "decode": 0.1158,
+    "latency_from_speech_end": 0.616
+   }
+  },
+  {
+   "id": 30,
+   "start": 123.686,
+   "end": 132.076,
+   "ready": 132.6,
+   "partials": [
+    {
+     "audio_upto": 124.686,
+     "done": 124.718,
+     "text": "首先呢"
+    },
+    {
+     "audio_upto": 125.686,
+     "done": 125.749,
+     "text": "首先呢"
+    },
+    {
+     "audio_upto": 126.686,
+     "done": 126.768,
+     "text": "首先呢我要问就是"
+    },
+    {
+     "audio_upto": 127.686,
+     "done": 127.79,
+     "text": "首先呢我要问就是有没有一个"
+    },
+    {
+     "audio_upto": 128.686,
+     "done": 128.822,
+     "text": "首先呢我要问就是有没有一个 CHOICE 就是说"
+    },
+    {
+     "audio_upto": 129.686,
+     "done": 129.837,
+     "text": "首先呢我要问就是有没有一个 CHOICE 就是说可以停车"
+    },
+    {
+     "audio_upto": 130.686,
+     "done": 130.867,
+     "text": "首先呢我要问就是有没有一个 CHRICE 就是说可以停车就学习不应该是"
+    },
+    {
+     "audio_upto": 131.686,
+     "done": 131.905,
+     "text": "首先呢我要问就是有没有一个 CHACE 就是说可以停车就学习不应该是增天"
+    }
+   ],
+   "final": {
+    "text": "首先呢我要问就是有没有一个 CHACE 就是说可以停车就学习不应该是整天",
+    "done": 132.802,
+    "decode": 0.202,
+    "latency_from_speech_end": 0.726
+   }
+  },
+  {
+   "id": 31,
+   "start": 132.678,
+   "end": 135.692,
+   "ready": 136.2,
+   "partials": [
+    {
+     "audio_upto": 133.678,
+     "done": 133.709,
+     "text": "嗯"
+    },
+    {
+     "audio_upto": 134.678,
+     "done": 134.737,
+     "text": "DOING HOMEWORKS"
+    },
+    {
+     "audio_upto": 135.678,
+     "done": 135.754,
+     "text": "DOING HOMEWORKS AND"
+    }
+   ],
+   "final": {
+    "text": "DOING HOMEWORKS AND",
+    "done": 136.274,
+    "decode": 0.0738,
+    "latency_from_speech_end": 0.582
+   }
+  },
+  {
+   "id": 32,
+   "start": 136.774,
+   "end": 139.692,
+   "ready": 140.2,
+   "partials": [
+    {
+     "audio_upto": 137.774,
+     "done": 137.805,
+     "text": "嗯啊"
+    },
+    {
+     "audio_upto": 138.774,
+     "done": 138.872,
+     "text": "UIMITATED"
+    }
+   ],
+   "final": {
+    "text": "IMITATED EXAMSS",
+    "done": 140.277,
+    "decode": 0.0766,
+    "latency_from_speech_end": 0.585
+   }
+  },
+  {
+   "id": 33,
+   "start": 146.47,
+   "end": 147.276,
+   "ready": 147.8,
+   "partials": [],
+   "final": {
+    "text": "嗯对",
+    "done": 147.833,
+    "decode": 0.0327,
+    "latency_from_speech_end": 0.557
+   }
+  },
+  {
+   "id": 34,
+   "start": 147.878,
+   "end": 148.972,
+   "ready": 149.5,
+   "partials": [
+    {
+     "audio_upto": 148.878,
+     "done": 148.924,
+     "text": "而且现在好像"
+    }
+   ],
+   "final": {
+    "text": "而且现在好像",
+    "done": 149.54,
+    "decode": 0.0396,
+    "latency_from_speech_end": 0.568
+   }
+  },
+  {
+   "id": 35,
+   "start": 150.374,
+   "end": 156.78,
+   "ready": 157.3,
+   "partials": [
+    {
+     "audio_upto": 151.374,
+     "done": 151.426,
+     "text": "高中不是"
+    },
+    {
+     "audio_upto": 152.374,
+     "done": 152.435,
+     "text": "高中不是考"
+    },
+    {
+     "audio_upto": 153.374,
+     "done": 153.452,
+     "text": "高中不是考高考"
+    },
+    {
+     "audio_upto": 154.374,
+     "done": 154.462,
+     "text": "高中不是考高考呀我觉得"
+    },
+    {
+     "audio_upto": 155.374,
+     "done": 155.505,
+     "text": "高中不是考高考呀我觉得就是"
+    },
+    {
+     "audio_upto": 156.374,
+     "done": 156.524,
+     "text": "高中不是考高考我觉得就是改成什么对我"
+    }
+   ],
+   "final": {
+    "text": "高中不是考高考我觉得就是改成什么对于我来",
+    "done": 157.467,
+    "decode": 0.1672,
+    "latency_from_speech_end": 0.687
+   }
+  },
+  {
+   "id": 36,
+   "start": 157.478,
+   "end": 162.7,
+   "ready": 163.2,
+   "partials": [
+    {
+     "audio_upto": 158.478,
+     "done": 158.524,
+     "text": "部分文就是"
+    },
+    {
+     "audio_upto": 159.478,
+     "done": 159.524,
+     "text": "分就是对应"
+    },
+    {
+     "audio_upto": 160.478,
+     "done": 160.578,
+     "text": "就是对于人来人类来"
+    },
+    {
+     "audio_upto": 161.478,
+     "done": 161.568,
+     "text": "就是对于人来人类来说就是"
+    },
+    {
+     "audio_upto": 162.478,
+     "done": 162.587,
+     "text": "就是对于人来人类来说这是都是一个"
+    }
+   ],
+   "final": {
+    "text": "就是对于人来人类来说这是都是一个",
+    "done": 163.335,
+    "decode": 0.1347,
+    "latency_from_speech_end": 0.635
+   }
+  },
+  {
+   "id": 37,
+   "start": 163.078,
+   "end": 169.676,
+   "ready": 170.2,
+   "partials": [
+    {
+     "audio_upto": 164.078,
+     "done": 164.121,
+     "text": "就S HAD TROYE"
+    },
+    {
+     "audio_upto": 165.078,
+     "done": 165.141,
+     "text": "TS HARD CHOICE所以"
+    },
+    {
+     "audio_upto": 166.078,
+     "done": 166.154,
+     "text": "其是 HARD CHOICE 所以对于两"
+    },
+    {
+     "audio_upto": 167.078,
+     "done": 167.166,
+     "text": "其是 HARD CHOICE 所以对于两对无论"
+    },
+    {
+     "audio_upto": 168.078,
+     "done": 168.182,
+     "text": "其是 HARD CHOICE 所以对于两对无论是哪个选择"
+    },
+    {
+     "audio_upto": 169.078,
+     "done": 169.222,
+     "text": "就是 HARD CHOICE 所以对于两对无论是哪一个选择都是一个"
+    }
+   ],
+   "final": {
+    "text": "就是 HARD CHOICE 所以对于两对无论是哪一个选择都是一个 HARD CHOICE",
+    "done": 170.376,
+    "decode": 0.1757,
+    "latency_from_speech_end": 0.7
+   }
+  },
+  {
+   "id": 38,
+   "start": 170.566,
+   "end": 171.788,
+   "ready": 172.3,
+   "partials": [
+    {
+     "audio_upto": 171.566,
+     "done": 171.6,
+     "text": "嗯那你"
+    }
+   ],
+   "final": {
+    "text": "那你",
+    "done": 172.353,
+    "decode": 0.0533,
+    "latency_from_speech_end": 0.565
+   }
+  },
+  {
+   "id": 39,
+   "start": 172.678,
+   "end": 174.988,
+   "ready": 175.5,
+   "partials": [
+    {
+     "audio_upto": 173.678,
+     "done": 173.707,
+     "text": "呃当初为什么选择"
+    },
+    {
+     "audio_upto": 174.678,
+     "done": 174.736,
+     "text": "呃当初为什么选择来 U S"
+    }
+   ],
+   "final": {
+    "text": "呃当初为什么选择来 US S TA",
+    "done": 175.564,
+    "decode": 0.0637,
+    "latency_from_speech_end": 0.576
+   }
+  },
+  {
+   "id": 40,
+   "start": 175.878,
+   "end": 176.78,
+   "ready": 177.3,
+   "partials": [],
+   "final": {
+    "text": "MSTER",
+    "done": 177.329,
+    "decode": 0.0288,
+    "latency_from_speech_end": 0.549
+   }
+  },
+  {
+   "id": 41,
+   "start": 188.774,
+   "end": 189.196,
+   "ready": 189.7,
+   "partials": [],
+   "final": {
+    "text": "嗯",
+    "done": 189.739,
+    "decode": 0.0386,
+    "latency_from_speech_end": 0.543
+   }
+  },
+  {
+   "id": 42,
+   "start": 192.166,
+   "end": 192.972,
+   "ready": 193.5,
+   "partials": [],
+   "final": {
+    "text": "",
+    "done": 193.528,
+    "decode": 0.0279,
+    "latency_from_speech_end": 0.556
+   }
+  },
+  {
+   "id": 43,
+   "start": 194.758,
+   "end": 195.5,
+   "ready": 196.0,
+   "partials": [],
+   "final": {
+    "text": "比如",
+    "done": 196.044,
+    "decode": 0.0439,
+    "latency_from_speech_end": 0.544
+   }
+  },
+  {
+   "id": 44,
+   "start": 198.886,
+   "end": 199.5,
+   "ready": 200.0,
+   "partials": [],
+   "final": {
+    "text": "嗯",
+    "done": 200.023,
+    "decode": 0.0228,
+    "latency_from_speech_end": 0.523
+   }
+  },
+  {
+   "id": 45,
+   "start": 205.382,
+   "end": 205.772,
+   "ready": 206.3,
+   "partials": [],
+   "final": {
+    "text": "嗯",
+    "done": 206.32,
+    "decode": 0.0198,
+    "latency_from_speech_end": 0.548
+   }
+  },
+  {
+   "id": 46,
+   "start": 215.462,
+   "end": 215.98,
+   "ready": 216.5,
+   "partials": [],
+   "final": {
+    "text": "嗯",
+    "done": 216.537,
+    "decode": 0.0366,
+    "latency_from_speech_end": 0.557
+   }
+  },
+  {
+   "id": 47,
+   "start": 224.486,
+   "end": 225.196,
+   "ready": 225.7,
+   "partials": [],
+   "final": {
+    "text": "人头",
+    "done": 225.725,
+    "decode": 0.0247,
+    "latency_from_speech_end": 0.529
+   }
+  },
+  {
+   "id": 48,
+   "start": 226.566,
+   "end": 234.7,
+   "ready": 235.2,
+   "partials": [
+    {
+     "audio_upto": 227.566,
+     "done": 227.613,
+     "text": "那嗯"
+    },
+    {
+     "audio_upto": 228.566,
+     "done": 228.612,
+     "text": "那嗯我要"
+    },
+    {
+     "audio_upto": 229.566,
+     "done": 229.666,
+     "text": "NOW嗯 WHY YOU CHOOSE HONG KONG I"
+    },
+    {
+     "audio_upto": 230.566,
+     "done": 230.665,
+     "text": "NOW嗯 WHY YOU CHOOSE HONG KONG INSTEAD OF AL"
+    },
+    {
+     "audio_upto": 231.566,
+     "done": 231.697,
+     "text": "OW WHY YOU CHOOSE HONG KONG INSTEAD OF O OTHER FOREING"
+    },
+    {
+     "audio_upto": 232.566,
+     "done": 232.716,
+     "text": "OW WHY YOU CHOOSE HONG KONG INSTEAD OF O OTHER FOREIN COUNTRIES LIKE"
+    },
+    {
+     "audio_upto": 233.566,
+     "done": 233.74,
+     "text": "OW WHY YOU CHOOSE HONG KONG INSTEAD OF OR OTHER FOREING COUNTRIES LIKE US OR"
+    },
+    {
+     "audio_upto": 234.566,
+     "done": 234.736,
+     "text": "OW WHY YOU CHOOSE HONG KONG INSTEAD OF O OTHER FOREING COUNTRIES LIKE US OR AUSTRALIA"
+    }
+   ],
+   "final": {
+    "text": "OW WHY YOU CHOOSE HONG KONG INSTEAD OF O OTHER FOREING COUNTRIES LIKE US OR AUSTRALIA",
+    "done": 235.407,
+    "decode": 0.2075,
+    "latency_from_speech_end": 0.707
+   }
+  },
+  {
+   "id": 49,
+   "start": 243.078,
+   "end": 243.5,
+   "ready": 244.0,
+   "partials": [],
+   "final": {
+    "text": "Y",
+    "done": 244.022,
+    "decode": 0.0219,
+    "latency_from_speech_end": 0.522
+   }
+  },
+  {
+   "id": 50,
+   "start": 244.262,
+   "end": 245.484,
+   "ready": 246.0,
+   "partials": [
+    {
+     "audio_upto": 245.262,
+     "done": 245.307,
+     "text": "W IS A DISTANCE"
+    }
+   ],
+   "final": {
+    "text": "W'S THE DISTANCE",
+    "done": 246.055,
+    "decode": 0.0547,
+    "latency_from_speech_end": 0.571
+   }
+  },
+  {
+   "id": 51,
+   "start": 252.966,
+   "end": 269.084,
+   "ready": 269.2,
+   "partials": [
+    {
+     "audio_upto": 253.966,
+     "done": 254.0,
+     "text": "拍 ID"
+    },
+    {
+     "audio_upto": 254.966,
+     "done": 255.023,
+     "text": "ACTAL I DIN'T CONSIER ABOTH DISAT"
+    },
+    {
+     "audio_upto": 255.966,
+     "done": 256.042,
+     "text": "ACTUALLY I DID NOT CONSDER ABUT THE DISTANSE PROBLEM"
+    },
+    {
+     "audio_upto": 256.966,
+     "done": 257.054,
+     "text": "ACTUALLY I DID N'T CONSIDER ABOUT THE DISTANSE PROBLEM WHEN I"
+    },
+    {
+     "audio_upto": 257.966,
+     "done": 258.09,
+     "text": "ACTUALLY I DID N'T CONIDER ABOUT THE DISTANSE PROBLEM WHEN I WHEN I FA"
+    },
+    {
+     "audio_upto": 258.966,
+     "done": 259.107,
+     "text": "ACTUALLY I DID N'T CONSIDER ABOUT TH DISTANSE PROBLEM WHEN IHEN I FACED THIS PROBEM OF"
+    },
+    {
+     "audio_upto": 259.966,
+     "done": 260.125,
+     "text": "ACTUALLY I DID N'T CONSDER ABOUT THE DISTANCE PROBEM WHEN I WHEN I FACED THIS PROBLEM OF CHOOSE"
+    },
+    {
+     "audio_upto": 260.966,
+     "done": 261.14,
+     "text": "ACTUALLY I DID N'T CONSDER ABOUT THE DISTANCE PROBEM WHEN I WHEN I FACED THIS PROBLEM OF CHOSING THE"
+    },
+    {
+     "audio_upto": 261.966,
+     "done": 262.177,
+     "text": "ACTUALLY I DID N'T CONSDER ABUT TH DISTANCE PROBEM WHEN I WHEN I FACED THIS PROBLEMN OF CHOSING THE UNIVERSITY"
+    },
+    {
+     "audio_upto": 262.966,
+     "done": 263.206,
+     "text": "ACTUALLY I DI NOT CONSDER ABOUT THE DISTANCE PROBLEMH I WHEN I FACED THIS PROBLEN OF CHOOSING THE UNIVERSITIES"
+    },
+    {
+     "audio_upto": 263.966,
+     "done": 264.237,
+     "text": "ACTUALLY I DID NOT CONSDER ABOUT TH DISTANCE PROBEM WHEN I WHEN I FACED THIS PROBLEMN OF CHOSING THE UNIVERSITIES BUT MY PARENTS"
+    },
+    {
+     "audio_upto": 264.966,
+     "done": 265.223,
+     "text": "ACTUALLY I DID NOT CONSDER ABOUT THE DISTANCE PROBEM WHEN I WHEN I FACED THIS PROBLEMN OF CHOOSING THE UNIVERSITIES BUT MY PARENTS PREFER ME TO"
+    },
+    {
+     "audio_upto": 265.966,
+     "done": 266.277,
+     "text": "ACTUALLY I DID N'T CONSDER ABUT TH DISTANCE PROBEM WHEN I WHEN I FACED THIS PROBLEMN OF CHOSING THE UNIVERSITIES BUT MY PARENTS PREFER ME TO STUDY IN HONG"
+    },
+    {
+     "audio_upto": 266.966,
+     "done": 267.306,
+     "text": "ACTUALLY I DI NOT CONSDER ABUT THE DISTANCE PROBEM WHEN I WHEN I FACED THIS PROBLEN OF CHOOSING THE UNIVERSITIES BUT MY PARENTS PREFER ME TO STUDY IN HONG KONG BECAUSE"
+    },
+    {
+     "audio_upto": 267.966,
+     "done": 268.3,
+     "text": "ACTUALLY I DI NOT CONSDER ABUT THE DISTANCE PROBEM WHEN I WHEN I FACED THIS PROBLEN OF CHOOSING THE UNIVERSITIES BUT MY PARENTS PREFER ME TO STUDY IN HONG KONG BECAUSE IT'S CLOSE"
+    },
+    {
+     "audio_upto": 268.966,
+     "done": 269.349,
+     "text": "ACTUALLY I DI NT CONSDER ABUT TH DISTANCE PROBEM WHEN I WHEN I FACED THIS PROBLEN OF CHOOSING THE UNIVERSITIES BUT MY PARENTS PREFER ME TO STUDY IN HONG KONG BECAUSE IT'S CLOSE TO MY HOMETOW"
+    }
+   ],
+   "final": {
+    "text": "ACTUALLY I DI NT CONSDER ABUT TH DISTANCE PROBEM WHEN I WHEN I FACED THIS PROBLEN OF CHOOSING THE UNIVERSITIES BUT MY PARENTS PREFER ME TO STUDY IN HONG KONG BECAUSE IT'S CLOSE TO MY HOMETOW",
+    "done": 269.741,
+    "decode": 0.3921,
+    "latency_from_speech_end": 0.657
+   }
+  },
+  {
+   "id": 52,
+   "start": 269.67,
+   "end": 270.38,
+   "ready": 270.9,
+   "partials": [],
+   "final": {
+    "text": "嗯",
+    "done": 270.945,
+    "decode": 0.0454,
+    "latency_from_speech_end": 0.565
+   }
+  },
+  {
+   "id": 53,
+   "start": 270.886,
+   "end": 271.884,
+   "ready": 272.4,
+   "partials": [],
+   "final": {
+    "text": "AFTER",
+    "done": 272.458,
+    "decode": 0.0583,
+    "latency_from_speech_end": 0.574
+   }
+  },
+  {
+   "id": 54,
+   "start": 272.582,
+   "end": 279.884,
+   "ready": 280.4,
+   "partials": [
+    {
+     "audio_upto": 273.582,
+     "done": 273.614,
+     "text": "URDISCUSTION"
+    },
+    {
+     "audio_upto": 274.582,
+     "done": 274.641,
+     "text": "URDISCUSTION WITH MY PARENTS"
+    },
+    {
+     "audio_upto": 275.582,
+     "done": 275.667,
+     "text": "UROUSDISCUSSION WITH MY PARENTS I ALSO"
+    },
+    {
+     "audio_upto": 276.582,
+     "done": 276.677,
+     "text": "URODISCUSTION WITH MY PARENTS I ALSO BESIDE"
+    },
+    {
+     "audio_upto": 277.582,
+     "done": 277.711,
+     "text": "DUROUSDISCUSSION WITH MY PARENTS I ALSOR BESIDES THE DISTANCE"
+    },
+    {
+     "audio_upto": 278.582,
+     "done": 278.74,
+     "text": "URODISCUSSION WITH MY PARENTS I ALSO BESIDES THE DISTANCE ISSUE I ALSO CA"
+    },
+    {
+     "audio_upto": 279.582,
+     "done": 279.742,
+     "text": "URODISCUSSION WITH MY PARENTS I ALSO BESIDES THE DISTANCE ISSUE I ALSO CONSIDE ABOUT THE"
+    }
+   ],
+   "final": {
+    "text": "URDISCUSSION WITH MY PARENTS I ALSO BESIDES THE DISTANCE ISSUE I ALSO CONSIDER ABOUT THE",
+    "done": 280.581,
+    "decode": 0.1813,
+    "latency_from_speech_end": 0.697
+   }
+  },
+  {
+   "id": 55,
+   "start": 280.358,
+   "end": 281.1,
+   "ready": 281.6,
+   "partials": [],
+   "final": {
+    "text": "嗯",
+    "done": 281.643,
+    "decode": 0.0432,
+    "latency_from_speech_end": 0.543
+   }
+  },
+  {
+   "id": 56,
+   "start": 281.862,
+   "end": 283.276,
+   "ready": 283.8,
+   "partials": [
+    {
+     "audio_upto": 282.862,
+     "done": 282.895,
+     "text": "CRL"
+    }
+   ],
+   "final": {
+    "text": "CR Y",
+    "done": 283.854,
+    "decode": 0.0541,
+    "latency_from_speech_end": 0.578
+   }
+  },
+  {
+   "id": 57,
+   "start": 284.358,
+   "end": 286.892,
+   "ready": 287.4,
+   "partials": [
+    {
+     "audio_upto": 285.358,
+     "done": 285.39,
+     "text": "一服 IE"
+    },
+    {
+     "audio_upto": 286.358,
+     "done": 286.419,
+     "text": "IF I STUDY IN HONG KONG"
+    }
+   ],
+   "final": {
+    "text": "IF I STUDY IN HONG KONG IS",
+    "done": 287.474,
+    "decode": 0.0736,
+    "latency_from_speech_end": 0.582
+   }
+  },
+  {
+   "id": 58,
+   "start": 287.558,
+   "end": 288.172,
+   "ready": 288.7,
+   "partials": [],
+   "final": {
+    "text": "嗯",
+    "done": 288.745,
+    "decode": 0.0454,
+    "latency_from_speech_end": 0.573
+   }
+  },
+  {
+   "id": 59,
+   "start": 288.678,
+   "end": 294.38,
+   "ready": 294.9,
+   "partials": [
+    {
+     "audio_upto": 289.678,
+     "done": 289.715,
+     "text": "MORE CONI"
+    },
+    {
+     "audio_upto": 290.678,
+     "done": 290.745,
+     "text": "MORE CONVEIN CONVENIENT FOR ME"
+    },
+    {
+     "audio_upto": 291.678,
+     "done": 291.76,
+     "text": "ORE CONIN CONVENIENT FOR ME TO FIND"
+    },
+    {
+     "audio_upto": 292.678,
+     "done": 292.787,
+     "text": "ORE CONVENIENT FOR ME TO FIND JOBS IN"
+    },
+    {
+     "audio_upto": 293.678,
+     "done": 293.802,
+     "text": "ORE CON CONVENIENT FOR ME TO FIND JOBS IN CHENZHEN OR"
+    }
+   ],
+   "final": {
+    "text": "ORE CONVENIENT FOR ME TO FIND JOBS IN CHENZHEN OR OTHER",
+    "done": 295.046,
+    "decode": 0.1459,
+    "latency_from_speech_end": 0.666
+   }
+  },
+  {
+   "id": 60,
+   "start": 294.982,
+   "end": 298.572,
+   "ready": 299.1,
+   "partials": [
+    {
+     "audio_upto": 295.982,
+     "done": 296.024,
+     "text": "诶的"
+    },
+    {
+     "audio_upto": 296.982,
+     "done": 297.047,
+     "text": "BIG BIG SIT"
+    },
+    {
+     "audio_upto": 297.982,
+     "done": 298.057,
+     "text": "IG BIG CITIES IN MANAGE"
+    }
+   ],
+   "final": {
+    "text": "G BIG CITIES IN MANY CHINA",
+    "done": 299.18,
+    "decode": 0.08,
+    "latency_from_speech_end": 0.608
+   }
+  }
+ ],
+ "score": {
+  "cer": 0.2654,
+  "sub": 60,
+  "del": 111,
+  "ins": 10,
+  "ref_tokens": 682,
+  "hyp_tokens": 581,
+  "reference": "data/zh_ascend_reference_5min.txt"
+ },
+ "hotword_stats": {
+  "hotwords_zh_ascend.txt": {
+   "matched": 13,
+   "ref_occurrences": 22,
+   "false_insertions": 0,
+   "per_word": [
+    {
+     "word": "UST",
+     "ref": 3,
+     "hyp": 2
+    },
+    {
+     "word": "master",
+     "ref": 1,
+     "hyp": 0
+    },
+    {
+     "word": "career",
+     "ref": 1,
+     "hyp": 0
+    },
+    {
+     "word": "mainland China",
+     "ref": 1,
+     "hyp": 0
+    },
+    {
+     "word": "Shenzhen",
+     "ref": 1,
+     "hyp": 0
+    },
+    {
+     "word": "Hong Kong",
+     "ref": 3,
+     "hyp": 3
+    },
+    {
+     "word": "self driving",
+     "ref": 1,
+     "hyp": 1
+    },
+    {
+     "word": "自动驾驶",
+     "ref": 1,
+     "hyp": 1
+    },
+    {
+     "word": "自制力",
+     "ref": 1,
+     "hyp": 0
+    },
+    {
+     "word": "homework",
+     "ref": 2,
+     "hyp": 1
+    },
+    {
+     "word": "concepts",
+     "ref": 1,
+     "hyp": 0
+    },
+    {
+     "word": "quantity",
+     "ref": 1,
+     "hyp": 1
+    },
+    {
+     "word": "passenger",
+     "ref": 1,
+     "hyp": 1
+    },
+    {
+     "word": "hard choice",
+     "ref": 2,
+     "hyp": 2
+    },
+    {
+     "word": "unlimited",
+     "ref": 1,
+     "hyp": 0
+    },
+    {
+     "word": "Australia",
+     "ref": 1,
+     "hyp": 1
+    }
+   ]
+  },
+  "hotwords_zh_negative.txt": {
+   "matched": 0,
+   "ref_occurrences": 0,
+   "false_insertions": 0,
+   "per_word": [
+    {
+     "word": "帐票",
+     "ref": 0,
+     "hyp": 0
+    },
+    {
+     "word": "新干线",
+     "ref": 0,
+     "hyp": 0
+    },
+    {
+     "word": "量子纠缠",
+     "ref": 0,
+     "hyp": 0
+    },
+    {
+     "word": "区块链",
+     "ref": 0,
+     "hyp": 0
+    },
+    {
+     "word": "光刻机",
+     "ref": 0,
+     "hyp": 0
+    },
+    {
+     "word": "碳中和",
+     "ref": 0,
+     "hyp": 0
+    },
+    {
+     "word": "元宇宙",
+     "ref": 0,
+     "hyp": 0
+    },
+    {
+     "word": "富士山",
+     "ref": 0,
+     "hyp": 0
+    },
+    {
+     "word": "Kubernetes",
+     "ref": 0,
+     "hyp": 0
+    },
+    {
+     "word": "Snowflake",
+     "ref": 0,
+     "hyp": 0
+    }
+   ]
+  }
+ }
+}

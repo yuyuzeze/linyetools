@@ -1,0 +1,54 @@
+  [partial] seg   0 clock    11.4s  decode  0.792s  'Houston, we have a podcast. Welcome to t'
+  [partial] seg   1 clock    21.2s  decode  0.289s  'The second member of Astronaut Group 23,'
+  [partial] seg   2 clock    31.8s  decode  0.642s  'Chris Williams will be traveling to the '
+  [partial] seg   3 clock    41.8s  decode  0.682s  'Chris grew up in Potomac, Maryland. He g'
+  [partial] seg   3 clock    53.4s  decode  1.357s  'Chris grew up in Potomac, Maryland. He g'
+  [partial] seg   4 clock    62.9s  decode  0.750s  'Before he became an astronaut, he worked'
+  [partial] seg   5 clock    73.9s  decode  0.145s  "Let's find out more about"
+  [partial] seg   6 clock   103.1s  decode  0.517s  'Chris, welcome to Houston We have a podc'
+  [partial] seg   7 clock   112.2s  decode  0.249s  "So let's start from the beginning. Where"
+  [partial] seg   8 clock   122.2s  decode  0.626s  'Yeah, so uh I was born in New York City,'
+  [partial] seg  10 clock   131.9s  decode  0.416s  "I don't know where it came from, but I w"
+  [partial] seg  11 clock   142.3s  decode  0.413s  'that kind of led me down the path of wan'
+  [partial] seg  12 clock   154.0s  decode  0.114s  "You've got multiple"
+  [partial] seg  13 clock   164.0s  decode  0.359s  'And you did research in astrophysics, ra'
+  [partial] seg  13 clock   174.9s  decode  1.101s  'And you did research in astrophysics, ra'
+  [partial] seg  14 clock   184.7s  decode  0.549s  'And so the I can give you a really brief'
+  [partial] seg  15 clock   194.5s  decode  0.205s  'But if you look at the university'
+  [partial] seg  15 clock   205.2s  decode  0.905s  'But if you look at the universe today, w'
+  [partial] seg  16 clock   215.2s  decode  0.677s  'But if you look back at the very early u'
+  [partial] seg  17 clock   225.1s  decode  0.309s  'super uniform like to one part in a hund'
+  [partial] seg  18 clock   235.8s  decode  0.428s  'Over the intervening billions of years, '
+  [partial] seg  18 clock   246.6s  decode  1.167s  'Over the intervening billions of years, '
+  [partial] seg  19 clock   256.8s  decode  0.678s  'And one of the challenges is that as ast'
+  [partial] seg  20 clock   266.5s  decode  0.536s  'So one of the things that we can use is '
+  [partial] seg  21 clock   276.4s  decode  0.200s  'an array of radio antennas that can'
+  [partial] seg  21 clock   287.0s  decode  0.893s  'an array of radio antennas that can look'
+  [partial] seg  22 clock   296.8s  decode  0.478s  'Uh, so radio waves are a great way to do'
+{
+ "model": "parakeet-ultra (sherpa-onnx int8) +hotwords",
+ "load_time_sec": 2.65,
+ "peak_rss_mb": 1186.7,
+ "rtf_final_only": 0.0792,
+ "busy_ratio": 0.5457,
+ "final_latency_from_speech_end_sec": {
+  "mean": 1.473,
+  "p50": 1.509,
+  "p90": 2.127,
+  "max": 2.485
+ },
+ "time_to_first_caption_sec": {
+  "mean": 1.507,
+  "p50": 1.195,
+  "p90": 2.274,
+  "max": 2.385
+ },
+ "partial_display_lag_sec": {
+  "mean": 0.606,
+  "p50": 0.544,
+  "p90": 1.069,
+  "max": 2.288
+ },
+ "partials_run": 251,
+ "partials_dropped": 7
+}

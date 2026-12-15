@@ -1,0 +1,11 @@
+# Negative control: none of these is said in either Chinese clip.
+帐票
+新干线
+量子纠缠
+区块链
+光刻机
+碳中和
+元宇宙
+富士山
+Kubernetes
+Snowflake

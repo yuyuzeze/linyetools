@@ -1,0 +1,55 @@
+  [partial] seg   0 clock    10.8s  decode  0.245s  'HUSTON WE HAVE A PODCAST WELCOME THE OFI'
+  [partial] seg   1 clock    20.9s  decode  0.081s  'THE SECOND MEMBER OF ASTNT GROPWEN THREE'
+  [partial] seg   2 clock    31.3s  decode  0.166s  'HRISILIAMS WIL BE TRALING TOH A SS ABADO'
+  [partial] seg   3 clock    41.3s  decode  0.166s  'CHIS GRPN PTOMC MARYLAND HE GRATATEDROMA'
+  [partial] seg   3 clock    51.5s  decode  0.391s  'CHIS GROP IN PTOMC MARYLAND HE GRAUATED '
+  [partial] seg   4 clock    61.4s  decode  0.209s  'EFORE HE BECME ANTONA HEORKED AS CLICAL '
+  [partial] seg   4 clock    71.6s  decode  0.412s  'EFORE HE BECAME ATIONA HEORKED AS A CLIC'
+  [partial] seg   6 clock   100.7s  decode  0.118s  'HISWALME HE WAEOECS TANKORMN O TH SHOAYA'
+  [partial] seg   7 clock   110.0s  decode  0.045s  "S LET'SARTEREN TE"
+  [partial] seg   8 clock   119.7s  decode  0.148s  'YEAH SO I WAS BORN IN NEW YORK CITY BUT '
+  [partial] seg  10 clock   129.5s  decode  0.079s  'INOW WERE ITE FE FROM BUT I WASLWAYS SUP'
+  [partial] seg  11 clock   139.9s  decode  0.073s  'THAT KIND OF LEDD ME DOWN THE PATH OF WA'
+  [partial] seg  11 clock   150.2s  decode  0.310s  'THAT KIND OF LEDD ME DOWN THE PATH OF WA'
+  [partial] seg  13 clock   161.7s  decode  0.047s  'AND YOU DD RESEARCH IN ASTOHSICS'
+  [partial] seg  13 clock   172.0s  decode  0.304s  'AND YOU DID RESEARCH IN ASTROPHYSIC RADI'
+  [partial] seg  14 clock   181.3s  decode  0.094s  'SO I CAN GIVE YOU A REALLY BRIEF HISTORY'
+  [partial] seg  14 clock   191.6s  decode  0.459s  'O I CAN GIVE YOU A REALLY BRIEF HISTORY '
+  [partial] seg  15 clock   200.4s  decode  0.187s  'BUT IF YO LOOK AT THE UNIVERSE TODAY WE '
+  [partial] seg  16 clock   210.6s  decode  0.120s  'BU IF YOU I YOOKACK A THE VERY EALNIRS A'
+  [partial] seg  16 clock   220.8s  decode  0.336s  'BUT IF YOOK BACK AT THE VER EARLY UNNIRS'
+  [partial] seg  18 clock   230.4s  decode  0.043s  'OVER THE INERENING'
+  [partial] seg  18 clock   240.6s  decode  0.265s  'OVER THE INERVENING BILLIONS OF YEARS LI'
+  [partial] seg  19 clock   250.2s  decode  0.075s  'AND ONE OF THE CHALLENGES IS THAT'
+  [partial] seg  20 clock   260.0s  decode  0.043s  'SO ONE'
+  [partial] seg  20 clock   270.3s  decode  0.272s  'SO ONE OF THE THINGS THAT WE CAN USE IS '
+  [partial] seg  21 clock   279.2s  decode  0.140s  'AN ARRAY OF RADIO ANTENNISS THAT CAN LOO'
+  [partial] seg  21 clock   289.4s  decode  0.341s  'AN ARRAY OF RADO ANTENNISS THAT CAN LOOK'
+  [partial] seg  22 clock   299.5s  decode  0.201s  "SO RAIO WAVE ARE GEAT WAY TO DOHAT WE'RE"
+{
+ "model": "sense-voice (sherpa-onnx int8)",
+ "load_time_sec": 1.6,
+ "peak_rss_mb": 421.1,
+ "rtf_final_only": 0.0241,
+ "busy_ratio": 0.1728,
+ "final_latency_from_speech_end_sec": {
+  "mean": 0.641,
+  "p50": 0.644,
+  "p90": 0.78,
+  "max": 0.835
+ },
+ "time_to_first_caption_sec": {
+  "mean": 1.04,
+  "p50": 1.039,
+  "p90": 1.053,
+  "max": 1.055
+ },
+ "partial_display_lag_sec": {
+  "mean": 0.176,
+  "p50": 0.158,
+  "p90": 0.325,
+  "max": 0.459
+ },
+ "partials_run": 258,
+ "partials_dropped": 0
+}

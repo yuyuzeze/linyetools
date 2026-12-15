@@ -1,0 +1,48 @@
+  [partial] seg   5 clock    22.9s  decode  0.085s  '在未来有可能，但是现在的话。'
+  [final  ] seg   7 clock    33.1s  decode  0.135s  '因为现在的我认为现在的AI比如说在。'
+  [final  ] seg  10 clock    43.9s  decode  0.086s  '因为这东西我们不能。'
+  [partial] seg  14 clock    54.4s  decode  0.132s  '去全部堵在A去全部压在AI身。'
+  [partial] seg  18 clock    65.1s  decode  0.070s  '他他make a mistake。'
+  [partial] seg  20 clock    76.0s  decode  0.095s  '但是我觉得会关系到一个passenger的一个姓名。'
+  [partial] seg  23 clock    85.5s  decode  0.046s  '因为像你说。'
+  [partial] seg  25 clock    95.6s  decode  0.033s  '对，可能多做一点。'
+  [partial] seg  26 clock   105.6s  decode  0.138s  '然后到高高中的时候，我觉得作业还是有必要的，用某种程度。'
+  [partial] seg  28 clock   115.5s  decode  0.032s  '怎么去。'
+  [partial] seg  30 clock   125.8s  decode  0.066s  '首先呢关。'
+  [partial] seg  31 clock   135.8s  decode  0.080s  '嗯， doing homeworks嗯。'
+  [partial] seg  35 clock   153.5s  decode  0.081s  '高中不是考高考像。'
+  [final  ] seg  36 clock   163.3s  decode  0.132s  '部分问就是对于人来人类来说，这是都是一个。'
+  [partial] seg  39 clock   173.7s  decode  0.043s  '呃，当初为什么选？'
+  [final  ] seg  47 clock   225.7s  decode  0.024s  '避孕套。'
+  [final  ] seg  49 clock   244.0s  decode  0.041s  '对。'
+  [partial] seg  51 clock   261.2s  decode  0.193s  'Actually, I did not consider about the d'
+  [final  ] seg  52 clock   270.9s  decode  0.027s  '嗯。'
+  [final  ] seg  55 clock   281.6s  decode  0.041s  '嗯。'
+  [partial] seg  59 clock   292.8s  decode  0.100s  'More convenient, convenient for me to fi'
+{
+ "model": "sense-voice-2024 (sherpa-onnx int8)",
+ "load_time_sec": 1.32,
+ "peak_rss_mb": 416.7,
+ "rtf_final_only": 0.0288,
+ "busy_ratio": 0.0652,
+ "final_latency_from_speech_end_sec": {
+  "mean": 0.597,
+  "p50": 0.587,
+  "p90": 0.668,
+  "max": 0.722
+ },
+ "time_to_first_caption_sec": {
+  "mean": 1.093,
+  "p50": 1.044,
+  "p90": 1.283,
+  "max": 1.562
+ },
+ "partial_display_lag_sec": {
+  "mean": 0.092,
+  "p50": 0.075,
+  "p90": 0.162,
+  "max": 0.375
+ },
+ "partials_run": 155,
+ "partials_dropped": 0
+}

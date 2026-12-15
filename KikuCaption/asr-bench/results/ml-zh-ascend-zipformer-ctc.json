@@ -1,0 +1,1826 @@
+{
+ "model": "zipformer-ctc-zh (sherpa-onnx int8)",
+ "segments_file": "data/segments_zh_ascend.json",
+ "info": {
+  "model": "k2-fsa icefall zipformer CTC zh (2025-07-03)",
+  "runtime": "sherpa-onnx 2.0.4",
+  "model_files_bytes": {
+   "bbpe.model": 255180,
+   "model.int8.onnx": 367074356,
+   "tokens.txt": 13366
+  },
+  "model_size_mb": 350.1,
+  "precision": "int8",
+  "architecture": "Zipformer, CTC",
+  "decoding": "greedy",
+  "hotwords": null,
+  "language_hint": "auto",
+  "detected_languages": {},
+  "threads": 4
+ },
+ "threads": 4,
+ "partials_enabled": true,
+ "partial_step_sec": 1.0,
+ "audio_duration_sec": 300.0,
+ "speech_sec": 184.734,
+ "segments": 61,
+ "load_time_sec": 4.92,
+ "rss_after_load_mb": 472.7,
+ "peak_rss_mb": 707.7,
+ "rtf_final_only": 0.0299,
+ "busy_ratio": 0.0679,
+ "final_decode_sec": {
+  "mean": 0.091,
+  "p50": 0.076,
+  "p90": 0.155,
+  "max": 0.368
+ },
+ "final_latency_from_speech_end_sec": {
+  "mean": 0.599,
+  "p50": 0.587,
+  "p90": 0.666,
+  "max": 0.733
+ },
+ "time_to_first_caption_sec": {
+  "mean": 1.116,
+  "p50": 1.054,
+  "p90": 1.298,
+  "max": 1.994
+ },
+ "partial_display_lag_sec": {
+  "mean": 0.096,
+  "p50": 0.083,
+  "p90": 0.152,
+  "max": 0.325
+ },
+ "partials_run": 155,
+ "partials_dropped": 0,
+ "processing_finished_at_sec": 299.2,
+ "hypothesis": "能就是帮人类做很多对嗯想法在未来有可能但是现在的话就是<unk> <unk> <unk> <unk> 对因为现在的我认为现在的<unk> 比如说在<unk> <unk> 方面自动驾驶方面我们还是不能够<unk> <unk>因为这东西我们不能<unk> 我们不能不能够把就是人命去全部堵在<unk> 去全部压在<unk> 身上因为如果你让<unk> 去<unk> <unk>你万一他<unk> <unk> <unk> <unk> 做出了一个错误的判断可能就是但是我觉得会会关系到一个<unk> 的一个我觉得对我来说是一个<unk> 的问题就是也像你说的分阶段可能小学跟初中可以量可以多一点因为像你说可能当时的难度比较低然后空余时间比较多可以多一点而且因为小学生的自制力比较差嘛所以可能多做一点作业对他们来说可以强化他们的<unk> 什么的然后到高高中的时候我觉得作业还是有必要的因为某种程度上来说作业还是能让我们有对学到的一些<unk> 能有一些进一步的运用知道怎么去理解和掌握但是不应应太多就是还是要留出一些时间让我们自己去首先呢我要问就是有没有一个<unk> 就是说可以停车就学习不应该是整天<unk> <unk> <unk><unk> <unk> <unk> <unk>对而且现在好像高中不是考高考好像我觉得就是改成什么对于我来就是对于人来人类来说这是都是一个就是<unk><unk> 所以对于两对于无论是哪个选择都是一个<unk>那你当初为什么选择来<unk>显而易见就比如涛<unk> <unk><unk><unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk>次<unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk>有<unk><unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk><unk> <unk> <unk> <unk> <unk> <unk> <unk><unk> <unk> <unk> <unk> <unk><unk>红空<unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk><unk> <unk> <unk> <unk> <unk>",
+ "segments_detail": [
+  {
+   "id": 0,
+   "start": 0.678,
+   "end": 3.18,
+   "ready": 3.7,
+   "partials": [
+    {
+     "audio_upto": 1.678,
+     "done": 1.738,
+     "text": "能就是帮"
+    },
+    {
+     "audio_upto": 2.678,
+     "done": 2.75,
+     "text": "能就是帮人类做很多"
+    }
+   ],
+   "final": {
+    "text": "能就是帮人类做很多",
+    "done": 3.783,
+    "decode": 0.0833,
+    "latency_from_speech_end": 0.603
+   }
+  },
+  {
+   "id": 1,
+   "start": 4.262,
+   "end": 4.78,
+   "ready": 5.3,
+   "partials": [],
+   "final": {
+    "text": "对",
+    "done": 5.354,
+    "decode": 0.0537,
+    "latency_from_speech_end": 0.574
+   }
+  },
+  {
+   "id": 2,
+   "start": 12.966,
+   "end": 13.484,
+   "ready": 14.0,
+   "partials": [],
+   "final": {
+    "text": "嗯",
+    "done": 14.034,
+    "decode": 0.0339,
+    "latency_from_speech_end": 0.55
+   }
+  },
+  {
+   "id": 3,
+   "start": 15.27,
+   "end": 15.692,
+   "ready": 16.2,
+   "partials": [],
+   "final": {
+    "text": "",
+    "done": 16.251,
+    "decode": 0.0509,
+    "latency_from_speech_end": 0.559
+   }
+  },
+  {
+   "id": 4,
+   "start": 16.582,
+   "end": 17.196,
+   "ready": 17.7,
+   "partials": [],
+   "final": {
+    "text": "想法",
+    "done": 17.738,
+    "decode": 0.0378,
+    "latency_from_speech_end": 0.542
+   }
+  },
+  {
+   "id": 5,
+   "start": 19.782,
+   "end": 23.372,
+   "ready": 23.9,
+   "partials": [
+    {
+     "audio_upto": 20.782,
+     "done": 20.837,
+     "text": "在未来有"
+    },
+    {
+     "audio_upto": 21.782,
+     "done": 21.849,
+     "text": "在未来有可能"
+    },
+    {
+     "audio_upto": 22.782,
+     "done": 22.876,
+     "text": "在未来有可能但是现在的"
+    }
+   ],
+   "final": {
+    "text": "在未来有可能但是现在的话",
+    "done": 24.017,
+    "decode": 0.1175,
+    "latency_from_speech_end": 0.645
+   }
+  },
+  {
+   "id": 6,
+   "start": 23.974,
+   "end": 26.284,
+   "ready": 26.8,
+   "partials": [
+    {
+     "audio_upto": 24.974,
+     "done": 25.02,
+     "text": "就是"
+    },
+    {
+     "audio_upto": 25.974,
+     "done": 26.046,
+     "text": "就是<unk>"
+    }
+   ],
+   "final": {
+    "text": "就是<unk> <unk> <unk> <unk> 对",
+    "done": 26.879,
+    "decode": 0.0787,
+    "latency_from_speech_end": 0.595
+   }
+  },
+  {
+   "id": 7,
+   "start": 26.886,
+   "end": 32.492,
+   "ready": 33.0,
+   "partials": [
+    {
+     "audio_upto": 27.886,
+     "done": 27.942,
+     "text": "因为"
+    },
+    {
+     "audio_upto": 28.886,
+     "done": 28.956,
+     "text": "因为现在的"
+    },
+    {
+     "audio_upto": 29.886,
+     "done": 29.971,
+     "text": "因为现在的我认为"
+    },
+    {
+     "audio_upto": 30.886,
+     "done": 31.014,
+     "text": "因为现在的我认为现在的"
+    },
+    {
+     "audio_upto": 31.886,
+     "done": 32.037,
+     "text": "因为现在的我认为现在的<unk> 比如说"
+    }
+   ],
+   "final": {
+    "text": "因为现在的我认为现在的<unk> 比如说在",
+    "done": 33.124,
+    "decode": 0.1244,
+    "latency_from_speech_end": 0.632
+   }
+  },
+  {
+   "id": 8,
+   "start": 33.158,
+   "end": 36.172,
+   "ready": 36.7,
+   "partials": [
+    {
+     "audio_upto": 34.158,
+     "done": 34.216,
+     "text": "<unk> <unk>"
+    },
+    {
+     "audio_upto": 35.158,
+     "done": 35.226,
+     "text": "方面自动驾"
+    },
+    {
+     "audio_upto": 36.158,
+     "done": 36.25,
+     "text": "<unk><unk> 方面自动驾驶方面"
+    }
+   ],
+   "final": {
+    "text": "<unk> <unk> 方面自动驾驶方面",
+    "done": 36.785,
+    "decode": 0.085,
+    "latency_from_speech_end": 0.613
+   }
+  },
+  {
+   "id": 9,
+   "start": 36.582,
+   "end": 39.5,
+   "ready": 40.0,
+   "partials": [
+    {
+     "audio_upto": 37.582,
+     "done": 37.632,
+     "text": "我们"
+    },
+    {
+     "audio_upto": 38.582,
+     "done": 38.65,
+     "text": "嗯我们还是不能够"
+    }
+   ],
+   "final": {
+    "text": "我们还是不能够<unk> <unk>",
+    "done": 40.087,
+    "decode": 0.0875,
+    "latency_from_speech_end": 0.587
+   }
+  },
+  {
+   "id": 10,
+   "start": 40.358,
+   "end": 43.276,
+   "ready": 43.8,
+   "partials": [
+    {
+     "audio_upto": 41.358,
+     "done": 41.413,
+     "text": "因为这"
+    },
+    {
+     "audio_upto": 42.358,
+     "done": 42.431,
+     "text": "因为这东西我们"
+    }
+   ],
+   "final": {
+    "text": "因为这东西我们不能",
+    "done": 43.884,
+    "decode": 0.0836,
+    "latency_from_speech_end": 0.608
+   }
+  },
+  {
+   "id": 11,
+   "start": 44.166,
+   "end": 45.9,
+   "ready": 46.4,
+   "partials": [
+    {
+     "audio_upto": 45.166,
+     "done": 45.232,
+     "text": "我们"
+    }
+   ],
+   "final": {
+    "text": "<unk> 我们不能",
+    "done": 46.474,
+    "decode": 0.0737,
+    "latency_from_speech_end": 0.574
+   }
+  },
+  {
+   "id": 12,
+   "start": 46.47,
+   "end": 47.596,
+   "ready": 48.1,
+   "partials": [
+    {
+     "audio_upto": 47.47,
+     "done": 47.512,
+     "text": "不能够把"
+    }
+   ],
+   "final": {
+    "text": "不能够把",
+    "done": 48.162,
+    "decode": 0.0623,
+    "latency_from_speech_end": 0.566
+   }
+  },
+  {
+   "id": 13,
+   "start": 48.358,
+   "end": 49.676,
+   "ready": 50.2,
+   "partials": [
+    {
+     "audio_upto": 49.358,
+     "done": 49.41,
+     "text": "就是人命"
+    }
+   ],
+   "final": {
+    "text": "就是人命",
+    "done": 50.265,
+    "decode": 0.0655,
+    "latency_from_speech_end": 0.589
+   }
+  },
+  {
+   "id": 14,
+   "start": 50.278,
+   "end": 54.7,
+   "ready": 55.2,
+   "partials": [
+    {
+     "audio_upto": 51.278,
+     "done": 51.315,
+     "text": "去全部"
+    },
+    {
+     "audio_upto": 52.278,
+     "done": 52.348,
+     "text": "去全部堵在"
+    },
+    {
+     "audio_upto": 53.278,
+     "done": 53.359,
+     "text": "去全部堵在去全部"
+    },
+    {
+     "audio_upto": 54.278,
+     "done": 54.388,
+     "text": "去全部堵在<unk> 去全部压在<unk> 身"
+    }
+   ],
+   "final": {
+    "text": "去全部堵在<unk> 去全部压在<unk> 身上",
+    "done": 55.306,
+    "decode": 0.106,
+    "latency_from_speech_end": 0.606
+   }
+  },
+  {
+   "id": 15,
+   "start": 55.078,
+   "end": 59.084,
+   "ready": 59.6,
+   "partials": [
+    {
+     "audio_upto": 56.078,
+     "done": 56.13,
+     "text": "因为如"
+    },
+    {
+     "audio_upto": 57.078,
+     "done": 57.147,
+     "text": "因为如果你让"
+    },
+    {
+     "audio_upto": 58.078,
+     "done": 58.169,
+     "text": "嗯因为如果你让去"
+    },
+    {
+     "audio_upto": 59.078,
+     "done": 59.174,
+     "text": "因为如果你让<unk> 去<unk> <unk>"
+    }
+   ],
+   "final": {
+    "text": "因为如果你让<unk> 去<unk> <unk>",
+    "done": 59.718,
+    "decode": 0.1177,
+    "latency_from_speech_end": 0.634
+   }
+  },
+  {
+   "id": 16,
+   "start": 59.974,
+   "end": 60.588,
+   "ready": 61.1,
+   "partials": [],
+   "final": {
+    "text": "你",
+    "done": 61.133,
+    "decode": 0.0329,
+    "latency_from_speech_end": 0.545
+   }
+  },
+  {
+   "id": 17,
+   "start": 61.574,
+   "end": 62.572,
+   "ready": 63.1,
+   "partials": [],
+   "final": {
+    "text": "万一",
+    "done": 63.154,
+    "decode": 0.0545,
+    "latency_from_speech_end": 0.582
+   }
+  },
+  {
+   "id": 18,
+   "start": 63.078,
+   "end": 67.692,
+   "ready": 68.2,
+   "partials": [
+    {
+     "audio_upto": 64.078,
+     "done": 64.114,
+     "text": "他他"
+    },
+    {
+     "audio_upto": 65.078,
+     "done": 65.145,
+     "text": "他<unk> <unk> <unk> <unk>"
+    },
+    {
+     "audio_upto": 66.078,
+     "done": 66.17,
+     "text": "<unk> <unk> <unk> <unk>"
+    },
+    {
+     "audio_upto": 67.078,
+     "done": 67.207,
+     "text": "他<unk> <unk> <unk> <unk> 做出了一个错误的"
+    }
+   ],
+   "final": {
+    "text": "他<unk> <unk> <unk> <unk> 做出了一个错误的判断",
+    "done": 68.333,
+    "decode": 0.1326,
+    "latency_from_speech_end": 0.641
+   }
+  },
+  {
+   "id": 19,
+   "start": 68.966,
+   "end": 71.084,
+   "ready": 71.6,
+   "partials": [
+    {
+     "audio_upto": 69.966,
+     "done": 70.006,
+     "text": "可能"
+    },
+    {
+     "audio_upto": 70.966,
+     "done": 71.041,
+     "text": "可能就是"
+    }
+   ],
+   "final": {
+    "text": "可能就是",
+    "done": 71.674,
+    "decode": 0.0738,
+    "latency_from_speech_end": 0.59
+   }
+  },
+  {
+   "id": 20,
+   "start": 71.878,
+   "end": 77.388,
+   "ready": 77.9,
+   "partials": [
+    {
+     "audio_upto": 72.878,
+     "done": 72.931,
+     "text": "但是我觉得很"
+    },
+    {
+     "audio_upto": 73.878,
+     "done": 73.946,
+     "text": "但是我觉得会关系到一个拍"
+    },
+    {
+     "audio_upto": 74.878,
+     "done": 74.962,
+     "text": "但是我觉得会会关系到一个<unk> 的一个"
+    },
+    {
+     "audio_upto": 75.878,
+     "done": 75.978,
+     "text": "但是我觉得会会关系到一个<unk> 的一个我觉得性"
+    },
+    {
+     "audio_upto": 76.878,
+     "done": 77.018,
+     "text": "但是我觉得会会关系到一个<unk> 的一个我觉得对我来说是一个<unk>"
+    }
+   ],
+   "final": {
+    "text": "但是我觉得会会关系到一个<unk> 的一个我觉得对我来说是一个<unk> 的问题",
+    "done": 78.043,
+    "decode": 0.1432,
+    "latency_from_speech_end": 0.655
+   }
+  },
+  {
+   "id": 21,
+   "start": 77.862,
+   "end": 81.996,
+   "ready": 82.5,
+   "partials": [
+    {
+     "audio_upto": 78.862,
+     "done": 78.904,
+     "text": "就是也像"
+    },
+    {
+     "audio_upto": 79.862,
+     "done": 79.966,
+     "text": "就是也像你说的分间"
+    },
+    {
+     "audio_upto": 80.862,
+     "done": 80.944,
+     "text": "就是也像你说的分阶段可能"
+    },
+    {
+     "audio_upto": 81.862,
+     "done": 81.957,
+     "text": "就是也像你说的分阶段可能小学跟初中"
+    }
+   ],
+   "final": {
+    "text": "就是也像你说的分阶段可能小学跟初中",
+    "done": 82.625,
+    "decode": 0.1249,
+    "latency_from_speech_end": 0.629
+   }
+  },
+  {
+   "id": 22,
+   "start": 82.566,
+   "end": 83.98,
+   "ready": 84.5,
+   "partials": [
+    {
+     "audio_upto": 83.566,
+     "done": 83.606,
+     "text": "可以量可以多"
+    }
+   ],
+   "final": {
+    "text": "可以量可以多一点",
+    "done": 84.563,
+    "decode": 0.0633,
+    "latency_from_speech_end": 0.583
+   }
+  },
+  {
+   "id": 23,
+   "start": 84.486,
+   "end": 90.796,
+   "ready": 91.3,
+   "partials": [
+    {
+     "audio_upto": 85.486,
+     "done": 85.538,
+     "text": "因为像你说"
+    },
+    {
+     "audio_upto": 86.486,
+     "done": 86.559,
+     "text": "因为像你说可能当时"
+    },
+    {
+     "audio_upto": 87.486,
+     "done": 87.57,
+     "text": "因为像你说可能当时的难度比较大"
+    },
+    {
+     "audio_upto": 88.486,
+     "done": 88.585,
+     "text": "因为像你说可能当时的难度比较低然后控"
+    },
+    {
+     "audio_upto": 89.486,
+     "done": 89.611,
+     "text": "因为像你说可能当时的难度比较低然后空余时间比较多以"
+    },
+    {
+     "audio_upto": 90.486,
+     "done": 90.634,
+     "text": "因为像你说可能当时的难度比较低然后空余时间比较多可以多一点而且"
+    }
+   ],
+   "final": {
+    "text": "因为像你说可能当时的难度比较低然后空余时间比较多可以多一点而且",
+    "done": 91.451,
+    "decode": 0.151,
+    "latency_from_speech_end": 0.655
+   }
+  },
+  {
+   "id": 24,
+   "start": 91.27,
+   "end": 93.9,
+   "ready": 94.4,
+   "partials": [
+    {
+     "audio_upto": 92.27,
+     "done": 92.307,
+     "text": "因为小学生的"
+    },
+    {
+     "audio_upto": 93.27,
+     "done": 93.335,
+     "text": "因为小学生的知制力比较强"
+    }
+   ],
+   "final": {
+    "text": "因为小学生的自制力比较差嘛",
+    "done": 94.48,
+    "decode": 0.0804,
+    "latency_from_speech_end": 0.58
+   }
+  },
+  {
+   "id": 25,
+   "start": 94.566,
+   "end": 100.076,
+   "ready": 100.6,
+   "partials": [
+    {
+     "audio_upto": 95.566,
+     "done": 95.617,
+     "text": "所以可能多做一点"
+    },
+    {
+     "audio_upto": 96.566,
+     "done": 96.638,
+     "text": "所可能多做一点作业"
+    },
+    {
+     "audio_upto": 97.566,
+     "done": 97.653,
+     "text": "所以可能多做一点作业对他们来说可以"
+    },
+    {
+     "audio_upto": 98.566,
+     "done": 98.665,
+     "text": "所以可能多做一点作业对他们来说可以强化他们的"
+    },
+    {
+     "audio_upto": 99.566,
+     "done": 99.695,
+     "text": "所以可能多做一点作业对他们来说可以强化他们的<unk> 什"
+    }
+   ],
+   "final": {
+    "text": "所以可能多做一点作业对他们来说可以强化他们的<unk> 什么的",
+    "done": 100.742,
+    "decode": 0.1421,
+    "latency_from_speech_end": 0.666
+   }
+  },
+  {
+   "id": 26,
+   "start": 100.486,
+   "end": 106.476,
+   "ready": 107.0,
+   "partials": [
+    {
+     "audio_upto": 101.486,
+     "done": 101.523,
+     "text": "然后到高"
+    },
+    {
+     "audio_upto": 102.486,
+     "done": 102.55,
+     "text": "然后到高高中的时候"
+    },
+    {
+     "audio_upto": 103.486,
+     "done": 103.572,
+     "text": "然后到高高中的时候我觉得作业"
+    },
+    {
+     "audio_upto": 104.486,
+     "done": 104.603,
+     "text": "然后到高高中的时候我觉得作业还是有必要的"
+    },
+    {
+     "audio_upto": 105.486,
+     "done": 105.596,
+     "text": "然后到高高中的时候我觉得作业还是有必要的因为某种程度"
+    }
+   ],
+   "final": {
+    "text": "然后到高高中的时候我觉得作业还是有必要的因为某种程度上来说",
+    "done": 107.139,
+    "decode": 0.139,
+    "latency_from_speech_end": 0.663
+   }
+  },
+  {
+   "id": 27,
+   "start": 106.886,
+   "end": 113.9,
+   "ready": 114.4,
+   "partials": [
+    {
+     "audio_upto": 107.886,
+     "done": 107.943,
+     "text": "作业还是能"
+    },
+    {
+     "audio_upto": 108.886,
+     "done": 108.958,
+     "text": "作业还是能让我们有"
+    },
+    {
+     "audio_upto": 109.886,
+     "done": 109.973,
+     "text": "作业还是能让我们有最学到的"
+    },
+    {
+     "audio_upto": 110.886,
+     "done": 110.981,
+     "text": "作业还是能让我们有对学到的一些空"
+    },
+    {
+     "audio_upto": 111.886,
+     "done": 112.016,
+     "text": "作业还是能让我们有对学到的一些<unk> 能有"
+    },
+    {
+     "audio_upto": 112.886,
+     "done": 113.022,
+     "text": "作业还是能让我们有对学到的一些空能有一些进一步的"
+    },
+    {
+     "audio_upto": 113.886,
+     "done": 114.041,
+     "text": "作业还是能让我们有对学到的一些<unk> 能有一些进一步的运用"
+    }
+   ],
+   "final": {
+    "text": "作业还是能让我们有对学到的一些<unk> 能有一些进一步的运用",
+    "done": 114.57,
+    "decode": 0.1704,
+    "latency_from_speech_end": 0.67
+   }
+  },
+  {
+   "id": 28,
+   "start": 114.47,
+   "end": 118.092,
+   "ready": 118.6,
+   "partials": [
+    {
+     "audio_upto": 115.47,
+     "done": 115.524,
+     "text": "知道怎么去"
+    },
+    {
+     "audio_upto": 116.47,
+     "done": 116.546,
+     "text": "知道怎么去理解"
+    },
+    {
+     "audio_upto": 117.47,
+     "done": 117.561,
+     "text": "知道怎么去理解和掌握的"
+    }
+   ],
+   "final": {
+    "text": "知道怎么去理解和掌握但是",
+    "done": 118.697,
+    "decode": 0.0968,
+    "latency_from_speech_end": 0.605
+   }
+  },
+  {
+   "id": 29,
+   "start": 118.566,
+   "end": 122.7,
+   "ready": 123.2,
+   "partials": [
+    {
+     "audio_upto": 119.566,
+     "done": 119.623,
+     "text": "不应该太多"
+    },
+    {
+     "audio_upto": 120.566,
+     "done": 120.64,
+     "text": "不应该太多就是还是要留"
+    },
+    {
+     "audio_upto": 121.566,
+     "done": 121.651,
+     "text": "不应该太多就是还是要留出一些时间让"
+    },
+    {
+     "audio_upto": 122.566,
+     "done": 122.661,
+     "text": "不应该太多就是还是要留出一些时间让我们自己去"
+    }
+   ],
+   "final": {
+    "text": "不应应太多就是还是要留出一些时间让我们自己去",
+    "done": 123.296,
+    "decode": 0.0958,
+    "latency_from_speech_end": 0.596
+   }
+  },
+  {
+   "id": 30,
+   "start": 123.686,
+   "end": 132.076,
+   "ready": 132.6,
+   "partials": [
+    {
+     "audio_upto": 124.686,
+     "done": 124.748,
+     "text": "首先呢"
+    },
+    {
+     "audio_upto": 125.686,
+     "done": 125.749,
+     "text": "首先呢"
+    },
+    {
+     "audio_upto": 126.686,
+     "done": 126.775,
+     "text": "首先呢我要问就是"
+    },
+    {
+     "audio_upto": 127.686,
+     "done": 127.804,
+     "text": "首先呢我要问就是有没有一个"
+    },
+    {
+     "audio_upto": 128.686,
+     "done": 128.802,
+     "text": "首先呢我要问就是有没有一个<unk> 就是说"
+    },
+    {
+     "audio_upto": 129.686,
+     "done": 129.831,
+     "text": "首先呢我要问就是有没有一个<unk> 就是说可以停车"
+    },
+    {
+     "audio_upto": 130.686,
+     "done": 130.844,
+     "text": "首先呢我要问就是有没有一个<unk> 就是说可以停车就学习不应该"
+    },
+    {
+     "audio_upto": 131.686,
+     "done": 131.861,
+     "text": "首先呢我要问就是有没有一个<unk> 就是说可以停车就学习不应该是整天"
+    }
+   ],
+   "final": {
+    "text": "首先呢我要问就是有没有一个<unk> 就是说可以停车就学习不应该是整天",
+    "done": 132.809,
+    "decode": 0.2094,
+    "latency_from_speech_end": 0.733
+   }
+  },
+  {
+   "id": 31,
+   "start": 132.678,
+   "end": 135.692,
+   "ready": 136.2,
+   "partials": [
+    {
+     "audio_upto": 133.678,
+     "done": 133.73,
+     "text": "嗯"
+    },
+    {
+     "audio_upto": 134.678,
+     "done": 134.754,
+     "text": ""
+    },
+    {
+     "audio_upto": 135.678,
+     "done": 135.766,
+     "text": "<unk> <unk> <unk>"
+    }
+   ],
+   "final": {
+    "text": "<unk> <unk> <unk>",
+    "done": 136.288,
+    "decode": 0.0876,
+    "latency_from_speech_end": 0.596
+   }
+  },
+  {
+   "id": 32,
+   "start": 136.774,
+   "end": 139.692,
+   "ready": 140.2,
+   "partials": [
+    {
+     "audio_upto": 137.774,
+     "done": 137.828,
+     "text": "你"
+    },
+    {
+     "audio_upto": 138.774,
+     "done": 138.85,
+     "text": ""
+    }
+   ],
+   "final": {
+    "text": "<unk> <unk> <unk> <unk>",
+    "done": 140.288,
+    "decode": 0.0882,
+    "latency_from_speech_end": 0.596
+   }
+  },
+  {
+   "id": 33,
+   "start": 146.47,
+   "end": 147.276,
+   "ready": 147.8,
+   "partials": [],
+   "final": {
+    "text": "对",
+    "done": 147.863,
+    "decode": 0.0628,
+    "latency_from_speech_end": 0.587
+   }
+  },
+  {
+   "id": 34,
+   "start": 147.878,
+   "end": 148.972,
+   "ready": 149.5,
+   "partials": [
+    {
+     "audio_upto": 148.878,
+     "done": 148.92,
+     "text": "而且现在好像"
+    }
+   ],
+   "final": {
+    "text": "而且现在好像",
+    "done": 149.559,
+    "decode": 0.0593,
+    "latency_from_speech_end": 0.587
+   }
+  },
+  {
+   "id": 35,
+   "start": 150.374,
+   "end": 156.78,
+   "ready": 157.3,
+   "partials": [
+    {
+     "audio_upto": 151.374,
+     "done": 151.424,
+     "text": "高中不是"
+    },
+    {
+     "audio_upto": 152.374,
+     "done": 152.442,
+     "text": "高中不是考"
+    },
+    {
+     "audio_upto": 153.374,
+     "done": 153.459,
+     "text": "高中不是考高考上还"
+    },
+    {
+     "audio_upto": 154.374,
+     "done": 154.473,
+     "text": "高中不是考高考好像我觉得"
+    },
+    {
+     "audio_upto": 155.374,
+     "done": 155.502,
+     "text": "高中不是考高考好像我觉得就是"
+    },
+    {
+     "audio_upto": 156.374,
+     "done": 156.512,
+     "text": "高中不是考高考好像我觉得就是改成什么我"
+    }
+   ],
+   "final": {
+    "text": "高中不是考高考好像我觉得就是改成什么对于我来",
+    "done": 157.456,
+    "decode": 0.1555,
+    "latency_from_speech_end": 0.676
+   }
+  },
+  {
+   "id": 36,
+   "start": 157.478,
+   "end": 162.7,
+   "ready": 163.2,
+   "partials": [
+    {
+     "audio_upto": 158.478,
+     "done": 158.536,
+     "text": "部分问就是"
+    },
+    {
+     "audio_upto": 159.478,
+     "done": 159.551,
+     "text": "分就是对于人"
+    },
+    {
+     "audio_upto": 160.478,
+     "done": 160.563,
+     "text": "分问就是对于人来人类来"
+    },
+    {
+     "audio_upto": 161.478,
+     "done": 161.579,
+     "text": "分就是对于人来人类来说就是"
+    },
+    {
+     "audio_upto": 162.478,
+     "done": 162.599,
+     "text": "分问就是对于人来人类来说这是都是一个"
+    }
+   ],
+   "final": {
+    "text": "就是对于人来人类来说这是都是一个",
+    "done": 163.313,
+    "decode": 0.1134,
+    "latency_from_speech_end": 0.613
+   }
+  },
+  {
+   "id": 37,
+   "start": 163.078,
+   "end": 169.676,
+   "ready": 170.2,
+   "partials": [
+    {
+     "audio_upto": 164.078,
+     "done": 164.116,
+     "text": "就是<unk> <unk>"
+    },
+    {
+     "audio_upto": 165.078,
+     "done": 165.144,
+     "text": "就是<unk> <unk> 所以"
+    },
+    {
+     "audio_upto": 166.078,
+     "done": 166.16,
+     "text": "就是<unk> <unk> 所以对于两"
+    },
+    {
+     "audio_upto": 167.078,
+     "done": 167.185,
+     "text": "就是所以对于两对于无论"
+    },
+    {
+     "audio_upto": 168.078,
+     "done": 168.188,
+     "text": "就是<unk> <unk> 所以对于两对于无论是哪一个选择"
+    },
+    {
+     "audio_upto": 169.078,
+     "done": 169.216,
+     "text": "就是<unk> <unk> 所以对于两对于无论是哪个选择都是一个<unk>"
+    }
+   ],
+   "final": {
+    "text": "就是<unk><unk> 所以对于两对于无论是哪个选择都是一个<unk>",
+    "done": 170.355,
+    "decode": 0.1552,
+    "latency_from_speech_end": 0.679
+   }
+  },
+  {
+   "id": 38,
+   "start": 170.566,
+   "end": 171.788,
+   "ready": 172.3,
+   "partials": [
+    {
+     "audio_upto": 171.566,
+     "done": 171.621,
+     "text": "那你"
+    }
+   ],
+   "final": {
+    "text": "那你",
+    "done": 172.367,
+    "decode": 0.0665,
+    "latency_from_speech_end": 0.579
+   }
+  },
+  {
+   "id": 39,
+   "start": 172.678,
+   "end": 174.988,
+   "ready": 175.5,
+   "partials": [
+    {
+     "audio_upto": 173.678,
+     "done": 173.716,
+     "text": "当初为什么选"
+    },
+    {
+     "audio_upto": 174.678,
+     "done": 174.742,
+     "text": "呃当初为什么选择来"
+    }
+   ],
+   "final": {
+    "text": "当初为什么选择来<unk>",
+    "done": 175.575,
+    "decode": 0.0749,
+    "latency_from_speech_end": 0.587
+   }
+  },
+  {
+   "id": 40,
+   "start": 175.878,
+   "end": 176.78,
+   "ready": 177.3,
+   "partials": [],
+   "final": {
+    "text": "",
+    "done": 177.354,
+    "decode": 0.054,
+    "latency_from_speech_end": 0.574
+   }
+  },
+  {
+   "id": 41,
+   "start": 188.774,
+   "end": 189.196,
+   "ready": 189.7,
+   "partials": [],
+   "final": {
+    "text": "",
+    "done": 189.732,
+    "decode": 0.032,
+    "latency_from_speech_end": 0.536
+   }
+  },
+  {
+   "id": 42,
+   "start": 192.166,
+   "end": 192.972,
+   "ready": 193.5,
+   "partials": [],
+   "final": {
+    "text": "显而易见",
+    "done": 193.548,
+    "decode": 0.0479,
+    "latency_from_speech_end": 0.576
+   }
+  },
+  {
+   "id": 43,
+   "start": 194.758,
+   "end": 195.5,
+   "ready": 196.0,
+   "partials": [],
+   "final": {
+    "text": "就比如",
+    "done": 196.056,
+    "decode": 0.0557,
+    "latency_from_speech_end": 0.556
+   }
+  },
+  {
+   "id": 44,
+   "start": 198.886,
+   "end": 199.5,
+   "ready": 200.0,
+   "partials": [],
+   "final": {
+    "text": "",
+    "done": 200.032,
+    "decode": 0.0322,
+    "latency_from_speech_end": 0.532
+   }
+  },
+  {
+   "id": 45,
+   "start": 205.382,
+   "end": 205.772,
+   "ready": 206.3,
+   "partials": [],
+   "final": {
+    "text": "",
+    "done": 206.35,
+    "decode": 0.0504,
+    "latency_from_speech_end": 0.578
+   }
+  },
+  {
+   "id": 46,
+   "start": 215.462,
+   "end": 215.98,
+   "ready": 216.5,
+   "partials": [],
+   "final": {
+    "text": "",
+    "done": 216.534,
+    "decode": 0.0335,
+    "latency_from_speech_end": 0.554
+   }
+  },
+  {
+   "id": 47,
+   "start": 224.486,
+   "end": 225.196,
+   "ready": 225.7,
+   "partials": [],
+   "final": {
+    "text": "涛",
+    "done": 225.751,
+    "decode": 0.0509,
+    "latency_from_speech_end": 0.555
+   }
+  },
+  {
+   "id": 48,
+   "start": 226.566,
+   "end": 234.7,
+   "ready": 235.2,
+   "partials": [
+    {
+     "audio_upto": 227.566,
+     "done": 227.622,
+     "text": "那"
+    },
+    {
+     "audio_upto": 228.566,
+     "done": 228.64,
+     "text": "那嗯我还有"
+    },
+    {
+     "audio_upto": 229.566,
+     "done": 229.65,
+     "text": "那我有去操空一"
+    },
+    {
+     "audio_upto": 230.566,
+     "done": 230.661,
+     "text": "那<unk> <unk> <unk> <unk> <unk>"
+    },
+    {
+     "audio_upto": 231.566,
+     "done": 231.694,
+     "text": "那<unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk>"
+    },
+    {
+     "audio_upto": 232.566,
+     "done": 232.684,
+     "text": "<unk> <unk><unk> <unk> <unk> <unk> <unk> <unk> <unk>"
+    },
+    {
+     "audio_upto": 233.566,
+     "done": 233.741,
+     "text": "<unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk>"
+    },
+    {
+     "audio_upto": 234.566,
+     "done": 234.739,
+     "text": "<unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk>"
+    }
+   ],
+   "final": {
+    "text": "<unk> <unk><unk><unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk>",
+    "done": 235.396,
+    "decode": 0.1955,
+    "latency_from_speech_end": 0.696
+   }
+  },
+  {
+   "id": 49,
+   "start": 243.078,
+   "end": 243.5,
+   "ready": 244.0,
+   "partials": [],
+   "final": {
+    "text": "",
+    "done": 244.031,
+    "decode": 0.0313,
+    "latency_from_speech_end": 0.531
+   }
+  },
+  {
+   "id": 50,
+   "start": 244.262,
+   "end": 245.484,
+   "ready": 246.0,
+   "partials": [
+    {
+     "audio_upto": 245.262,
+     "done": 245.318,
+     "text": "次"
+    }
+   ],
+   "final": {
+    "text": "次",
+    "done": 246.042,
+    "decode": 0.0417,
+    "latency_from_speech_end": 0.558
+   }
+  },
+  {
+   "id": 51,
+   "start": 252.966,
+   "end": 269.084,
+   "ready": 269.2,
+   "partials": [
+    {
+     "audio_upto": 253.966,
+     "done": 254.022,
+     "text": "他不是爱电脑"
+    },
+    {
+     "audio_upto": 254.966,
+     "done": 255.038,
+     "text": ""
+    },
+    {
+     "audio_upto": 255.966,
+     "done": 256.049,
+     "text": "<unk><unk> <unk> <unk> <unk> <unk> <unk>"
+    },
+    {
+     "audio_upto": 256.966,
+     "done": 257.068,
+     "text": "<unk><unk><unk> <unk> <unk> <unk> <unk>"
+    },
+    {
+     "audio_upto": 257.966,
+     "done": 258.097,
+     "text": "<unk><unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk>"
+    },
+    {
+     "audio_upto": 258.966,
+     "done": 259.119,
+     "text": "<unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk>"
+    },
+    {
+     "audio_upto": 259.966,
+     "done": 260.155,
+     "text": "<unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk>"
+    },
+    {
+     "audio_upto": 260.966,
+     "done": 261.156,
+     "text": "<unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk><unk> <unk> <unk> <unk> <unk> <unk> <unk>"
+    },
+    {
+     "audio_upto": 261.966,
+     "done": 262.184,
+     "text": "<unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk>"
+    },
+    {
+     "audio_upto": 262.966,
+     "done": 263.201,
+     "text": "<unk> <unk> <unk> <unk><unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk><unk>"
+    },
+    {
+     "audio_upto": 263.966,
+     "done": 264.224,
+     "text": "<unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk>"
+    },
+    {
+     "audio_upto": 264.966,
+     "done": 265.228,
+     "text": "<unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk>"
+    },
+    {
+     "audio_upto": 265.966,
+     "done": 266.249,
+     "text": "<unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk>"
+    },
+    {
+     "audio_upto": 266.966,
+     "done": 267.261,
+     "text": "<unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk>"
+    },
+    {
+     "audio_upto": 267.966,
+     "done": 268.28,
+     "text": "<unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk><unk> <unk> <unk> <unk>"
+    },
+    {
+     "audio_upto": 268.966,
+     "done": 269.291,
+     "text": "<unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk>"
+    }
+   ],
+   "final": {
+    "text": "<unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk>",
+    "done": 269.659,
+    "decode": 0.3677,
+    "latency_from_speech_end": 0.575
+   }
+  },
+  {
+   "id": 52,
+   "start": 269.67,
+   "end": 270.38,
+   "ready": 270.9,
+   "partials": [],
+   "final": {
+    "text": "",
+    "done": 270.946,
+    "decode": 0.0459,
+    "latency_from_speech_end": 0.566
+   }
+  },
+  {
+   "id": 53,
+   "start": 270.886,
+   "end": 271.884,
+   "ready": 272.4,
+   "partials": [],
+   "final": {
+    "text": "有<unk>",
+    "done": 272.436,
+    "decode": 0.0362,
+    "latency_from_speech_end": 0.552
+   }
+  },
+  {
+   "id": 54,
+   "start": 272.582,
+   "end": 279.884,
+   "ready": 280.4,
+   "partials": [
+    {
+     "audio_upto": 273.582,
+     "done": 273.632,
+     "text": "<unk><unk>"
+    },
+    {
+     "audio_upto": 274.582,
+     "done": 274.65,
+     "text": "<unk> <unk> <unk> <unk> <unk> <unk>"
+    },
+    {
+     "audio_upto": 275.582,
+     "done": 275.669,
+     "text": "<unk> <unk><unk> <unk> <unk> <unk> <unk> <unk>"
+    },
+    {
+     "audio_upto": 276.582,
+     "done": 276.696,
+     "text": "<unk> <unk><unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk>"
+    },
+    {
+     "audio_upto": 277.582,
+     "done": 277.686,
+     "text": "<unk> <unk><unk><unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk>"
+    },
+    {
+     "audio_upto": 278.582,
+     "done": 278.721,
+     "text": "<unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk>"
+    },
+    {
+     "audio_upto": 279.582,
+     "done": 279.725,
+     "text": "<unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk><unk> <unk> <unk> <unk> <unk>"
+    }
+   ],
+   "final": {
+    "text": "<unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk><unk> <unk> <unk> <unk> <unk> <unk> <unk><unk> <unk> <unk> <unk> <unk>",
+    "done": 280.561,
+    "decode": 0.1606,
+    "latency_from_speech_end": 0.677
+   }
+  },
+  {
+   "id": 55,
+   "start": 280.358,
+   "end": 281.1,
+   "ready": 281.6,
+   "partials": [],
+   "final": {
+    "text": "",
+    "done": 281.648,
+    "decode": 0.0481,
+    "latency_from_speech_end": 0.548
+   }
+  },
+  {
+   "id": 56,
+   "start": 281.862,
+   "end": 283.276,
+   "ready": 283.8,
+   "partials": [
+    {
+     "audio_upto": 282.862,
+     "done": 282.899,
+     "text": ""
+    }
+   ],
+   "final": {
+    "text": "<unk>",
+    "done": 283.856,
+    "decode": 0.0559,
+    "latency_from_speech_end": 0.58
+   }
+  },
+  {
+   "id": 57,
+   "start": 284.358,
+   "end": 286.892,
+   "ready": 287.4,
+   "partials": [
+    {
+     "audio_upto": 285.358,
+     "done": 285.408,
+     "text": "<unk>"
+    },
+    {
+     "audio_upto": 286.358,
+     "done": 286.427,
+     "text": "一斯影红空"
+    }
+   ],
+   "final": {
+    "text": "红空",
+    "done": 287.476,
+    "decode": 0.0763,
+    "latency_from_speech_end": 0.584
+   }
+  },
+  {
+   "id": 58,
+   "start": 287.558,
+   "end": 288.172,
+   "ready": 288.7,
+   "partials": [],
+   "final": {
+    "text": "",
+    "done": 288.731,
+    "decode": 0.031,
+    "latency_from_speech_end": 0.559
+   }
+  },
+  {
+   "id": 59,
+   "start": 288.678,
+   "end": 294.38,
+   "ready": 294.9,
+   "partials": [
+    {
+     "audio_upto": 289.678,
+     "done": 289.727,
+     "text": "我肯定"
+    },
+    {
+     "audio_upto": 290.678,
+     "done": 290.743,
+     "text": "<unk> <unk> <unk>"
+    },
+    {
+     "audio_upto": 291.678,
+     "done": 291.763,
+     "text": "<unk> <unk> <unk> <unk> <unk> <unk> <unk>"
+    },
+    {
+     "audio_upto": 292.678,
+     "done": 292.773,
+     "text": "<unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk>"
+    },
+    {
+     "audio_upto": 293.678,
+     "done": 293.797,
+     "text": "<unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk>"
+    }
+   ],
+   "final": {
+    "text": "<unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk> <unk>",
+    "done": 295.041,
+    "decode": 0.1409,
+    "latency_from_speech_end": 0.661
+   }
+  },
+  {
+   "id": 60,
+   "start": 294.982,
+   "end": 298.572,
+   "ready": 299.1,
+   "partials": [
+    {
+     "audio_upto": 295.982,
+     "done": 296.024,
+     "text": "对"
+    },
+    {
+     "audio_upto": 296.982,
+     "done": 297.049,
+     "text": ""
+    },
+    {
+     "audio_upto": 297.982,
+     "done": 298.065,
+     "text": "<unk> <unk> <unk> <unk>"
+    }
+   ],
+   "final": {
+    "text": "<unk> <unk> <unk> <unk> <unk>",
+    "done": 299.205,
+    "decode": 0.1046,
+    "latency_from_speech_end": 0.633
+   }
+  }
+ ],
+ "score": {
+  "cer": 0.3974,
+  "sub": 139,
+  "del": 125,
+  "ins": 7,
+  "ref_tokens": 682,
+  "hyp_tokens": 564,
+  "reference": "data/zh_ascend_reference_5min.txt"
+ },
+ "hotword_stats": {
+  "hotwords_zh_ascend.txt": {
+   "matched": 2,
+   "ref_occurrences": 22,
+   "false_insertions": 0,
+   "per_word": [
+    {
+     "word": "UST",
+     "ref": 3,
+     "hyp": 0
+    },
+    {
+     "word": "master",
+     "ref": 1,
+     "hyp": 0
+    },
+    {
+     "word": "career",
+     "ref": 1,
+     "hyp": 0
+    },
+    {
+     "word": "mainland China",
+     "ref": 1,
+     "hyp": 0
+    },
+    {
+     "word": "Shenzhen",
+     "ref": 1,
+     "hyp": 0
+    },
+    {
+     "word": "Hong Kong",
+     "ref": 3,
+     "hyp": 0
+    },
+    {
+     "word": "self driving",
+     "ref": 1,
+     "hyp": 0
+    },
+    {
+     "word": "自动驾驶",
+     "ref": 1,
+     "hyp": 1
+    },
+    {
+     "word": "自制力",
+     "ref": 1,
+     "hyp": 1
+    },
+    {
+     "word": "homework",
+     "ref": 2,
+     "hyp": 0
+    },
+    {
+     "word": "concepts",
+     "ref": 1,
+     "hyp": 0
+    },
+    {
+     "word": "quantity",
+     "ref": 1,
+     "hyp": 0
+    },
+    {
+     "word": "passenger",
+     "ref": 1,
+     "hyp": 0
+    },
+    {
+     "word": "hard choice",
+     "ref": 2,
+     "hyp": 0
+    },
+    {
+     "word": "unlimited",
+     "ref": 1,
+     "hyp": 0
+    },
+    {
+     "word": "Australia",
+     "ref": 1,
+     "hyp": 0
+    }
+   ]
+  },
+  "hotwords_zh_negative.txt": {
+   "matched": 0,
+   "ref_occurrences": 0,
+   "false_insertions": 0,
+   "per_word": [
+    {
+     "word": "帐票",
+     "ref": 0,
+     "hyp": 0
+    },
+    {
+     "word": "新干线",
+     "ref": 0,
+     "hyp": 0
+    },
+    {
+     "word": "量子纠缠",
+     "ref": 0,
+     "hyp": 0
+    },
+    {
+     "word": "区块链",
+     "ref": 0,
+     "hyp": 0
+    },
+    {
+     "word": "光刻机",
+     "ref": 0,
+     "hyp": 0
+    },
+    {
+     "word": "碳中和",
+     "ref": 0,
+     "hyp": 0
+    },
+    {
+     "word": "元宇宙",
+     "ref": 0,
+     "hyp": 0
+    },
+    {
+     "word": "富士山",
+     "ref": 0,
+     "hyp": 0
+    },
+    {
+     "word": "Kubernetes",
+     "ref": 0,
+     "hyp": 0
+    },
+    {
+     "word": "Snowflake",
+     "ref": 0,
+     "hyp": 0
+    }
+   ]
+  }
+ }
+}

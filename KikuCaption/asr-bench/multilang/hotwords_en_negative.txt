@@ -1,0 +1,11 @@
+# Negative control: none of these is said in the clip.
+Kubernetes
+Claude Code
+Gemini
+Starliner
+Ganymede
+quantum entanglement
+Snowflake
+Copenhagen
+Artemis
+Zoom
