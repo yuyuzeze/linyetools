@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, errorText, type Dictionary } from "../api";
+  import { api, errorText, type Dictionary, type HotwordReplacement } from "../api";
   import { langName, t } from "../i18n.svelte";
   import { app } from "../store.svelte";
   import Modal from "../components/Modal.svelte";
@@ -18,21 +18,82 @@
   let selected = $state<Dictionary | null>(null);
   let name = $state("");
   let prompt = $state("");
-  let words = $state("");
+  type Row = { hotword: string; replacement: string };
+  let rows = $state<Row[]>([]);
+  let pasteOpen = $state(false);
+  let pasteText = $state("");
   let status = $state("");
   let error = $state("");
   let pending = $state<(() => void) | null>(null);
   let confirmDelete = $state(false);
 
-  const terms = $derived(words.split(/\r?\n/).map((w) => w.trim()).filter(Boolean));
+  /** `term :2.5` -> `term` (same rule as kiku-core `split_score`). */
+  function bare(term: string): string {
+    const t = term.trim();
+    const i = t.lastIndexOf(" :");
+    if (i > 0) {
+      const score = Number(t.slice(i + 2).trim());
+      if (t.slice(i + 2).trim() !== "" && Number.isFinite(score) && score > 0 && t.slice(0, i).trim()) return t.slice(0, i).trim();
+    }
+    return t;
+  }
+
+  /** `hotword`, `hotword<TAB>replacement` or `hotword = replacement` (kiku-core `parse_entry_line`). */
+  function parseLine(line: string): Row | null {
+    const l = line.replace(/^\uFEFF/, "").trim();
+    if (!l || l.startsWith("#")) return null;
+    const cut = l.includes("\t") ? l.indexOf("\t") : l.indexOf("=");
+    const row = cut >= 0 ? { hotword: l.slice(0, cut).trim(), replacement: l.slice(cut + 1).trim() } : { hotword: l, replacement: "" };
+    return row.hotword ? row : null;
+  }
+
+  function rowsOf(d: Dictionary | null): Row[] {
+    if (!d) return [];
+    return d.hotwords.map((h) => ({
+      hotword: h,
+      replacement: d.replacements?.find((r) => r.hotword === bare(h))?.replacement ?? "",
+    }));
+  }
+
+  function key(list: Row[]): string {
+    return JSON.stringify(list.filter((r) => r.hotword.trim()).map((r) => [r.hotword.trim(), r.replacement.trim()]));
+  }
+
+  const terms = $derived(rows.map((r) => r.hotword.trim()).filter(Boolean));
+  const replacements = $derived<HotwordReplacement[]>(
+    rows.filter((r) => r.hotword.trim() && r.replacement.trim()).map((r) => ({ hotword: bare(r.hotword), replacement: r.replacement.trim() })),
+  );
   const totalChars = $derived(terms.reduce((n, w) => n + w.length, 0));
   const longest = $derived(terms.reduce((n, w) => Math.max(n, w.length), 0));
+  const longReplacement = $derived(replacements.find((r) => r.replacement.length > MAX_TERM));
   const readOnly = $derived(selected?.isBuiltIn ?? false);
   const dirty = $derived(
     !!selected &&
       !readOnly &&
-      (name !== selected.name || prompt !== (selected.initialPrompt ?? "") || words !== selected.hotwords.join("\n")),
+      (name !== selected.name || prompt !== (selected.initialPrompt ?? "") || key(rows) !== key(rowsOf(selected))),
   );
+
+  /** Appends pasted lines; a hotword already in the table only gets its replacement updated. */
+  function addLines(text: string) {
+    const next = rows.filter((r) => r.hotword.trim() || r.replacement.trim());
+    for (const row of text.split(/\r?\n/).map(parseLine)) {
+      if (!row) continue;
+      const same = next.find((r) => bare(r.hotword) === bare(row.hotword));
+      if (same) {
+        if (row.replacement) same.replacement = row.replacement;
+      } else next.push(row);
+    }
+    rows = next;
+  }
+
+  /** Pasting several lines into a hotword cell adds them as rows. */
+  function pasteIntoCell(e: ClipboardEvent, index: number) {
+    const text = e.clipboardData?.getData("text") ?? "";
+    if (!/\r?\n/.test(text.trim())) return;
+    e.preventDefault();
+    if (!rows[index]?.hotword.trim() && !rows[index]?.replacement.trim()) rows = rows.filter((_, i) => i !== index);
+    addLines(text);
+  }
 
   function display(d: Dictionary) {
     return d.isBuiltIn ? t("Dict.BuiltIn." + d.languageCode) : d.name;
@@ -49,7 +110,9 @@
     selected = d;
     name = d?.name ?? "";
     prompt = d?.initialPrompt ?? "";
-    words = d?.hotwords.join("\n") ?? "";
+    rows = rowsOf(d);
+    pasteOpen = false;
+    pasteText = "";
     error = "";
   }
 
@@ -64,12 +127,15 @@
     error = "";
     if (!name.trim()) return ((error = t("Dict.Error.NameRequired")), false);
     if (name.trim().length > MAX_NAME) return ((error = t("Dict.Error.NameLength", name.trim().length, MAX_NAME)), false);
+    if (longReplacement)
+      return ((error = t("Dict.Error.ReplacementLength", longReplacement.replacement, longReplacement.replacement.length, MAX_TERM)), false);
     try {
       const saved = await api.saveDictionary({
         ...selected,
         name: name.trim(),
         initialPrompt: prompt.trim() || null,
         hotwords: terms,
+        replacements,
       });
       status = t("Dict.Saved");
       await reload(saved.id);
@@ -89,13 +155,14 @@
         languageCode: language,
         initialPrompt: base?.initialPrompt ?? null,
         hotwords: base ? [...base.hotwords] : [],
+        replacements: base?.replacements ? base.replacements.map((r) => ({ ...r })) : [],
         isBuiltIn: false,
       };
       list = [...list, fresh];
       selected = fresh;
       name = fresh.name;
       prompt = fresh.initialPrompt ?? "";
-      words = fresh.hotwords.join("\n");
+      rows = rowsOf(fresh);
       // A new profile is unsaved until Save; mark it dirty by clearing the baseline name.
       selected = { ...fresh, name: "" };
     });
@@ -199,21 +266,64 @@
           <input bind:value={name} readonly={readOnly} maxlength={MAX_NAME + 20} />
         </label>
         <label class="field">
-          <span>{t("Dict.InitialPrompt")} · {t("Dict.PromptCharsLabel")} {prompt.length}/{MAX_PROMPT}</span>
+          <span>
+            {t("Dict.InitialPrompt")} ({t("Dict.PromptApiOnly")}) · {t("Dict.PromptCharsLabel")} {prompt.length}/{MAX_PROMPT}
+          </span>
           <textarea rows="4" bind:value={prompt} readonly={readOnly} class:over={prompt.length > MAX_PROMPT}></textarea>
         </label>
-        <label class="field">
+        <div class="field">
           <span>
-            {t("Dict.Hotwords")} ({t("Dict.HotwordsHint")}) · {t("Dict.ItemsLabel")} {terms.length}/{MAX_COUNT} · {t("Dict.CharsLabel")}
+            {t("Dict.Hotwords")} · {t("Dict.ItemsLabel")} {terms.length}/{MAX_COUNT} · {t("Dict.CharsLabel")}
             {totalChars}/{MAX_TOTAL}
           </span>
-          <textarea
-            rows="12"
-            bind:value={words}
-            readonly={readOnly}
-            class:over={terms.length > MAX_COUNT || totalChars > MAX_TOTAL || longest > MAX_TERM}
-          ></textarea>
-        </label>
+          <p class="small muted hint">{t("Dict.HotwordTableHint")}</p>
+          <div class="table" class:over={terms.length > MAX_COUNT || totalChars > MAX_TOTAL || longest > MAX_TERM}>
+            <div class="head">
+              <span>{t("Dict.Col.Hotword")}</span>
+              <span>{t("Dict.Col.Replacement")}</span>
+              <span></span>
+            </div>
+            {#each rows as row, i (i)}
+              <div class="line">
+                <input
+                  bind:value={row.hotword}
+                  readonly={readOnly}
+                  class:over={row.hotword.trim().length > MAX_TERM}
+                  onpaste={(e) => !readOnly && pasteIntoCell(e, i)}
+                />
+                <input bind:value={row.replacement} readonly={readOnly} class:over={row.replacement.trim().length > MAX_TERM} />
+                {#if !readOnly}
+                  <button class="ghost small" title={t("Dict.RemoveRow")} aria-label={t("Dict.RemoveRow")} onclick={() => (rows = rows.filter((_, j) => j !== i))}
+                    >×</button
+                  >
+                {:else}
+                  <span></span>
+                {/if}
+              </div>
+            {/each}
+          </div>
+          {#if !readOnly}
+            <div class="row">
+              <button class="small" onclick={() => (rows = [...rows, { hotword: "", replacement: "" }])}>{t("Dict.AddRow")}</button>
+              <button class="small" onclick={() => (pasteOpen = !pasteOpen)}>{t("Dict.Paste")}</button>
+            </div>
+            {#if pasteOpen}
+              <p class="small muted">{t("Dict.PasteHint")}</p>
+              <textarea rows="5" bind:value={pasteText} placeholder={"ジェミニ = Gemini\nクロードコード\tClaude Code\n施策"}></textarea>
+              <div class="row">
+                <button
+                  class="small primary"
+                  disabled={!pasteText.trim()}
+                  onclick={() => {
+                    addLines(pasteText);
+                    pasteText = "";
+                    pasteOpen = false;
+                  }}>{t("Dict.PasteApply")}</button
+                >
+              </div>
+            {/if}
+          {/if}
+        </div>
         {#if longest > MAX_TERM}
           <p class="notice warn small">{t("Dict.Error.HotwordLength", terms.find((w) => w.length > MAX_TERM) ?? "", longest, MAX_TERM)}</p>
         {/if}
@@ -317,6 +427,32 @@
   }
   textarea {
     width: 100%;
+  }
+  .hint {
+    margin: 0;
+  }
+  .table {
+    display: grid;
+    gap: 4px;
+    max-height: 360px;
+    overflow: auto;
+    border: 1px solid transparent;
+    border-radius: 8px;
+  }
+  .head,
+  .line {
+    display: grid;
+    grid-template-columns: 1fr 1fr 32px;
+    gap: 6px;
+    align-items: center;
+  }
+  .head {
+    font-size: 12px;
+    color: var(--muted, inherit);
+  }
+  .line input {
+    width: 100%;
+    min-width: 0;
   }
   .over {
     border-color: var(--danger);

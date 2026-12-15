@@ -158,12 +158,19 @@ export interface Devices {
   windows: Array<{ handle: number; title: string }>;
 }
 
+export interface HotwordReplacement {
+  hotword: string;
+  replacement: string;
+}
+
 export interface Dictionary {
   id: string;
   name: string;
   languageCode: string;
   initialPrompt?: string | null;
   hotwords: string[];
+  /** Display forms, keyed by the hotword without its ` :score` suffix. */
+  replacements?: HotwordReplacement[];
   isBuiltIn: boolean;
   createdAt?: string;
   updatedAt?: string;
