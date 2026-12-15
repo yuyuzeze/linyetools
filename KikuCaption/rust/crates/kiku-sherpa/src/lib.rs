@@ -3,6 +3,8 @@
 //!
 //! * [`SherpaRuntime`] — the loaded library, version-pinned to [`SHERPA_ONNX_VERSION`]; share the `Arc`.
 //! * [`CtcRecognizer`] — offline NeMo CTC recognition (`kiku_speech::OfflineTranscriber`), `Send + Sync`.
+//! * [`OfflineRecognizer`] — the other offline models (NeMo / Zipformer transducers with optional
+//!   per-stream hotwords, SenseVoice, FireRedASR CTC, Paraformer), `Send + Sync`.
 //! * [`SileroVad`] — streaming VAD (`kiku_speech::VoiceActivityDetector`), `Send`, one per stream.
 //! * [`SpeakerEmbedder`] — speaker voiceprints (`kiku_speech::SpeakerEmbedder`), `Send + Sync`.
 //!
@@ -14,12 +16,16 @@
 mod ctc;
 mod error;
 mod ffi;
+mod hotwords;
+mod offline;
 mod runtime;
 mod speaker;
 mod vad;
 
 pub use ctc::{CtcModelConfig, CtcRecognizer};
 pub use error::SherpaError;
+pub use hotwords::{EncodedHotwords, HotwordEncoder};
+pub use offline::{DEFAULT_HOTWORD_SCORE, OfflineModel, OfflineModelConfig, OfflineRecognizer};
 pub use runtime::{LIBRARY_FILE_NAME, SherpaRuntime};
 pub use speaker::{SpeakerEmbedder, SpeakerEmbedderConfig, cosine_similarity};
 pub use vad::{SileroVad, VAD_WINDOW_SIZE, VadConfig};
@@ -47,6 +53,8 @@ mod tests {
         assert_sync::<crate::SherpaRuntime>();
         assert_send::<crate::CtcRecognizer>();
         assert_sync::<crate::CtcRecognizer>();
+        assert_send::<crate::OfflineRecognizer>();
+        assert_sync::<crate::OfflineRecognizer>();
         assert_send::<crate::SpeakerEmbedder>();
         assert_sync::<crate::SpeakerEmbedder>();
         assert_send::<crate::SileroVad>();

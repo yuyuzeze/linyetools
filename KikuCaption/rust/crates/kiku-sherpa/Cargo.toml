@@ -1,14 +1,16 @@
 [package]
 name = "kiku-sherpa"
-description = "Safe wrapper around the sherpa-onnx C API (loaded at run time): CTC recognition, Silero VAD, speaker embeddings."
+description = "Safe wrapper around the sherpa-onnx C API (loaded at run time): offline recognition (CTC, transducer, SenseVoice), Silero VAD, speaker embeddings."
 edition.workspace = true
 version.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [dependencies]
+kiku-core = { path = "../kiku-core" }
 kiku-speech = { path = "../kiku-speech" }
 thiserror.workspace = true
+tracing.workspace = true
 libloading = "0.8"
 
 [dev-dependencies]

@@ -2084,6 +2084,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "kiku-ai",
+ "kiku-components",
  "kiku-config",
  "kiku-core",
  "kiku-ctc",
@@ -2175,10 +2176,12 @@ dependencies = [
 name = "kiku-sherpa"
 version = "0.1.0"
 dependencies = [
+ "kiku-core",
  "kiku-speech",
  "libloading 0.8.9",
  "tempfile",
  "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]

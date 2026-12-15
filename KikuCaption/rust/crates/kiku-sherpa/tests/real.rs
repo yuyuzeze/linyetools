@@ -1,11 +1,14 @@
 //! Tests against the real sherpa-onnx runtime and models. Skipped unless `KIKU_SHERPA_REAL=1`.
 //! Needs `tools/sherpa-onnx` (scripts/fetch-sherpa-onnx.sh) and the dev assets in `asr-bench/`:
 //! the Parakeet CTC ja model, `common/silero_vad.onnx`, `speaker/3dspeaker_..._common.onnx`,
-//! `data/136_5min.wav` and `data/en_5min.wav`. Run with `-- --nocapture` to see timings.
+//! `data/136_5min.wav`, `data/en_5min.wav` and `data/zh_meeting_5min.wav`
+//! (`asr-bench/multilang/README.md`). The English and Chinese models are read from
+//! `KIKU_MODEL_DIR` in the app's catalog layout (`<app>/models/sherpa`); those tests are skipped
+//! when it is not set. Run with `-- --nocapture` to see timings.
 
 use kiku_sherpa::{
-    CtcModelConfig, CtcRecognizer, SHERPA_ONNX_VERSION, SherpaRuntime, SileroVad, SpeakerEmbedder,
-    SpeakerEmbedderConfig, VadConfig, cosine_similarity,
+    CtcModelConfig, CtcRecognizer, OfflineModel, OfflineModelConfig, OfflineRecognizer, SHERPA_ONNX_VERSION, SherpaRuntime,
+    SileroVad, SpeakerEmbedder, SpeakerEmbedderConfig, VadConfig, cosine_similarity,
 };
 use kiku_speech::{OfflineTranscriber, SpeechSegment, VoiceActivityDetector};
 use std::path::{Path, PathBuf};
@@ -187,6 +190,108 @@ fn ctc_decodes_concurrently_from_two_threads() {
     for h in handles {
         assert_eq!(h.join().unwrap(), expected);
     }
+}
+
+/// `<KIKU_MODEL_DIR>/<install dir>` (the catalog layout), or `None` to skip.
+fn catalog_model(install_dir: &str) -> Option<PathBuf> {
+    let dir = PathBuf::from(std::env::var_os("KIKU_MODEL_DIR")?).join(install_dir);
+    if dir.is_dir() {
+        Some(dir)
+    } else {
+        eprintln!("skipped: {} not found", dir.display());
+        None
+    }
+}
+
+fn parakeet_en(dir: &Path, hotwords: bool) -> OfflineModelConfig {
+    let mut cfg = OfflineModelConfig::new(
+        OfflineModel::NemoTransducer {
+            encoder: dir.join("encoder.int8.onnx"),
+            decoder: dir.join("decoder.int8.onnx"),
+            joiner: dir.join("joiner.int8.onnx"),
+        },
+        dir.join("tokens.txt"),
+        4,
+    );
+    cfg.hotwords = hotwords;
+    cfg.bpe_vocab = Some(dir.join("bpe.vocab"));
+    cfg
+}
+
+fn xasr_zh(dir: &Path, hotwords: bool) -> OfflineModelConfig {
+    let mut cfg = OfflineModelConfig::new(
+        OfflineModel::Transducer {
+            encoder: dir.join("encoder.int8.onnx"),
+            decoder: dir.join("decoder.onnx"),
+            joiner: dir.join("joiner.int8.onnx"),
+        },
+        dir.join("tokens.txt"),
+        4,
+    );
+    cfg.hotwords = hotwords;
+    cfg
+}
+
+#[test]
+fn parakeet_v3_recognizes_english_and_decodes_hotwords() {
+    skip_unless_real!();
+    let Some(dir) = catalog_model("parakeet-tdt-0.6b-v3-int8") else { return };
+    let rt = runtime();
+    let t = Instant::now();
+    let greedy = OfflineRecognizer::new(&rt, &parakeet_en(&dir, false)).unwrap();
+    eprintln!("Parakeet v3 load: {:?}", t.elapsed());
+    assert!(!greedy.uses_hotwords());
+    assert_eq!(greedy.set_hotwords(&["Soyuz"]), 0, "a greedy recognizer ignores hotwords");
+    // 0-17 s: the show's opening line (asr-bench/data/en_reference_5min.txt).
+    let intro = wav("data/en_5min.wav", 0.0, 17.0);
+    let t = Instant::now();
+    let text = greedy.transcribe(&intro).unwrap();
+    eprintln!("v3 greedy 17 s: {:?}: {text}", t.elapsed());
+    assert!(text.contains("podcast") && text.contains("NASA"), "{text}");
+    assert!(text.starts_with("Houston"), "punctuation and casing: {text}");
+
+    // 53.2-71.9 s: "...at the Brigham and Women's Hospital..."; without hotwords v3 writes "Bringham".
+    let hospital = wav("data/en_5min.wav", 53.2, 71.9);
+    let beam = OfflineRecognizer::new(&rt, &parakeet_en(&dir, true)).unwrap();
+    assert!(beam.uses_hotwords());
+    let unbiased = beam.transcribe(&hospital).unwrap();
+    // "空间站" has characters no English piece covers: skipped, so the rest still applies.
+    let sequences = beam.set_hotwords(&["Brigham", "Dana Farber :2.0", "Kubernetes", "空间站"]);
+    assert_eq!(sequences, 3);
+    let t = Instant::now();
+    let biased = beam.transcribe(&hospital).unwrap();
+    eprintln!("v3 beam: {unbiased}\nv3 beam + hotwords ({:?}): {biased}", t.elapsed());
+    assert!(biased.contains("Brigham and Women"), "{biased}");
+    assert!(!biased.contains("Kubernetes"), "an unrelated hotword is not inserted: {biased}");
+    assert!(biased.contains("Cancer Institute in Boston"), "the rest of the segment is kept: {biased}");
+    beam.set_hotwords::<&str>(&[]);
+    assert_eq!(beam.transcribe(&hospital).unwrap(), unbiased, "clearing the list restores plain beam search");
+    assert_eq!(beam.transcribe(&[]).unwrap(), "");
+}
+
+#[test]
+fn xasr_recognizes_chinese_with_punctuation_and_decodes_hotwords() {
+    skip_unless_real!();
+    let Some(dir) = catalog_model("x-asr-zh-en-punct-int8") else { return };
+    let rt = runtime();
+    let t = Instant::now();
+    let greedy = OfflineRecognizer::new(&rt, &xasr_zh(&dir, false)).unwrap();
+    eprintln!("X-ASR load: {:?}", t.elapsed());
+    // AISHELL-4 meeting clip, first segment: "其实有好多的老年人，他们是……出门儿是特别不方便的".
+    let audio = wav("data/zh_meeting_5min.wav", 0.0, 14.0);
+    let t = Instant::now();
+    let text = greedy.transcribe(&audio).unwrap();
+    eprintln!("X-ASR greedy 14 s: {:?}: {text}", t.elapsed());
+    assert!(text.contains("老年人") && text.contains("不方便"), "{text}");
+    assert!(text.contains('，') || text.contains('。'), "punctuation: {text}");
+
+    let beam = OfflineRecognizer::new(&rt, &xasr_zh(&dir, true)).unwrap();
+    let sequences = beam.set_hotwords(&["老年人", "订菜 :2.0", "量子纠缠"]);
+    assert_eq!(sequences, 3, "one sequence per Chinese term (▁-marked characters)");
+    let biased = beam.transcribe(&audio).unwrap();
+    eprintln!("X-ASR beam + hotwords: {biased}");
+    assert!(biased.contains("老年人"), "{biased}");
+    assert!(!biased.contains("量子纠缠"), "{biased}");
 }
 
 #[test]

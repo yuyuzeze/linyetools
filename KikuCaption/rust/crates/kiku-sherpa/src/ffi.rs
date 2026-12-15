@@ -333,6 +333,8 @@ api! {
         fn(*const OfflineRecognizerConfig) -> *const OfflineRecognizer;
     destroy_offline_recognizer = "SherpaOnnxDestroyOfflineRecognizer": fn(*const OfflineRecognizer);
     create_offline_stream = "SherpaOnnxCreateOfflineStream": fn(*const OfflineRecognizer) -> *const OfflineStream;
+    create_offline_stream_with_hotwords = "SherpaOnnxCreateOfflineStreamWithHotwords":
+        fn(*const OfflineRecognizer, cstr) -> *const OfflineStream;
     destroy_offline_stream = "SherpaOnnxDestroyOfflineStream": fn(*const OfflineStream);
     accept_waveform_offline = "SherpaOnnxAcceptWaveformOffline": fn(*const OfflineStream, i32, *const c_float, i32);
     decode_offline_stream = "SherpaOnnxDecodeOfflineStream": fn(*const OfflineRecognizer, *const OfflineStream);
