@@ -125,7 +125,7 @@ impl FileRun {
                 }
                 let pcm = f32_to_i16(&samples);
                 self.inflight.spawn(async move {
-                    let result = transcriber.transcribe(&pcm, &context).await;
+                    let result = transcriber.transcribe(&pcm, &context).await.map(|t| context.finish(t));
                     (seq, start, end, speaker, result)
                 });
             }

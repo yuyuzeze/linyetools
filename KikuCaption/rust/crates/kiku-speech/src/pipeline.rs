@@ -14,7 +14,7 @@
 //! that is still running is not queued — the next one decodes the latest audio. A partial whose
 //! segment has already closed is dropped. The final text always comes from the closed segment.
 
-use crate::engines::{i16_to_f32, OfflineTranscriber, SpeechSegment, VadFactory, VoiceActivityDetector};
+use crate::engines::{i16_to_f32, OfflineTranscriber, ReplacingTranscriber, SpeechSegment, VadFactory, VoiceActivityDetector};
 use crate::options::SpeechOptionsProvider;
 use crate::prewarm::SpeechRecognizerPrewarmer;
 use crate::speaker::{SpeakerConfig, SpeakerLabeler};
@@ -207,7 +207,8 @@ impl LocalVadPipeline {
             ModelSource::Ready(model) => Ok(model.clone()),
             ModelSource::Prewarmed { prewarmer, provider } => {
                 let options = provider.for_language(language);
-                prewarmer.acquire(&options).await
+                // Display forms are snapshotted per session, around the shared warm model.
+                Ok(ReplacingTranscriber::wrap(prewarmer.acquire(&options).await?, options.replacer()))
             }
         }
     }
@@ -900,6 +901,35 @@ mod tests {
         assert_eq!(got[1].0, "-4");
         assert_eq!(got[0].2.as_deref(), Some("S1"));
         assert_eq!(got[1].2.as_deref(), Some("S2"));
+    }
+
+    #[tokio::test]
+    async fn dictionary_replacements_reach_finals_of_a_prewarmed_session() {
+        use kiku_config::{DictionaryProfile, DictionaryStore};
+        use kiku_core::hotwords::Replacement;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(DictionaryStore::open(dir.path(), Default::default()).unwrap());
+        let mut profile = store.active_profile("ja");
+        profile.id = uuid::Uuid::nil();
+        profile.name = "AI".into();
+        profile.hotwords = vec!["ジェミニ".into(), "クロード".into()];
+        profile.replacements = vec![Replacement { hotword: "ジェミニ".into(), replacement: "Gemini".into() }];
+        let saved: DictionaryProfile = store.upsert(&profile).unwrap();
+        store.set_active("ja", saved.id).unwrap();
+        let loader: TranscriberLoader = Arc::new(|_| Ok(Arc::new(Fixed("ジェミニとクロード")) as Arc<dyn OfflineTranscriber>));
+        let p = LocalVadPipeline::from_prewarmer(
+            Arc::new(SpeechRecognizerPrewarmer::new(loader)),
+            ThresholdVad::factory(),
+            SpeechOptionsProvider::new(SpeechOptions::default()).with_dictionaries(store),
+        );
+        let (tx, rx) = mpsc::channel::<Result<Arc<[i16]>, String>>(2);
+        let (ev_tx, ev_rx) = mpsc::unbounded_channel();
+        let session = p.start(rx, "ja", ev_tx).await.unwrap();
+        tx.send(Ok(speech(6, 16_000))).await.unwrap();
+        session.stop().await;
+        drop(tx);
+        let events = collect(ev_rx).await;
+        assert_eq!(finals(&events).first().map(|f| f.0.as_str()), Some("Geminiとクロード"));
     }
 
     #[tokio::test]

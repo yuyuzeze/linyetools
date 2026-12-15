@@ -2,6 +2,8 @@
 
 use crate::engines::TranscribeContext;
 use kiku_config::DictionaryStore;
+use kiku_core::hotwords::{display_terms, Replacement};
+use kiku_core::replace::Replacer;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -26,6 +28,8 @@ pub struct SpeechOptions {
     /// Terms to spell exactly: the API prompt context, and in local mode the hotword list that
     /// biases CTC decoding (`term` or `term :score`).
     pub hotwords: Vec<String>,
+    /// Display forms of some hotwords (`ジェミニ` → `Gemini`), applied to results in both modes.
+    pub replacements: Vec<Replacement>,
 }
 
 impl Default for SpeechOptions {
@@ -38,6 +42,7 @@ impl Default for SpeechOptions {
             num_threads: 4,
             initial_prompt: None,
             hotwords: Vec::new(),
+            replacements: Vec::new(),
         }
     }
 }
@@ -62,12 +67,19 @@ impl SpeechOptions {
             && self.local_hotwords() == other.local_hotwords()
     }
 
-    /// The API request context: language plus this language's prompt and hotwords.
+    /// Rewrites recognized hotwords to their display forms; `None` without replacements.
+    pub fn replacer(&self) -> Option<Arc<Replacer>> {
+        Replacer::new(&self.hotwords, &self.replacements).map(Arc::new)
+    }
+
+    /// The API request context: language, this language's prompt, the display forms of its
+    /// hotwords (no score suffixes) and the replacer for the results.
     pub fn transcribe_context(&self) -> TranscribeContext {
         TranscribeContext {
             language: self.language.clone(),
             prompt: self.initial_prompt.clone(),
-            hotwords: self.hotwords.clone(),
+            hotwords: display_terms(&self.hotwords, &self.replacements),
+            replacer: self.replacer(),
         }
     }
 }
@@ -99,6 +111,7 @@ impl SpeechOptionsProvider {
             language: language.to_string(),
             initial_prompt: None,
             hotwords: Vec::new(),
+            replacements: Vec::new(),
             ..self.base.clone()
         };
         if let Some(store) = &self.store
@@ -107,6 +120,7 @@ impl SpeechOptionsProvider {
             let active = store.active_profile(language);
             options.initial_prompt = active.initial_prompt.filter(|p| !p.trim().is_empty());
             options.hotwords = active.hotwords;
+            options.replacements = active.replacements;
         }
         options
     }
@@ -134,10 +148,33 @@ mod tests {
         let ja = p.transcribe_context("ja");
         assert_eq!(
             ja,
-            TranscribeContext { language: "ja".into(), prompt: Some("会議".into()), hotwords: vec!["施策".into()] }
+            TranscribeContext {
+                language: "ja".into(),
+                prompt: Some("会議".into()),
+                hotwords: vec!["施策".into()],
+                replacer: None
+            }
         );
         let zh = p.for_language("zh");
         assert_eq!((zh.initial_prompt, zh.hotwords.len()), (None, 0));
+    }
+
+    #[test]
+    fn api_context_sends_display_forms_and_replaces_results() {
+        let o = SpeechOptions {
+            mode: CaptionMode::LlmApi,
+            hotwords: vec!["ジェミニ :2.5".into(), "施策 :3".into(), "chatgpt".into(), "チャットGPT".into()],
+            replacements: vec![
+                Replacement { hotword: "ジェミニ".into(), replacement: "Gemini".into() },
+                Replacement { hotword: "chatgpt".into(), replacement: "ChatGPT".into() },
+                Replacement { hotword: "チャットGPT".into(), replacement: "ChatGPT".into() },
+            ],
+            ..Default::default()
+        };
+        let ctx = o.transcribe_context();
+        assert_eq!(ctx.hotwords, vec!["Gemini", "施策", "ChatGPT"]);
+        assert_eq!(ctx.finish("ジェミニとchatgpt".into()), "GeminiとChatGPT");
+        assert!(SpeechOptions::default().transcribe_context().finish("ジェミニ".into()) == "ジェミニ");
     }
 
     #[test]

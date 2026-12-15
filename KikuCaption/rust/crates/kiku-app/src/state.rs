@@ -16,7 +16,7 @@ use kiku_sherpa::{
     CtcModelConfig, CtcRecognizer, SherpaRuntime, SileroVad, SpeakerEmbedder as SherpaSpeaker, SpeakerEmbedderConfig, VadConfig,
 };
 use kiku_speech::{
-    ApiPipelineOptions, CaptionEngine, FileBackend, LocalVadOptions, LocalVadPipeline, SegmentTranscriber,
+    ApiPipelineOptions, CaptionEngine, FileBackend, LocalVadOptions, LocalVadPipeline, ReplacingTranscriber, SegmentTranscriber,
     SegmentedApiPipeline, SpeakerConfig, SpeakerEmbedder, SpeechError, SpeechOptions, SpeechOptionsProvider,
     SpeechRecognizerPrewarmer, TranscriberLoader, VadFactory, VoiceActivityDetector,
 };
@@ -398,12 +398,13 @@ impl AppState {
         let backend = match settings.caption_mode {
             CaptionMode::LocalCtc => {
                 let options = provider.for_language(&language);
+                let replacer = options.replacer();
                 let loader = self.loader.clone();
                 let transcriber = tokio::task::spawn_blocking(move || loader(&options))
                     .await
                     .map_err(|e| e.to_string())?
                     .map_err(|e| e.message)?;
-                FileBackend::Local(transcriber)
+                FileBackend::Local(ReplacingTranscriber::wrap(transcriber, replacer))
             }
             CaptionMode::LlmApi => {
                 let transcriber: Arc<dyn SegmentTranscriber> =
@@ -462,6 +463,7 @@ impl AppState {
             num_threads: self.num_threads.max(1) as usize,
             initial_prompt: None,
             hotwords: Vec::new(),
+            replacements: Vec::new(),
         })
         .with_dictionaries(self.dictionaries.clone())
     }

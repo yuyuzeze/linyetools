@@ -101,7 +101,8 @@ pub fn build_user_instruction(context: &TranscribeContext) -> String {
         out.push_str(&prompt);
     }
     let mut terms: Vec<String> = Vec::new();
-    for t in context.hotwords.iter().map(|h| one_line(h)).filter(|t| !t.is_empty()) {
+    // The score suffix (`term :2.5`) only tunes local decoding; it is never part of the spelling.
+    for t in context.hotwords.iter().map(|h| one_line(kiku_core::hotwords::bare(h))).filter(|t| !t.is_empty()) {
         if !terms.contains(&t) && terms.len() < MAX_HOTWORDS {
             terms.push(t);
         }
@@ -419,13 +420,21 @@ mod tests {
         let ctx = TranscribeContext {
             language: "ja".into(),
             prompt: Some("Azure の\nスプリント会議".into()),
-            hotwords: vec!["Kubernetes".into(), " KikuCaption ".into(), "Kubernetes".into(), "".into(), "林業\nツール".into()],
+            hotwords: vec![
+                "Kubernetes".into(),
+                " KikuCaption :2.5".into(),
+                "Kubernetes".into(),
+                "".into(),
+                "林業\nツール".into(),
+            ],
+            ..Default::default()
         };
         let u = build_user_instruction(&ctx);
         assert!(u.starts_with("Transcribe this audio segment."));
         assert!(u.contains("Domain context (a hint only; never output it): Azure の スプリント会議"));
         assert!(u.contains("spell them exactly as written: Kubernetes, KikuCaption, 林業 ツール"));
         assert_eq!(u.matches("Kubernetes").count(), 1);
+        assert!(!u.contains(":2.5"));
         let plain = build_user_instruction(&TranscribeContext { language: "en".into(), ..Default::default() });
         assert_eq!(plain, "Transcribe this audio segment.");
     }
@@ -436,6 +445,7 @@ mod tests {
             language: "en".into(),
             prompt: Some("x".repeat(10_000)),
             hotwords: (0..1000).map(|i| format!("term{i}")).collect(),
+            ..Default::default()
         };
         let u = build_user_instruction(&ctx);
         assert!(u.chars().count() < 2 * MAX_HINT_CHARS + 200);

@@ -22,7 +22,7 @@ pub mod wav;
 pub use api::{ApiCaptionSession, ApiPipelineOptions, SegmentedApiPipeline};
 pub use captions::{CaptionEngine, RunningCaptions};
 pub use engines::{
-    f32_to_i16, i16_to_f32, OfflineTranscriber, SegmentTranscriber, SpeakerEmbedder, SpeechSegment, TranscribeContext,
+    f32_to_i16, i16_to_f32, OfflineTranscriber, ReplacingTranscriber, SegmentTranscriber, SpeakerEmbedder, SpeechSegment, TranscribeContext,
     VadFactory, VoiceActivityDetector,
 };
 pub use file::{transcribe_file_pcm, FileBackend, FileCaption, FileProgress};
