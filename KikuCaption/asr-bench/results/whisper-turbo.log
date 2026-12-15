@@ -1,0 +1,29 @@
+  [final  ] seg   7 clock   132.2s  decode 12.969s  'ここまで行ったのかみたいなことを元からいきますね最初の質問からまずいきますはいわ'
+  [final  ] seg  17 clock   261.0s  decode 12.903s  'ここまでが大学院なのでこの後ってどう考えてどう就職していったんですかそうなんです'
+{
+ "model": "whisper-large-v3-turbo (large-v3-turbo-q5_0, whisper.cpp server)",
+ "load_time_sec": 2.88,
+ "peak_rss_mb": 825.5,
+ "rtf_final_only": 1.0259,
+ "busy_ratio": 1.0805,
+ "final_latency_from_speech_end_sec": {
+  "mean": 37.209,
+  "p50": 39.007,
+  "p90": 45.191,
+  "max": 49.149
+ },
+ "time_to_first_caption_sec": {
+  "mean": 48.655,
+  "p50": 51.555,
+  "p90": 57.974,
+  "max": 61.861
+ },
+ "partial_display_lag_sec": {
+  "mean": 13.602,
+  "p50": 13.602,
+  "p90": 14.193,
+  "max": 14.341
+ },
+ "partials_run": 2,
+ "partials_dropped": 278
+}

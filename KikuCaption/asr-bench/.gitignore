@@ -1,0 +1,12 @@
+# Local runtimes and weights. Re-running the bench must not add these.
+.venv/
+venv/
+models/
+bin/
+*.onnx
+*.bin
+*.safetensors
+*.gguf
+*.wav
+*.mp3
+__pycache__/

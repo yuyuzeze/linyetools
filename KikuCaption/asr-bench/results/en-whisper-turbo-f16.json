@@ -1,0 +1,417 @@
+{
+ "model": "whisper-large-v3-turbo (large-v3-turbo, whisper.cpp server)",
+ "segments_file": "data/segments_en.json",
+ "info": {
+  "runtime": "whisper.cpp b5907 (release v1.9.6), whisper-bin-x64.zip -> whisper-server.exe, HTTP /inference",
+  "model_file": "ggml-large-v3-turbo.bin",
+  "model_size_mb": 1549.3,
+  "precision": "f16 weights",
+  "architecture": "attention encoder-decoder (Whisper large-v3 encoder, 4-layer decoder), 809M params",
+  "decoding": "ja, transcribe, greedy (beam 1, best-of 1), temperature 0 + default fallback (inc 0.2, entropy 2.4, logprob -1.0), no timestamps, no VAD, no prompt, no_context",
+  "threads": 4
+ },
+ "threads": 4,
+ "partials_enabled": true,
+ "partial_step_sec": 1.0,
+ "audio_duration_sec": 300.0,
+ "speech_sec": 266.852,
+ "segments": 24,
+ "load_time_sec": 3.55,
+ "rss_after_load_mb": 1648.1,
+ "peak_rss_mb": 1827.0,
+ "rtf_final_only": 0.9236,
+ "busy_ratio": 1.0597,
+ "final_decode_sec": {
+  "mean": 10.269,
+  "p50": 10.166,
+  "p90": 10.898,
+  "max": 11.32
+ },
+ "final_latency_from_speech_end_sec": {
+  "mean": 20.2,
+  "p50": 19.711,
+  "p90": 26.913,
+  "max": 29.201
+ },
+ "time_to_first_caption_sec": {
+  "mean": 28.264,
+  "p50": 28.798,
+  "p90": 36.113,
+  "max": 39.631
+ },
+ "partial_display_lag_sec": {
+  "mean": 10.677,
+  "p50": 10.795,
+  "p90": 11.284,
+  "max": 11.535
+ },
+ "partials_run": 7,
+ "partials_dropped": 248,
+ "processing_finished_at_sec": 319.59,
+ "hypothesis": "Houston, we have a podcast. Welcome to the official podcast of the NASA Johnson Space Center, episode 403, Positive Impacts. I'm Dane Turner, and I'll be your host today. On this podcast, we bring in the experts, scientists, engineers, and astronauts, all to let you know what's going on in the world of human spaceflight and more.The second member of Astronaut Group 23, also known as the Flies, is headed to the International Space Station.Chris Williams will be traveling to the ISS aboard Soyuz MS-28 to be part of Exhibition 73 and 74 alongside the crew of NASA's SpaceX Crew-11.Chris grew up in Potomac, Maryland. He graduated from Stanford University in 2005 with a bachelor's degree in physics and earned a doctorate in physics from MIT in 2012, where his research was in astrophysics and early universe cosmology. He then became a board-certified medical physicist, completing his residency training at Harvard Medical School in Boston.Before he became an astronaut, he worked as a clinical physicist and researcher in the radiation oncology department at the Brigham and Women's Hospital and Dana-Farber Cancer Institute in Boston. His research focused on developing new image guidance techniques for cancer treatments, and he was the lead physicist for the institute's MRI-guided adaptive radiation therapy department.Let's find out more about this multi-talented astronaut ahead of his first space flight.Chris, welcome to Houston. We have a podcast. Thanks for coming on the show today. Thanks very much for having me. I'm super excited to be here. I'm a big fan of the podcast, so it's a real pleasure to be on it, get a chance to be on it. That's wonderful.So let's start from the beginning. Where are you from and what was life like growing up for you?Yeah. So, uh, I was born in New York city, but, uh, grew up mostly, uh, in, uh, Potomac, Maryland. So the DC suburbs, um,And, uh, yeah, I don't, I was always, uh,I don't know where it came from, but I was always super interested in space and wanting to be an astronaut as far back as I can remember as a kid. And so...That kind of led me down the path of wanting to be a scientist. And so I, you know, I kind of always grew up interested in science, interested in, uh, in exploring and, uh, wanting to, to kind of, kind of follow that, that path.You've got multiple physics degrees, a bachelor's from Stanford and a doctorate from Massachusetts Institute of Technology.And you did research in astrophysics, radio astronomy, and cosmology. I'd love to know some more about what you were studying. Yeah, absolutely. So what I worked on for my doctorate, my PhD, was trying to study the very, very early universe.And so I can give you a really brief history of the universe in five minutes. That'd be great. We think the universe is about 13.8 billion or so years old. Our Earth has only been around for four and a half of that.But if you look at the universe today, we see a lot of structure. We see stars and galaxies with, you know, that are big, dense objects with the vacuum of space, you know, with nothing between them.But if you look back at the very early universe, and we have something called the cosmic microwave background, which kind of gives us this little baby picture of the universe at only 380,000 years old. And we see that at the time of the cosmic microwave background, the universe wassuper uniform, like to one part in 100,000, the same everywhere. 70% hydrogen, 30% helium.Over the intervening billions of years, little just areas of slightly higher density caused gravity to sort of collapse that super uniform, super...homogeneous, super, the same everywhere universe down into the stars and galaxies we see today.And one of the challenges is that as astronomers, we look at stars and galaxies to tell us what's going on in the universe. And before stars and galaxies existed, it's kind of hard to figure that out.So one of the things that we can use is, I told you the universe is 70% hydrogen. Well, hydrogen actually interacts with radio waves. It can produce or absorb radio waves. And so we can actually build a...an array of radio antennas that can look for this radio signal from hydrogen and try to look at how did this sort of collapse of the universe happen from this very, very uniform universe to this clumpy universe where we have stars and galaxies today to see how those first stars formed.So radio waves are a great way to do that. We're also trying to use things like the James Webb telescope to look back for older and older galaxies. It's all kind of different ways of getting",
+ "segments_detail": [
+  {
+   "id": 0,
+   "start": 0.678,
+   "end": 17.596,
+   "ready": 17.7,
+   "partials": [
+    {
+     "audio_upto": 1.678,
+     "done": 11.147,
+     "text": "We have a podcast."
+    },
+    {
+     "audio_upto": 10.678,
+     "done": 20.965,
+     "text": "Thank you."
+    }
+   ],
+   "final": {
+    "text": "Houston, we have a podcast. Welcome to the official podcast of the NASA Johnson Space Center, episode 403, Positive Impacts. I'm Dane Turner, and I'll be your host today. On this podcast, we bring in the experts, scientists, engineers, and astronauts, all to let you know what's going on in the world of human spaceflight and more.",
+    "done": 31.394,
+    "decode": 10.4291,
+    "latency_from_speech_end": 13.798
+   }
+  },
+  {
+   "id": 1,
+   "start": 17.958,
+   "end": 23.596,
+   "ready": 24.1,
+   "partials": [],
+   "final": {
+    "text": "The second member of Astronaut Group 23, also known as the Flies, is headed to the International Space Station.",
+    "done": 41.071,
+    "decode": 9.6771,
+    "latency_from_speech_end": 17.475
+   }
+  },
+  {
+   "id": 2,
+   "start": 24.262,
+   "end": 33.772,
+   "ready": 34.3,
+   "partials": [],
+   "final": {
+    "text": "Chris Williams will be traveling to the ISS aboard Soyuz MS-28 to be part of Exhibition 73 and 74 alongside the crew of NASA's SpaceX Crew-11.",
+    "done": 51.128,
+    "decode": 10.0576,
+    "latency_from_speech_end": 17.356
+   }
+  },
+  {
+   "id": 3,
+   "start": 34.278,
+   "end": 52.988,
+   "ready": 53.1,
+   "partials": [
+    {
+     "audio_upto": 50.278,
+     "done": 61.073,
+     "text": "Chris grew up in Potomac, Maryland. He graduated from Stanford University in 2005 with a bachelor's degree in physics and earned a doctorate in physics from MIT in 2012, where his research was in astrophysics and early universe cosmology. He then became a board-certified medical physicist, completing his"
+    }
+   ],
+   "final": {
+    "text": "Chris grew up in Potomac, Maryland. He graduated from Stanford University in 2005 with a bachelor's degree in physics and earned a doctorate in physics from MIT in 2012, where his research was in astrophysics and early universe cosmology. He then became a board-certified medical physicist, completing his residency training at Harvard Medical School in Boston.",
+    "done": 71.251,
+    "decode": 10.1775,
+    "latency_from_speech_end": 18.263
+   }
+  },
+  {
+   "id": 4,
+   "start": 53.286,
+   "end": 71.996,
+   "ready": 72.1,
+   "partials": [
+    {
+     "audio_upto": 70.286,
+     "done": 81.403,
+     "text": "Before he became an astronaut, he worked as a clinical physicist and researcher in the radiation oncology department at the Brigham and Women's Hospital and Dana-Farber Cancer Institute in Boston. His research focused on developing new image guidance techniques for cancer treatments, and he was the lead physicist for the Institute's MRI-guided"
+    }
+   ],
+   "final": {
+    "text": "Before he became an astronaut, he worked as a clinical physicist and researcher in the radiation oncology department at the Brigham and Women's Hospital and Dana-Farber Cancer Institute in Boston. His research focused on developing new image guidance techniques for cancer treatments, and he was the lead physicist for the institute's MRI-guided adaptive radiation therapy department.",
+    "done": 91.669,
+    "decode": 10.2661,
+    "latency_from_speech_end": 19.673
+   }
+  },
+  {
+   "id": 5,
+   "start": 72.262,
+   "end": 76.684,
+   "ready": 77.2,
+   "partials": [],
+   "final": {
+    "text": "Let's find out more about this multi-talented astronaut ahead of his first space flight.",
+    "done": 101.757,
+    "decode": 10.0873,
+    "latency_from_speech_end": 25.073
+   }
+  },
+  {
+   "id": 6,
+   "start": 96.678,
+   "end": 108.684,
+   "ready": 109.2,
+   "partials": [
+    {
+     "audio_upto": 101.678,
+     "done": 113.213,
+     "text": "Chris, welcome to Houston. We have a podcast. Thanks for coming on the show today. Thanks very much for having me. I'm super excited."
+    }
+   ],
+   "final": {
+    "text": "Chris, welcome to Houston. We have a podcast. Thanks for coming on the show today. Thanks very much for having me. I'm super excited to be here. I'm a big fan of the podcast, so it's a real pleasure to be on it, get a chance to be on it. That's wonderful.",
+    "done": 124.515,
+    "decode": 11.3013,
+    "latency_from_speech_end": 15.831
+   }
+  },
+  {
+   "id": 7,
+   "start": 109.158,
+   "end": 113.196,
+   "ready": 113.7,
+   "partials": [],
+   "final": {
+    "text": "So let's start from the beginning. Where are you from and what was life like growing up for you?",
+    "done": 134.554,
+    "decode": 10.0388,
+    "latency_from_speech_end": 21.358
+   }
+  },
+  {
+   "id": 8,
+   "start": 113.67,
+   "end": 122.284,
+   "ready": 122.8,
+   "partials": [],
+   "final": {
+    "text": "Yeah. So, uh, I was born in New York city, but, uh, grew up mostly, uh, in, uh, Potomac, Maryland. So the DC suburbs, um,",
+    "done": 145.003,
+    "decode": 10.4491,
+    "latency_from_speech_end": 22.719
+   }
+  },
+  {
+   "id": 9,
+   "start": 122.886,
+   "end": 126.092,
+   "ready": 126.6,
+   "partials": [],
+   "final": {
+    "text": "And, uh, yeah, I don't, I was always, uh,",
+    "done": 154.894,
+    "decode": 9.8912,
+    "latency_from_speech_end": 28.802
+   }
+  },
+  {
+   "id": 10,
+   "start": 126.566,
+   "end": 136.076,
+   "ready": 136.6,
+   "partials": [],
+   "final": {
+    "text": "I don't know where it came from, but I was always super interested in space and wanting to be an astronaut as far back as I can remember as a kid. And so...",
+    "done": 165.277,
+    "decode": 10.3834,
+    "latency_from_speech_end": 29.201
+   }
+  },
+  {
+   "id": 11,
+   "start": 136.966,
+   "end": 150.796,
+   "ready": 151.3,
+   "partials": [],
+   "final": {
+    "text": "That kind of led me down the path of wanting to be a scientist. And so I, you know, I kind of always grew up interested in science, interested in, uh, in exploring and, uh, wanting to, to kind of, kind of follow that, that path.",
+    "done": 176.597,
+    "decode": 11.3202,
+    "latency_from_speech_end": 25.801
+   }
+  },
+  {
+   "id": 12,
+   "start": 153.062,
+   "end": 159.372,
+   "ready": 159.9,
+   "partials": [],
+   "final": {
+    "text": "You've got multiple physics degrees, a bachelor's from Stanford and a doctorate from Massachusetts Institute of Technology.",
+    "done": 186.761,
+    "decode": 10.1632,
+    "latency_from_speech_end": 27.389
+   }
+  },
+  {
+   "id": 13,
+   "start": 159.782,
+   "end": 177.18,
+   "ready": 177.3,
+   "partials": [],
+   "final": {
+    "text": "And you did research in astrophysics, radio astronomy, and cosmology. I'd love to know some more about what you were studying. Yeah, absolutely. So what I worked on for my doctorate, my PhD, was trying to study the very, very early universe.",
+    "done": 196.929,
+    "decode": 10.1686,
+    "latency_from_speech_end": 19.749
+   }
+  },
+  {
+   "id": 14,
+   "start": 177.286,
+   "end": 192.284,
+   "ready": 192.4,
+   "partials": [],
+   "final": {
+    "text": "And so I can give you a really brief history of the universe in five minutes. That'd be great. We think the universe is about 13.8 billion or so years old. Our Earth has only been around for four and a half of that.",
+    "done": 207.173,
+    "decode": 10.2438,
+    "latency_from_speech_end": 14.889
+   }
+  },
+  {
+   "id": 15,
+   "start": 192.358,
+   "end": 204.588,
+   "ready": 205.1,
+   "partials": [],
+   "final": {
+    "text": "But if you look at the universe today, we see a lot of structure. We see stars and galaxies with, you know, that are big, dense objects with the vacuum of space, you know, with nothing between them.",
+    "done": 218.077,
+    "decode": 10.9043,
+    "latency_from_speech_end": 13.489
+   }
+  },
+  {
+   "id": 16,
+   "start": 205.574,
+   "end": 220.796,
+   "ready": 220.9,
+   "partials": [
+    {
+     "audio_upto": 217.574,
+     "done": 228.257,
+     "text": "But if you look back at the very early universe, and we have something called the cosmic microwave background, which kind of gives us this little baby picture of the universe at only 380,000 years old, and we see that"
+    }
+   ],
+   "final": {
+    "text": "But if you look back at the very early universe, and we have something called the cosmic microwave background, which kind of gives us this little baby picture of the universe at only 380,000 years old. And we see that at the time of the cosmic microwave background, the universe was",
+    "done": 239.139,
+    "decode": 10.8827,
+    "latency_from_speech_end": 18.343
+   }
+  },
+  {
+   "id": 17,
+   "start": 220.87,
+   "end": 228.588,
+   "ready": 229.1,
+   "partials": [],
+   "final": {
+    "text": "super uniform, like to one part in 100,000, the same everywhere. 70% hydrogen, 30% helium.",
+    "done": 249.254,
+    "decode": 10.1147,
+    "latency_from_speech_end": 20.666
+   }
+  },
+  {
+   "id": 18,
+   "start": 229.478,
+   "end": 241.196,
+   "ready": 241.7,
+   "partials": [],
+   "final": {
+    "text": "Over the intervening billions of years, little just areas of slightly higher density caused gravity to sort of collapse that super uniform, super...",
+    "done": 259.225,
+    "decode": 9.9708,
+    "latency_from_speech_end": 18.029
+   }
+  },
+  {
+   "id": 19,
+   "start": 241.67,
+   "end": 246.476,
+   "ready": 247.0,
+   "partials": [],
+   "final": {
+    "text": "homogeneous, super, the same everywhere universe down into the stars and galaxies we see today.",
+    "done": 268.948,
+    "decode": 9.7229,
+    "latency_from_speech_end": 22.472
+   }
+  },
+  {
+   "id": 20,
+   "start": 247.174,
+   "end": 258.38,
+   "ready": 258.9,
+   "partials": [],
+   "final": {
+    "text": "And one of the challenges is that as astronomers, we look at stars and galaxies to tell us what's going on in the universe. And before stars and galaxies existed, it's kind of hard to figure that out.",
+    "done": 278.816,
+    "decode": 9.8683,
+    "latency_from_speech_end": 20.436
+   }
+  },
+  {
+   "id": 21,
+   "start": 259.078,
+   "end": 274.172,
+   "ready": 274.3,
+   "partials": [],
+   "final": {
+    "text": "So one of the things that we can use is, I told you the universe is 70% hydrogen. Well, hydrogen actually interacts with radio waves. It can produce or absorb radio waves. And so we can actually build a...",
+    "done": 288.698,
+    "decode": 9.8824,
+    "latency_from_speech_end": 14.526
+   }
+  },
+  {
+   "id": 22,
+   "start": 274.278,
+   "end": 289.692,
+   "ready": 289.8,
+   "partials": [
+    {
+     "audio_upto": 288.278,
+     "done": 299.133,
+     "text": "an array of radio antennas that can look for this radio signal from hydrogen and try to look at how did this sort of collapse of the universe happen from this very, very uniform universe to this clumpy universe where we have stars and galaxies today. It's the"
+    }
+   ],
+   "final": {
+    "text": "an array of radio antennas that can look for this radio signal from hydrogen and try to look at how did this sort of collapse of the universe happen from this very, very uniform universe to this clumpy universe where we have stars and galaxies today to see how those first stars formed.",
+    "done": 309.557,
+    "decode": 10.424,
+    "latency_from_speech_end": 19.865
+   }
+  },
+  {
+   "id": 23,
+   "start": 290.374,
+   "end": 300.0,
+   "ready": 300.0,
+   "partials": [],
+   "final": {
+    "text": "So radio waves are a great way to do that. We're also trying to use things like the James Webb telescope to look back for older and older galaxies. It's all kind of different ways of getting",
+    "done": 319.587,
+    "decode": 10.0305,
+    "latency_from_speech_end": 19.587
+   }
+  }
+ ],
+ "score": {
+  "wer": 0.034,
+  "sub": 2,
+  "del": 23,
+  "ins": 4,
+  "ref_words": 854,
+  "hyp_words": 835,
+  "cer": 0.0307,
+  "reference": "fixed"
+ }
+}

@@ -1,0 +1,30 @@
+  [final  ] seg   7 clock   105.1s  decode 10.729s  'ここまで行ったったのかみたいなことを元からいきますね最初の質問からまずいきますは'
+  [final  ] seg  15 clock   207.5s  decode 10.177s  'そうですね だけど自分まだその知識もなかったんでもうバージョン1バージョン2みた'
+  [partial] seg  22 clock   310.5s  decode 10.604s  'ドメスティックな海外に行くなんてことはほぼないみたいな感じだったというところです'
+{
+ "model": "whisper-large-v3-turbo (large-v3-turbo, whisper.cpp server)",
+ "load_time_sec": 3.59,
+ "peak_rss_mb": 1825.8,
+ "rtf_final_only": 0.8212,
+ "busy_ratio": 1.0651,
+ "final_latency_from_speech_end_sec": {
+  "mean": 18.526,
+  "p50": 18.379,
+  "p90": 25.57,
+  "max": 28.592
+ },
+ "time_to_first_caption_sec": {
+  "mean": 27.595,
+  "p50": 26.784,
+  "p90": 35.495,
+  "max": 39.086
+ },
+ "partial_display_lag_sec": {
+  "mean": 10.653,
+  "p50": 10.709,
+  "p90": 11.488,
+  "max": 11.846
+ },
+ "partials_run": 8,
+ "partials_dropped": 272
+}

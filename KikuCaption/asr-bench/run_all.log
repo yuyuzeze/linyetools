@@ -1,0 +1,28 @@
+=== reazonspeech-k2  18:00:04
+ "partials_run": 280,
+=== reazonspeech-k2-fp32  18:01:07
+ "partials_run": 280,
+=== parakeet  18:02:27
+ "partials_run": 230,
+=== parakeet-ctc  18:06:49
+ "partials_run": 280,
+=== kotoba-whisper  18:08:55
+ "partials_run": 2,
+=== kotoba-whisper-f16  18:14:41
+ "partials_run": 8,
+=== whisper-turbo  18:20:14
+ "partials_run": 2,
+=== whisper-turbo-f16  18:25:56
+ "partials_run": 8,
+=== qwen3-asr  18:31:31
+ "partials_run": 21,
+=== scoring 18:36:56
+kotoba-whisper-v2.0 (whisper.cpp ggml): CER 22.45% (S84 D322 I58, ref 2067 chars, fixed)  CER-kana 20.37%
+kotoba-whisper-v2.0 (whisper.cpp ggml): CER 23.46% (S76 D348 I61, ref 2067 chars, fixed)  CER-kana 21.87%
+parakeet-tdt_ctc-0.6b-ja CTC (sherpa-onnx int8): CER 15.87% (S88 D187 I53, ref 2067 chars, fixed)  CER-kana 13.25%
+parakeet-tdt_ctc-0.6b-ja TDT (onnx-asr int8): CER 20.13% (S108 D243 I65, ref 2067 chars, fixed)  CER-kana 16.34%
+Qwen3-ASR-0.6B (qwen-asr transformers backend, CPU bfloat16): CER 15.29% (S96 D61 I159, ref 2067 chars, fixed)  CER-kana 12.44%
+reazonspeech-k2-v2 (sherpa-onnx fp32): CER 27.58% (S71 D459 I40, ref 2067 chars, fixed)  CER-kana 25.45%
+reazonspeech-k2-v2 (sherpa-onnx int8): CER 31.59% (S70 D558 I25, ref 2067 chars, fixed)  CER-kana 28.94%
+whisper-large-v3-turbo (large-v3-turbo, whisper.cpp server): CER 13.64% (S43 D217 I22, ref 2067 chars, fixed)  CER-kana 12.64%
+whisper-large-v3-turbo (large-v3-turbo-q5_0, whisper.cpp server): CER 14.90% (S48 D235 I25, ref 2067 chars, fixed)  CER-kana 13.78%

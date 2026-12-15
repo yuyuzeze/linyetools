@@ -1,0 +1,29 @@
+  [final  ] seg   7 clock   128.0s  decode 14.667s  'そうですね。学生時代からいきますね。はい分かりました。学生時代からいきましょう今'
+  [final  ] seg  17 clock   253.8s  decode 12.927s  'この後ってどう考えてどう就職してったんですか?そうなんですよね自分はおそらく今の'
+{
+ "model": "kotoba-whisper-v2.0 (whisper.cpp ggml)",
+ "load_time_sec": 14.61,
+ "peak_rss_mb": 746.8,
+ "rtf_final_only": 1.0096,
+ "busy_ratio": 1.0585,
+ "final_latency_from_speech_end_sec": {
+  "mean": 31.427,
+  "p50": 34.238,
+  "p90": 40.316,
+  "max": 44.86
+ },
+ "time_to_first_caption_sec": {
+  "mean": 42.972,
+  "p50": 46.234,
+  "p90": 52.643,
+  "max": 56.892
+ },
+ "partial_display_lag_sec": {
+  "mean": 12.337,
+  "p50": 12.337,
+  "p90": 12.435,
+  "max": 12.459
+ },
+ "partials_run": 2,
+ "partials_dropped": 278
+}

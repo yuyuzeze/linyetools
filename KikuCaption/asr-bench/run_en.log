@@ -1,0 +1,9 @@
+=== parakeet-v2  20:15:15
+=== parakeet-v3  20:17:12
+=== qwen3-asr  20:18:45
+=== whisper-turbo-f16  20:23:59
+=== scoring 20:29:33
+parakeet-tdt-0.6b-v2 (sherpa-onnx int8): WER 4.92% (S2 D35 I5, ref 854 words, fixed)  CER 4.05%
+parakeet-tdt-0.6b-v3 (sherpa-onnx int8): WER 4.22% (S7 D15 I14, ref 854 words, fixed)  CER 3.24%
+Qwen3-ASR-0.6B (qwen-asr transformers backend, CPU bfloat16): WER 3.04% (S3 D13 I10, ref 854 words, fixed)  CER 2.76%
+whisper-large-v3-turbo (large-v3-turbo, whisper.cpp server): WER 3.40% (S2 D23 I4, ref 854 words, fixed)  CER 3.07%

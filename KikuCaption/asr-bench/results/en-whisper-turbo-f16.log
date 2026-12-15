@@ -1,0 +1,30 @@
+  [final  ] seg   5 clock   101.8s  decode 10.087s  "Let's find out more about this multi-tal"
+  [final  ] seg  14 clock   207.2s  decode 10.244s  'And so I can give you a really brief his'
+  [final  ] seg  22 clock   309.6s  decode 10.424s  'an array of radio antennas that can look'
+{
+ "model": "whisper-large-v3-turbo (large-v3-turbo, whisper.cpp server)",
+ "load_time_sec": 3.55,
+ "peak_rss_mb": 1827.0,
+ "rtf_final_only": 0.9236,
+ "busy_ratio": 1.0597,
+ "final_latency_from_speech_end_sec": {
+  "mean": 20.2,
+  "p50": 19.711,
+  "p90": 26.913,
+  "max": 29.201
+ },
+ "time_to_first_caption_sec": {
+  "mean": 28.264,
+  "p50": 28.798,
+  "p90": 36.113,
+  "max": 39.631
+ },
+ "partial_display_lag_sec": {
+  "mean": 10.677,
+  "p50": 10.795,
+  "p90": 11.284,
+  "max": 11.535
+ },
+ "partials_run": 7,
+ "partials_dropped": 248
+}

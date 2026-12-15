@@ -1,0 +1,57 @@
+  [partial] seg   0 clock    10.6s  decode  0.233s  '今日は今井さんをゲストにお呼びして収録していきます'
+  [partial] seg   2 clock    20.6s  decode  0.128s  '現在サンフランシスコに住んでおります'
+  [partial] seg   3 clock    30.2s  decode  0.172s  'NOXというプロダクトの共同創業者兼CTOをやっております'
+  [partial] seg   4 clock    39.7s  decode  0.166s  '買収されて現在はDNA社員でも一応あります'
+  [partial] seg   5 clock    48.9s  decode  0.067s  'ウィなので'
+  [partial] seg   5 clock    59.1s  decode  0.242s  'かつ多分これからこのファブレーって結構学生とかも聴いて下さったりとか若いエンジニ'
+  [partial] seg   6 clock    69.0s  decode  0.128s  '結論だけ先に言っておきますがさっきおっしゃったとおりDNAの社員になってるってこ'
+  [final  ] seg   6 clock    78.5s  decode  0.310s  '結論だけ先に言ってさっきおっしゃったとおりDNAの社員になってるということなんで'
+  [partial] seg   7 clock    88.5s  decode  0.224s  '学生時代からいきましょう今井さんって会社員に入られる前って学部'
+  [partial] seg   9 clock    98.2s  decode  0.082s  '粘菌っていう菌がいるんですけど'
+  [partial] seg   9 clock   108.4s  decode  0.251s  '粘菌っていう菌がいるんですけどそれのネットワーク構築がどうなされてるのかみたいな'
+  [partial] seg  10 clock   118.4s  decode  0.088s  '今だとロボット'
+  [partial] seg  10 clock   128.6s  decode  0.332s  'だから今だとロボット分野ですごいホットだと思うんですけどテレオペレーション人間の'
+  [partial] seg  11 clock   137.7s  decode  0.244s  'そうVRを使ってやるっていうようなことをやってそこが自分のプログラミングの原点と'
+  [partial] seg  12 clock   148.1s  decode  0.199s  'ここはもうここで一つの礎を築いたというか当日'
+  [partial] seg  13 clock   158.5s  decode  0.172s  '文的なもので言うと映像'
+  [partial] seg  13 clock   168.7s  decode  0.381s  '的なもので言うと映像を画角変換するとかそういうところが結構あったのでプログラミン'
+  [partial] seg  14 clock   177.6s  decode  0.118s  'コードを書いてそれを実際のコードに起こすみたいなことをやってました'
+  [partial] seg  15 clock   187.4s  decode  0.144s  'そうですね自分まだその知識もなかったんでもうバージョン一バージョン二みたいな'
+  [final  ] seg  15 clock   196.9s  decode  0.309s  'そうですね自分まだその知識もなかったんでもう何かちょっと余談ですけど僕も大学院の'
+  [partial] seg  16 clock   208.9s  decode  0.208s  'モニターにこれV四ですとかマックアドレスツッコむとかマジでそういうことやってたの'
+  [partial] seg  16 clock   219.1s  decode  0.397s  'ポインターにこれV四ですとかマックアドレスツコムとかマジでそういうこんに忘れちゃ'
+  [partial] seg  17 clock   228.2s  decode  0.175s  '高校までが大学院なのでこのあとってどう考えてどうなんですよね自分は恐らく今のキャ'
+  [partial] seg  18 clock   238.2s  decode  0.135s  '起業も興味なかったしスタートアップも興味ないし本当に大企業に'
+  [partial] seg  18 clock   248.4s  decode  0.275s  '起業も興味なかったしスタートアップも興味ないし本当に大企業に就職しようみたいな気'
+  [partial] seg  20 clock   258.4s  decode  0.144s  '採用をやめますとか採用めちゃくちゃ減らしますって感じで自分がだから'
+  [partial] seg  20 clock   268.6s  decode  0.266s  '採用をやめますとか採用めちゃくちゃ減らしますって感じで自分がだからほんとに就職活'
+  [partial] seg  21 clock   278.0s  decode  0.171s  '必死に就活してだけど何となく海外に憧れは当時あったのでもしかしたら海外で働けるか'
+  [partial] seg  22 clock   288.0s  decode  0.087s  'アドメスティックな海外に行くなんてことはほぼないみたいな'
+  [partial] seg  22 clock   298.1s  decode  0.257s  'ドメスティックな海外に行くなんてことはほぼないみたいな感じだったというところです'
+{
+ "model": "reazonspeech-k2-v2 (sherpa-onnx int8)",
+ "load_time_sec": 1.88,
+ "peak_rss_mb": 555.3,
+ "rtf_final_only": 0.0222,
+ "busy_ratio": 0.1963,
+ "final_latency_from_speech_end_sec": {
+  "mean": 0.567,
+  "p50": 0.532,
+  "p90": 0.726,
+  "max": 0.98
+ },
+ "time_to_first_caption_sec": {
+  "mean": 1.072,
+  "p50": 1.07,
+  "p90": 1.089,
+  "max": 1.113
+ },
+ "partial_display_lag_sec": {
+  "mean": 0.187,
+  "p50": 0.173,
+  "p90": 0.291,
+  "max": 0.426
+ },
+ "partials_run": 280,
+ "partials_dropped": 0
+}

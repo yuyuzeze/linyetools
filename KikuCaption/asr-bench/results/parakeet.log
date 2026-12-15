@@ -1,0 +1,52 @@
+  [partial] seg   0 clock    12.0s  decode  1.354s  '今日は今井さんをゲストにお呼びして収録していきたいと思います。'
+  [partial] seg   2 clock    24.1s  decode  0.637s  '現在サンフランシスコに住んでおりましてaiを使った採用プラットフォームの。'
+  [final  ] seg   3 clock    34.1s  decode  1.008s  'nocというプロダクトの共同創業者兼ctoをやっております、最近、自分の会社がd'
+  [partial] seg   4 clock    43.9s  decode  1.271s  '買収されて、現在はdna社員でも一応あります。これがですね、今井さんの経歴、めち'
+  [partial] seg   5 clock    55.8s  decode  0.904s  'かつ、多分、これからこのカブールさんって結構学生とかも来てくださったりとか若いエ'
+  [partial] seg   6 clock    67.4s  decode  0.537s  '結論だけ先に言っておきますがさっきおっしゃったとおりでdnaの社員になっていると'
+  [final  ] seg   6 clock    80.9s  decode  1.856s  '結論だけ先に言っておきますがさっきおっしゃったとおりでdnaの社員になってるとい'
+  [partial] seg   7 clock    91.0s  decode  1.324s  'ここまで至ったのかみたいなことをもとからいきますね、最初の質問から学生時代からい'
+  [partial] seg   9 clock   101.9s  decode  0.687s  'っていう菌がいるんですけどそれのネットワーク構築がどうなんですか。'
+  [partial] seg   9 clock   117.1s  decode  2.509s  '粘菌っていう菌がいるんですけどそれのネットワーク構築がどうなされているのかみたい'
+  [partial] seg  10 clock   129.6s  decode  1.454s  '今だとロボット分野ですごいホットだと思うんですけどテレオペレーション人間のテレオ'
+  [partial] seg  11 clock   140.8s  decode  1.221s  'vrを使ってやるっていうようなことをやってましたね、そこが自分のプログラミングの'
+  [partial] seg  12 clock   152.4s  decode  1.221s  'ここはもう、ここで一つの礎を築いたというか、当時、そうし、プラスプラス使って、な'
+  [partial] seg  13 clock   163.2s  decode  0.855s  '的なものでいうと映像を画角変換するとかそういうところが結構あって。'
+  [partial] seg  14 clock   177.0s  decode  0.544s  '行動を書いてそれを実際の行動に起こすみたいな。'
+  [partial] seg  15 clock   186.9s  decode  0.638s  'そうですね、だから自分、まだその知識もなかったんで、もうバージョン1。'
+  [partial] seg  16 clock   199.9s  decode  0.202s  'ダニこれブヨンです。'
+  [partial] seg  16 clock   211.6s  decode  1.421s  'ニコルv4ですとかで突っ込むとか、まじでそういうことやってたので、なんかすごい懐'
+  [partial] seg  17 clock   225.8s  decode  0.779s  'ここまでが大学なのでこのあとってどう考えてどう就職していったんですか?'
+  [partial] seg  18 clock   238.7s  decode  0.601s  '起業も興味なかったしスタートアップも興味ないし本当に大企業に。'
+  [final  ] seg  18 clock   252.2s  decode  1.901s  '起業も興味なかったしスタートアップも興味ないし本当に大企業に就職しようみたいな気'
+  [partial] seg  20 clock   262.3s  decode  1.036s  'やめますとか、採用をめちゃくちゃ減らしますって感じで、自分がだから、本当に就職活'
+  [partial] seg  21 clock   274.5s  decode  0.639s  '必死に就活してだけど、なんとなく海外に憧れは当時あったので。'
+  [partial] seg  22 clock   286.9s  decode  0.172s  'メスティックな。'
+  [partial] seg  22 clock   297.6s  decode  1.345s  'ドメスティックな海外に行くなんてことはほぼないみたいな感じだったというところです'
+{
+ "model": "parakeet-tdt_ctc-0.6b-ja TDT (onnx-asr int8)",
+ "load_time_sec": 2.69,
+ "peak_rss_mb": 1032.8,
+ "rtf_final_only": 0.1273,
+ "busy_ratio": 0.8572,
+ "final_latency_from_speech_end_sec": {
+  "mean": 2.605,
+  "p50": 2.786,
+  "p90": 3.602,
+  "max": 4.609
+ },
+ "time_to_first_caption_sec": {
+  "mean": 2.506,
+  "p50": 2.708,
+  "p90": 3.864,
+  "max": 4.909
+ },
+ "partial_display_lag_sec": {
+  "mean": 1.141,
+  "p50": 0.965,
+  "p90": 2.206,
+  "max": 2.886
+ },
+ "partials_run": 230,
+ "partials_dropped": 50
+}

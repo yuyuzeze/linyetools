@@ -1,0 +1,30 @@
+  [partial] seg   7 clock   103.0s  decode  9.806s  'そうですね。学生時代からいきましょう。今井さんって会社員に入られる前に行っていま'
+  [partial] seg  15 clock   201.5s  decode  9.688s  'そうですねだけど自分まだその知識もなかったんでもうバージョン1バージョン2みたい'
+  [final  ] seg  21 clock   300.6s  decode  9.985s  'だけどなんとなく海外の憧れは当時あったのでもしかした海外で働けるかなみたいな感じ'
+{
+ "model": "kotoba-whisper-v2.0 (whisper.cpp ggml)",
+ "load_time_sec": 12.43,
+ "peak_rss_mb": 1700.4,
+ "rtf_final_only": 0.7948,
+ "busy_ratio": 1.0298,
+ "final_latency_from_speech_end_sec": {
+  "mean": 17.449,
+  "p50": 16.422,
+  "p90": 26.578,
+  "max": 30.563
+ },
+ "time_to_first_caption_sec": {
+  "mean": 26.587,
+  "p50": 26.178,
+  "p90": 36.524,
+  "max": 40.349
+ },
+ "partial_display_lag_sec": {
+  "mean": 10.246,
+  "p50": 10.13,
+  "p90": 10.748,
+  "max": 10.798
+ },
+ "partials_run": 8,
+ "partials_dropped": 272
+}

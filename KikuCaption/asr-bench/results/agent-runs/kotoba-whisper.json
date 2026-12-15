@@ -1,0 +1,102 @@
+{
+ "model": "kotoba-whisper-v2.0 (whisper.cpp ggml)",
+ "info": {
+  "runtime": "whisper.cpp 1.9.6 prebuilt release b5907 (whisper-bin-x64.zip), whisper-server.exe",
+  "model": "kotoba-tech/kotoba-whisper-v2.0 (ggml: kotoba-tech/kotoba-whisper-v2.0-ggml)",
+  "model_files": [
+   "ggml-kotoba-whisper-v2.0-q5_0.bin"
+  ],
+  "model_size_bytes": 537819875,
+  "precision": "q5_0",
+  "architecture": "attention encoder-decoder (distil-Whisper: large-v3 encoder, 2-layer decoder), 756M params",
+  "decoding": "lang=ja, transcribe, greedy (beam 1, best_of 1), temperature 0 + default fallback inc 0.2, no timestamps, no prompt, no context, no VAD",
+  "threads": 4,
+  "server_cmd": "-m kotoba-whisper/models/ggml-kotoba-whisper-v2.0-q5_0.bin -t 4 -p 1 -l ja -bs 1 -bo 1 -nt --host 127.0.0.1 --port 56817"
+ },
+ "threads": 4,
+ "partials_enabled": true,
+ "partial_step_sec": 1.0,
+ "audio_duration_sec": 24.1,
+ "speech_sec": 22.05,
+ "segments": 3,
+ "load_time_sec": 25.49,
+ "rss_after_load_mb": 706.7,
+ "peak_rss_mb": 763.4,
+ "rtf_final_only": 3.3077,
+ "busy_ratio": 3.9003,
+ "final_decode_sec": {
+  "mean": 24.312,
+  "p50": 24.644,
+  "p90": 24.86,
+  "max": 24.913
+ },
+ "final_latency_from_speech_end_sec": {
+  "mean": 52.433,
+  "p50": 53.98,
+  "p90": 68.202,
+  "max": 71.758
+ },
+ "time_to_first_caption_sec": {
+  "mean": 51.478,
+  "p50": 55.49,
+  "p90": 72.605,
+  "max": 76.884
+ },
+ "partial_display_lag_sec": {
+  "mean": 21.061,
+  "p50": 21.061,
+  "p90": 21.061,
+  "max": 21.061
+ },
+ "partials_run": 1,
+ "partials_dropped": 20,
+ "processing_finished_at_sec": 95.35,
+ "hypothesis": "今日はですね今井さんをゲストにお呼びして収録していきたいと思います今井さんよろしくお願いしますよろしくお願いしますよろしくお願いしますということで今日はですねちょっとキャリアっぽい話をするんですけど一応最初に簡単に自己紹介をするんですけど一応最初に簡単に自己紹介をライトにお願いできればと思いますけどいかがでしょうか今井智明と申します現在サンフランシスコに住んでおりましてAIを使った採用プラットフォームの",
+ "segments_detail": [
+  {
+   "id": 0,
+   "start": 0.358,
+   "end": 15.772,
+   "ready": 15.9,
+   "partials": [
+    {
+     "audio_upto": 1.358,
+     "done": 22.419,
+     "text": "ファボリーFの"
+    }
+   ],
+   "final": {
+    "text": "今日はですね今井さんをゲストにお呼びして収録していきたいと思います今井さんよろしくお願いしますよろしくお願いしますよろしくお願いしますということで今日はですねちょっとキャリアっぽい話をするんですけど一応最初に簡単に自己紹介をするんですけど一応最初に簡単に自己紹介をライトにお願いできればと思いますけどいかがでしょうか",
+    "done": 47.332,
+    "decode": 24.9133,
+    "latency_from_speech_end": 31.56
+   }
+  },
+  {
+   "id": 1,
+   "start": 16.486,
+   "end": 17.996,
+   "ready": 18.5,
+   "partials": [],
+   "final": {
+    "text": "今井智明と申します",
+    "done": 71.976,
+    "decode": 24.6444,
+    "latency_from_speech_end": 53.98
+   }
+  },
+  {
+   "id": 2,
+   "start": 18.47,
+   "end": 23.596,
+   "ready": 24.1,
+   "partials": [],
+   "final": {
+    "text": "現在サンフランシスコに住んでおりましてAIを使った採用プラットフォームの",
+    "done": 95.354,
+    "decode": 23.3776,
+    "latency_from_speech_end": 71.758
+   }
+  }
+ ]
+}
