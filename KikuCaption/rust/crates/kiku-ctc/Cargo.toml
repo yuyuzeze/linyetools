@@ -1,0 +1,21 @@
+[package]
+name = "kiku-ctc"
+description = "NeMo CTC recognition through ONNX Runtime (ort, loaded at run time) with hotword biasing: sherpa-matching fbank, prefix beam search and an Aho-Corasick context graph."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+kiku-speech = { path = "../kiku-speech" }
+thiserror.workspace = true
+tracing.workspace = true
+realfft = "3"
+# load-dynamic: nothing is linked at build time (the official ORT binaries are MSVC; the app is
+# built with the GNU toolchain). We open the onnxruntime library sherpa-onnx already ships.
+# api-24: the API level must not exceed the shipped onnxruntime (1.28.2). rc releases break APIs,
+# so the version is pinned exactly.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-24"] }
+
+[dev-dependencies]
+kiku-sherpa = { path = "../kiku-sherpa" }

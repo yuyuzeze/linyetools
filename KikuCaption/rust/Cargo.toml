@@ -9,6 +9,7 @@ members = [
   "crates/kiku-recording",
   "crates/kiku-speech",
   "crates/kiku-sherpa",
+  "crates/kiku-ctc",
   "crates/kiku-cli",
   "crates/kiku-components",
   "crates/kiku-app",
