@@ -1,11 +1,18 @@
-//! API caption mode: transcribes one VAD speech segment per OpenAI-compatible Chat Completions
-//! request, sending the audio as an `input_audio` content part (base64 WAV, 16 kHz mono s16).
+//! API caption mode: transcribes one VAD speech segment (16 kHz mono s16 WAV) per request, in one
+//! of four protocols ([`AsrProtocol`]):
 //!
-//! Endpoint, model, auth and key are separate from translation: the transcriber gets its own
-//! [`SharedSettings`] and [`KeySource`]. The audio and the transcript are never logged; failures map
-//! to de-identified codes (see [`error_code`]).
+//! * `chat-audio`: Chat Completions with a transcription prompt and an `input_audio` part;
+//! * `qwen-asr`: Chat Completions in the Qwen3-ASR shape (audio data URL, dictionary as the system
+//!   context, `asr_options.language`);
+//! * `openai-transcriptions`: multipart `POST /audio/transcriptions` (`prompt` = vocabulary);
+//! * `deepseek-asr`: multipart `POST /v1/tools/asr` with only the file (no model, no prompt).
+//!
+//! The transcriber gets the speech-recognition feature's own [`SharedSettings`] and [`KeySource`].
+//! The audio and the transcript are never logged; failures map to de-identified codes
+//! (see [`error_code`]).
 
-use crate::chat::{with_retries, ApiError, ChatClient, ChatRequest, ContentPart, KeySource, SharedSettings, UserContent};
+use crate::chat::{with_retries, ApiError, AsrProtocol, ChatClient, ChatDialect, ChatRequest, ContentPart, KeySource, SharedSettings, UserContent};
+use crate::multipart::Multipart;
 use crate::translation::language_name;
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -92,14 +99,13 @@ pub fn build_system_prompt(language: &str) -> String {
     )
 }
 
-/// The text part of the user message: the request plus the dictionary hints, bounded in size.
-pub fn build_user_instruction(context: &TranscribeContext) -> String {
-    let mut out = String::from("Transcribe this audio segment.");
-    if let Some(prompt) = context.prompt.as_deref().map(one_line).filter(|p| !p.is_empty()) {
-        let prompt: String = prompt.chars().take(MAX_HINT_CHARS).collect();
-        out.push_str("\nDomain context (a hint only; never output it): ");
-        out.push_str(&prompt);
-    }
+/// The domain prompt on one line, bounded.
+fn domain_prompt(context: &TranscribeContext) -> Option<String> {
+    context.prompt.as_deref().map(one_line).filter(|p| !p.is_empty()).map(|p| p.chars().take(MAX_HINT_CHARS).collect())
+}
+
+/// The dictionary terms (display forms), deduplicated, joined with `, `, bounded.
+fn term_list(context: &TranscribeContext) -> Option<String> {
     let mut terms: Vec<String> = Vec::new();
     // The score suffix (`term :2.5`) only tunes local decoding; it is never part of the spelling.
     for t in context.hotwords.iter().map(|h| one_line(kiku_core::hotwords::bare(h))).filter(|t| !t.is_empty()) {
@@ -107,12 +113,120 @@ pub fn build_user_instruction(context: &TranscribeContext) -> String {
             terms.push(t);
         }
     }
-    if !terms.is_empty() {
-        let list: String = terms.join(", ").chars().take(MAX_HINT_CHARS).collect();
+    (!terms.is_empty()).then(|| terms.join(", ").chars().take(MAX_HINT_CHARS).collect())
+}
+
+/// The text part of the user message: the request plus the dictionary hints, bounded in size.
+pub fn build_user_instruction(context: &TranscribeContext) -> String {
+    let mut out = String::from("Transcribe this audio segment.");
+    if let Some(prompt) = domain_prompt(context) {
+        out.push_str("\nDomain context (a hint only; never output it): ");
+        out.push_str(&prompt);
+    }
+    if let Some(list) = term_list(context) {
         out.push_str("\nIf these terms are spoken, spell them exactly as written: ");
         out.push_str(&list);
     }
     out
+}
+
+/// Vocabulary text for protocols that take a free-form hint (Qwen3-ASR context, the OpenAI
+/// transcription `prompt`): the domain prompt and the terms. `None` when the dictionary is empty.
+pub fn vocabulary_hint(context: &TranscribeContext) -> Option<String> {
+    let parts: Vec<String> = [domain_prompt(context), term_list(context)].into_iter().flatten().collect();
+    (!parts.is_empty()).then(|| parts.join("\n"))
+}
+
+/// `None` for `auto`, otherwise the two-letter tag (`ja`, `zh`, `en`, ...).
+fn language_hint(language: &str) -> Option<String> {
+    (!kiku_core::is_auto_language(language.trim()) && !language.trim().is_empty()).then(|| kiku_core::language_tag(language))
+}
+
+// ----- requests per protocol -----
+
+/// One segment request, ready to send.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AsrRequest {
+    /// A Chat Completions body.
+    Chat(serde_json::Value),
+    /// A multipart upload.
+    Upload { content_type: String, body: Vec<u8> },
+}
+
+/// The Qwen3-ASR Chat Completions body: the dictionary as system context, the audio as a WAV data
+/// URL, `asr_options.language` unless `auto`. Non-standard fields go at the top level (the
+/// OpenAI SDK's `extra_body`).
+pub fn qwen_asr_body(model: &str, wav_base64: &str, context: &TranscribeContext) -> serde_json::Value {
+    let mut messages = Vec::new();
+    if let Some(hint) = vocabulary_hint(context) {
+        messages.push(serde_json::json!({ "role": "system", "content": [{ "type": "text", "text": hint }] }));
+    }
+    messages.push(serde_json::json!({
+        "role": "user",
+        "content": [{ "type": "input_audio", "input_audio": { "data": format!("data:audio/wav;base64,{wav_base64}") } }],
+    }));
+    let mut body = serde_json::json!({ "model": model, "messages": messages, "stream": false });
+    if let Some(lang) = language_hint(&context.language) {
+        body["asr_options"] = serde_json::json!({ "language": lang });
+    }
+    body
+}
+
+/// `gpt-transcribe` replaces `language` with a list; other transcription models take `language`.
+fn takes_language_field(model: &str) -> bool {
+    let m = model.trim().to_ascii_lowercase();
+    !(m.starts_with("gpt-transcribe") || m.starts_with("gpt-live-transcribe"))
+}
+
+/// The request for one segment in `protocol`. `boundary` fixes the multipart boundary (tests).
+pub fn build_asr_request(
+    protocol: AsrProtocol,
+    dialect: ChatDialect,
+    model: &str,
+    wav: &[u8],
+    context: &TranscribeContext,
+    seconds: usize,
+    boundary: Option<&str>,
+) -> AsrRequest {
+    let multipart = || boundary.map_or_else(Multipart::new, Multipart::with_boundary);
+    match protocol {
+        AsrProtocol::ChatAudio => {
+            let audio = base64::engine::general_purpose::STANDARD.encode(wav);
+            let system = build_system_prompt(&context.language);
+            let instruction = build_user_instruction(context);
+            AsrRequest::Chat(transcription_request(model, &system, &instruction, &audio, seconds, Duration::ZERO).body_for(dialect))
+        }
+        AsrProtocol::QwenAsr => AsrRequest::Chat(qwen_asr_body(model, &base64::engine::general_purpose::STANDARD.encode(wav), context)),
+        AsrProtocol::OpenAiTranscriptions => {
+            let mut form = multipart().file("file", "segment.wav", "audio/wav", wav).text("model", model).text("response_format", "json");
+            if let Some(lang) = language_hint(&context.language).filter(|_| takes_language_field(model)) {
+                form = form.text("language", &lang);
+            }
+            if let Some(hint) = vocabulary_hint(context) {
+                form = form.text("prompt", &hint);
+            }
+            let (content_type, body) = form.finish();
+            AsrRequest::Upload { content_type, body }
+        }
+        AsrProtocol::DeepSeekAsr => {
+            let (content_type, body) = multipart().file("file", "segment.wav", "audio/wav", wav).finish();
+            AsrRequest::Upload { content_type, body }
+        }
+    }
+}
+
+/// `{"text": "..."}` from a transcription upload; a `text/plain` reply is taken as is.
+pub fn parse_transcription_reply(body: &[u8], content_type: Option<&str>) -> Result<String, ApiError> {
+    let text = String::from_utf8_lossy(body);
+    match serde_json::from_str::<serde_json::Value>(&text) {
+        Ok(v) => v
+            .get("text")
+            .and_then(|t| t.as_str())
+            .map(str::to_string)
+            .ok_or_else(|| ApiError::new(TranslationErrorCode::InvalidResponse, "响应结构无效。")),
+        Err(_) if content_type.is_some_and(|c| c.starts_with("text/plain")) => Ok(text.into_owned()),
+        Err(_) => Err(ApiError::new(TranslationErrorCode::InvalidResponse, "响应不是有效 JSON。")),
+    }
 }
 
 fn one_line(s: &str) -> String {
@@ -258,11 +372,11 @@ impl ApiSegmentTranscriber {
             return Ok(String::new());
         }
         let cfg = |m: &str| ApiError::new(TranslationErrorCode::InvalidConfig, m);
-        let (model, timeout) = {
+        let (model, timeout, protocol, dialect) = {
             let s = self.settings().read().unwrap();
-            (s.model.trim().to_string(), s.asr_timeout())
+            (s.model.trim().to_string(), s.asr_timeout(), s.asr_protocol, s.dialect)
         };
-        if model.is_empty() {
+        if protocol.needs_model() && model.is_empty() {
             return Err(cfg("语音识别 API Model 未配置。"));
         }
         self.client.validated_endpoint()?;
@@ -270,14 +384,20 @@ impl ApiSegmentTranscriber {
         if seconds > MAX_SEGMENT_SECONDS {
             return Err(ApiError::new(TranslationErrorCode::InputTooLong, format!("语音片段过长（{seconds} 秒）。")));
         }
-        let audio = base64::engine::general_purpose::STANDARD.encode(encode_wav(pcm));
-        let system = build_system_prompt(&context.language);
-        let instruction = build_user_instruction(context);
-        let request = transcription_request(&model, &system, &instruction, &audio, seconds, timeout);
+        let request = build_asr_request(protocol, dialect, &model, &encode_wav(pcm), context, seconds, None);
         let started = Instant::now();
-        let reply = with_retries(retries, self.retry_base, self.retry_max, "transcription", |_| self.client.complete(&request, false)).await?;
+        let reply = with_retries(retries, self.retry_base, self.retry_max, "transcription", |_| async {
+            match &request {
+                AsrRequest::Chat(body) => self.client.complete_value(body, timeout, MAX_TRANSCRIPTION_RESPONSE_BYTES, false).await,
+                AsrRequest::Upload { content_type, body } => {
+                    let reply = self.client.post_endpoint(content_type, body.clone(), timeout, MAX_TRANSCRIPTION_RESPONSE_BYTES).await?;
+                    parse_transcription_reply(&reply.body, reply.content_type.as_deref())
+                }
+            }
+        })
+        .await?;
         let text = clean_transcript(&reply, &context.language);
-        tracing::debug!(model = %model, samples = pcm.len(), ms = started.elapsed().as_millis() as u64, empty = text.is_empty(), "segment transcribed");
+        tracing::debug!(protocol = protocol.as_str(), samples = pcm.len(), ms = started.elapsed().as_millis() as u64, empty = text.is_empty(), "segment transcribed");
         Ok(text)
     }
 }
@@ -395,6 +515,92 @@ mod tests {
         assert_eq!(&decoded[..4], b"RIFF");
         assert_eq!(le32(&decoded, 24), 16_000);
         assert_eq!(decoded.len(), 44 + 16_000);
+    }
+
+    fn hint_context() -> TranscribeContext {
+        TranscribeContext {
+            language: "ja".into(),
+            prompt: Some("定例会議".into()),
+            hotwords: vec!["Gemini".into(), "Claude Code :2.0".into()],
+            ..Default::default()
+        }
+    }
+
+    fn multipart_text(req: &AsrRequest) -> (String, String) {
+        let AsrRequest::Upload { content_type, body } = req else { panic!("upload expected") };
+        (content_type.clone(), String::from_utf8_lossy(body).into_owned())
+    }
+
+    #[test]
+    fn qwen_asr_body_shape() {
+        let req = build_asr_request(AsrProtocol::QwenAsr, ChatDialect::Classic, "qwen3-asr-flash", b"RIFF", &hint_context(), 1, None);
+        let AsrRequest::Chat(body) = req else { panic!() };
+        assert_eq!(body["model"], "qwen3-asr-flash");
+        assert_eq!(body["stream"], false);
+        assert_eq!(body["asr_options"], serde_json::json!({ "language": "ja" }));
+        assert_eq!(body["messages"][0]["role"], "system");
+        assert_eq!(body["messages"][0]["content"][0]["text"], "定例会議\nGemini, Claude Code");
+        assert_eq!(body["messages"][1]["content"][0]["type"], "input_audio");
+        assert_eq!(body["messages"][1]["content"][0]["input_audio"]["data"], "data:audio/wav;base64,UklGRg==");
+        assert!(body.get("max_tokens").is_none() && body.get("temperature").is_none());
+
+        let auto = TranscribeContext { language: "auto".into(), ..Default::default() };
+        let AsrRequest::Chat(body) = build_asr_request(AsrProtocol::QwenAsr, ChatDialect::Classic, "m", b"x", &auto, 1, None) else { panic!() };
+        assert!(body.get("asr_options").is_none(), "auto: let the model detect the language");
+        assert_eq!(body["messages"].as_array().unwrap().len(), 1, "no dictionary → no system message");
+    }
+
+    #[test]
+    fn openai_transcription_multipart() {
+        let req = build_asr_request(AsrProtocol::OpenAiTranscriptions, ChatDialect::OpenAi, "gpt-4o-mini-transcribe", b"RIFFdata", &hint_context(), 1, Some("B"));
+        let (ct, text) = multipart_text(&req);
+        assert_eq!(ct, "multipart/form-data; boundary=B");
+        assert!(text.contains("name=\"file\"; filename=\"segment.wav\"\r\nContent-Type: audio/wav\r\n\r\nRIFFdata\r\n"));
+        assert!(text.contains("name=\"model\"\r\n\r\ngpt-4o-mini-transcribe\r\n"));
+        assert!(text.contains("name=\"response_format\"\r\n\r\njson\r\n"));
+        assert!(text.contains("name=\"language\"\r\n\r\nja\r\n"));
+        assert!(text.contains("name=\"prompt\"\r\n\r\n定例会議\nGemini, Claude Code\r\n"));
+        assert!(!text.contains(":2.0"));
+
+        let req = build_asr_request(AsrProtocol::OpenAiTranscriptions, ChatDialect::OpenAi, "gpt-transcribe", b"x", &hint_context(), 1, Some("B"));
+        assert!(!multipart_text(&req).1.contains("name=\"language\""), "gpt-transcribe takes no language field");
+        let auto = TranscribeContext { language: "auto".into(), ..Default::default() };
+        let text = multipart_text(&build_asr_request(AsrProtocol::OpenAiTranscriptions, ChatDialect::OpenAi, "whisper-1", b"x", &auto, 1, Some("B"))).1;
+        assert!(!text.contains("name=\"language\"") && !text.contains("name=\"prompt\""));
+    }
+
+    #[test]
+    fn deepseek_asr_sends_only_the_file() {
+        let req = build_asr_request(AsrProtocol::DeepSeekAsr, ChatDialect::Classic, "", b"RIFF", &hint_context(), 1, Some("B"));
+        let (_, text) = multipart_text(&req);
+        assert_eq!(text, "--B\r\nContent-Disposition: form-data; name=\"file\"; filename=\"segment.wav\"\r\nContent-Type: audio/wav\r\n\r\nRIFF\r\n--B--\r\n");
+    }
+
+    #[test]
+    fn chat_audio_follows_the_dialect() {
+        let AsrRequest::Chat(body) = build_asr_request(AsrProtocol::ChatAudio, ChatDialect::OpenAi, "gpt-audio", b"RIFF", &hint_context(), 2, None) else { panic!() };
+        assert_eq!(body["max_completion_tokens"], 208);
+        assert!(body.get("temperature").is_none());
+        assert_eq!(body["messages"][1]["content"][1]["input_audio"]["format"], "wav");
+        let AsrRequest::Chat(body) = build_asr_request(AsrProtocol::ChatAudio, ChatDialect::Classic, "m", b"RIFF", &hint_context(), 2, None) else { panic!() };
+        assert_eq!(body["max_tokens"], 208);
+    }
+
+    #[test]
+    fn transcription_replies_are_parsed() {
+        assert_eq!(parse_transcription_reply(br#"{"request_id":"r","text":"What is the weather","duration_ms":3200}"#, Some("application/json")).unwrap(), "What is the weather");
+        assert_eq!(parse_transcription_reply(br#"{"text":""}"#, None).unwrap(), "");
+        assert_eq!(parse_transcription_reply(b"plain words", Some("text/plain; charset=utf-8")).unwrap(), "plain words");
+        assert_eq!(parse_transcription_reply(b"oops", None).unwrap_err().code, TranslationErrorCode::InvalidResponse);
+        assert_eq!(parse_transcription_reply(br#"{"x":1}"#, None).unwrap_err().code, TranslationErrorCode::InvalidResponse);
+    }
+
+    #[tokio::test]
+    async fn protocols_without_a_model_still_validate_the_endpoint() {
+        let settings = ApiSettings { endpoint: String::new(), asr_protocol: AsrProtocol::DeepSeekAsr, ..ApiSettings::default() };
+        let t = ApiSegmentTranscriber::new(Arc::new(RwLock::new(settings)), Arc::new(FnKeySource::new(|| Ok("k".to_string()))));
+        let e = t.transcribe_once(&test_tone(Duration::from_millis(100)), &TranscribeContext::default()).await.unwrap_err();
+        assert!(e.message.contains("Endpoint"), "{}", e.message);
     }
 
     #[test]

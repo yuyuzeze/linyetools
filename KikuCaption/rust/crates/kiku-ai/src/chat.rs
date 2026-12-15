@@ -5,6 +5,7 @@
 //! only when configured; HTTPS is enforced; the response body is size-capped; failures map to
 //! de-identified [`TranslationErrorCode`]s. The API key is read per request and never logged.
 
+pub use kiku_config::api::{AsrProtocol, ChatDialect, TtsProtocol};
 use kiku_core::TranslationErrorCode;
 use serde_json::json;
 use std::sync::{Arc, Mutex, RwLock};
@@ -58,6 +59,17 @@ pub struct ApiSettings {
     pub target_language: String,
     pub max_queue_length: usize,
     pub max_concurrency: usize,
+    /// Chat body flavour (OpenAI's current models need `max_completion_tokens`).
+    pub dialect: ChatDialect,
+    /// How the speech-recognition feature sends audio (`endpoint` is that protocol's URL).
+    pub asr_protocol: AsrProtocol,
+    /// How the TTS feature synthesizes (`endpoint` is that protocol's URL).
+    pub tts_protocol: TtsProtocol,
+    /// TTS voice.
+    pub voice: String,
+    /// Set when the provider cannot serve this feature (e.g. an exact chat URL used for TTS);
+    /// requests fail with this message as `InvalidConfig` before anything is sent.
+    pub config_error: Option<String>,
 }
 
 impl Default for ApiSettings {
@@ -79,6 +91,11 @@ impl Default for ApiSettings {
             // Two in-flight requests overlap the API round trip of the next final caption.
             // The effective value is still clamped to 1..=8.
             max_concurrency: 2,
+            dialect: ChatDialect::Classic,
+            asr_protocol: AsrProtocol::ChatAudio,
+            tts_protocol: TtsProtocol::OpenAiSpeech,
+            voice: String::new(),
+            config_error: None,
         }
     }
 }
@@ -267,20 +284,31 @@ impl<'a> ChatRequest<'a> {
         }
     }
 
-    /// The JSON request body (non-streaming).
+    /// The JSON request body (non-streaming) in the classic dialect.
     pub fn body(&self) -> serde_json::Value {
+        self.body_for(ChatDialect::Classic)
+    }
+
+    /// The JSON request body for a dialect. [`ChatDialect::OpenAi`] sends
+    /// `max_completion_tokens` and leaves sampling at the model default.
+    pub fn body_for(&self, dialect: ChatDialect) -> serde_json::Value {
         let mut body = json!({
             "model": self.model,
             "messages": [
                 { "role": "system", "content": self.system },
                 { "role": "user", "content": self.user.to_json() },
             ],
-            "temperature": self.temperature,
-            "max_tokens": self.max_tokens,
             "stream": false,
         });
-        if let Some(p) = self.top_p {
-            body["top_p"] = json!(p);
+        match dialect {
+            ChatDialect::Classic => {
+                body["temperature"] = json!(self.temperature);
+                body["max_tokens"] = json!(self.max_tokens);
+                if let Some(p) = self.top_p {
+                    body["top_p"] = json!(p);
+                }
+            }
+            ChatDialect::OpenAi => body["max_completion_tokens"] = json!(self.max_tokens),
         }
         body
     }
@@ -322,29 +350,107 @@ impl ChatClient {
     /// Validates the live endpoint: absolute and HTTPS.
     pub fn validated_endpoint(&self) -> Result<reqwest::Url, ApiError> {
         let s = self.settings.read().unwrap();
-        let url = reqwest::Url::parse(s.endpoint.trim())
-            .map_err(|_| ApiError::new(TranslationErrorCode::InvalidConfig, "API Endpoint 未配置或无效。"))?;
-        if url.scheme() != "https" {
-            return Err(ApiError::new(TranslationErrorCode::InvalidConfig, "API Endpoint 必须使用 HTTPS。"));
+        if let Some(message) = &s.config_error {
+            return Err(ApiError::new(TranslationErrorCode::InvalidConfig, message.clone()));
         }
-        Ok(url)
+        validate_https(&s.endpoint)
     }
 
     /// One non-streaming call. Returns `choices[0].message.content` (untrimmed). When
     /// `lenient_envelope` is set, a non-JSON body is returned as content (summary behaviour).
     pub async fn complete(&self, req: &ChatRequest<'_>, lenient_envelope: bool) -> Result<String, ApiError> {
+        let dialect = self.settings.read().unwrap().dialect;
+        self.complete_value(&req.body_for(dialect), req.timeout, req.max_response_bytes, lenient_envelope).await
+    }
+
+    /// Posts a prepared chat body (e.g. a vendor-specific shape) to the chat endpoint, with
+    /// `api-version` when configured, and returns `choices[0].message.content`.
+    pub async fn complete_value(
+        &self,
+        body: &serde_json::Value,
+        timeout: Duration,
+        max_response_bytes: usize,
+        lenient_envelope: bool,
+    ) -> Result<String, ApiError> {
         let mut url = self.validated_endpoint()?;
-        let s = self.settings.read().unwrap().clone();
-        if !s.api_version.trim().is_empty() {
-            url.query_pairs_mut().append_pair("api-version", s.api_version.trim());
+        let api_version = self.settings.read().unwrap().api_version.trim().to_string();
+        if !api_version.is_empty() {
+            url.query_pairs_mut().append_pair("api-version", &api_version);
         }
-        let body = req.body();
-        let mut rb = self
+        let reply = self
+            .send(url, "application/json; charset=utf-8", body.to_string().into_bytes(), timeout, max_response_bytes)
+            .await?;
+        extract_content(&String::from_utf8_lossy(&reply.body), lenient_envelope)
+    }
+
+    /// POSTs `body` to the live endpoint (no `api-version`), e.g. multipart audio or TTS JSON.
+    pub async fn post_endpoint(&self, content_type: &str, body: Vec<u8>, timeout: Duration, cap: usize) -> Result<Reply, ApiError> {
+        let url = self.validated_endpoint()?;
+        self.send(url, content_type, body, timeout, cap).await
+    }
+
+    /// One authenticated POST with the provider's proxy; non-2xx maps to a de-identified error.
+    pub async fn send(&self, url: reqwest::Url, content_type: &str, body: Vec<u8>, timeout: Duration, cap: usize) -> Result<Reply, ApiError> {
+        let s = self.settings.read().unwrap().clone();
+        let rb = self
             .client(&s.proxy)?
             .post(url)
-            .timeout(req.timeout)
-            .header(reqwest::header::CONTENT_TYPE, "application/json; charset=utf-8")
-            .body(body.to_string());
+            .timeout(timeout)
+            .header(reqwest::header::CONTENT_TYPE, content_type)
+            .body(body);
+        let rb = self.authorize(rb, &s)?;
+        let resp = rb.send().await.map_err(map_send_error)?;
+        Self::reply(resp, cap).await
+    }
+
+    /// An authenticated GET (connection test: `{base}/models`). 404 / 405 count as reachable.
+    pub async fn probe(&self, url: reqwest::Url, timeout: Duration) -> Result<u16, ApiError> {
+        let s = self.settings.read().unwrap().clone();
+        let rb = self.client(&s.proxy)?.get(url).timeout(timeout);
+        let resp = self.authorize(rb, &s)?.send().await.map_err(map_send_error)?;
+        let status = resp.status().as_u16();
+        if matches!(status, 404 | 405) {
+            return Ok(status);
+        }
+        Self::reply(resp, 256 * 1024).await.map(|_| status)
+    }
+
+    /// Downloads a pre-signed result URL (DashScope TTS audio) **without** the API key, through
+    /// the same proxy. HTTPS only.
+    pub async fn download(&self, url: &str, timeout: Duration, cap: usize) -> Result<Reply, ApiError> {
+        let url = validate_https(url)?;
+        let proxy = self.settings.read().unwrap().proxy.clone();
+        let resp = self.client(&proxy)?.get(url).timeout(timeout).send().await.map_err(map_send_error)?;
+        Self::reply(resp, cap).await
+    }
+
+    async fn reply(resp: reqwest::Response, cap: usize) -> Result<Reply, ApiError> {
+        let status = resp.status();
+        if !status.is_success() {
+            let code = classify_status(status.as_u16());
+            let retry_after = (code == TranslationErrorCode::RateLimited).then(|| parse_retry_after(resp.headers())).flatten();
+            let detail = read_capped(resp, cap.min(256 * 1024))
+                .await
+                .ok()
+                .and_then(|b| safe_error_detail(&String::from_utf8_lossy(&b)));
+            tracing::warn!(status = status.as_u16(), code = %code, detail = detail.as_deref().unwrap_or("n/a"), "API error");
+            return Err(ApiError {
+                code,
+                message: format!("服务返回 HTTP {}。", status.as_u16()),
+                retry_after,
+                safe_detail: detail,
+            });
+        }
+        let content_type = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
+        let body = read_capped(resp, cap).await?;
+        Ok(Reply { body, content_type })
+    }
+
+    fn authorize(&self, mut rb: reqwest::RequestBuilder, s: &ApiSettings) -> Result<reqwest::RequestBuilder, ApiError> {
         match s.auth_mode {
             AuthMode::None => {}
             AuthMode::Bearer => rb = rb.bearer_auth(self.key()?),
@@ -353,28 +459,7 @@ impl ChatClient {
                 rb = rb.header(name, self.key()?);
             }
         }
-        let resp = rb.send().await.map_err(|e| {
-            if e.is_timeout() {
-                ApiError::new(TranslationErrorCode::Timeout, "请求超时。")
-            } else {
-                ApiError::new(TranslationErrorCode::Network, "网络错误。")
-            }
-        })?;
-        let status = resp.status();
-        if !status.is_success() {
-            let code = classify_status(status.as_u16());
-            let retry_after = (code == TranslationErrorCode::RateLimited).then(|| parse_retry_after(resp.headers())).flatten();
-            let detail = read_capped(resp, req.max_response_bytes).await.ok().and_then(|b| safe_error_detail(&b));
-            tracing::warn!(status = status.as_u16(), code = %code, detail = detail.as_deref().unwrap_or("n/a"), "chat API error");
-            return Err(ApiError {
-                code,
-                message: format!("服务返回 HTTP {}。", status.as_u16()),
-                retry_after,
-                safe_detail: detail,
-            });
-        }
-        let text = read_capped(resp, req.max_response_bytes).await?;
-        extract_content(&text, lenient_envelope)
+        Ok(rb)
     }
 
     fn key(&self) -> Result<String, ApiError> {
@@ -382,7 +467,43 @@ impl ChatClient {
     }
 }
 
-async fn read_capped(mut resp: reqwest::Response, cap: usize) -> Result<String, ApiError> {
+/// A successful response body (size-capped) and its content type.
+#[derive(Debug, Clone)]
+pub struct Reply {
+    pub body: Vec<u8>,
+    pub content_type: Option<String>,
+}
+
+fn map_send_error(e: reqwest::Error) -> ApiError {
+    if e.is_timeout() {
+        ApiError::new(TranslationErrorCode::Timeout, "请求超时。")
+    } else {
+        ApiError::new(TranslationErrorCode::Network, "网络错误。")
+    }
+}
+
+/// An absolute HTTPS URL.
+pub fn validate_https(url: &str) -> Result<reqwest::Url, ApiError> {
+    let url = reqwest::Url::parse(url.trim()).map_err(|_| ApiError::new(TranslationErrorCode::InvalidConfig, "API Endpoint 未配置或无效。"))?;
+    if url.scheme() != "https" {
+        return Err(ApiError::new(TranslationErrorCode::InvalidConfig, "API Endpoint 必须使用 HTTPS。"));
+    }
+    Ok(url)
+}
+
+/// A one-line connection test for a text model: a fixed prompt, no meeting data.
+pub async fn test_chat(client: &ChatClient, model: &str) -> Result<String, ApiError> {
+    if model.trim().is_empty() {
+        return Err(ApiError::new(TranslationErrorCode::InvalidConfig, "Model 未配置。"));
+    }
+    client.validated_endpoint()?;
+    let timeout = client.settings().read().unwrap().timeout();
+    let req = ChatRequest::text(model.trim(), "You are a connection test. Reply with exactly: OK", "ping", 16, timeout, 64 * 1024);
+    let reply = client.complete(&req, false).await?;
+    Ok(reply.trim().to_string())
+}
+
+async fn read_capped(mut resp: reqwest::Response, cap: usize) -> Result<Vec<u8>, ApiError> {
     let too_large = || ApiError::new(TranslationErrorCode::InvalidResponse, "响应过大。");
     if resp.content_length().is_some_and(|n| n as usize > cap) {
         return Err(too_large());
@@ -400,7 +521,7 @@ async fn read_capped(mut resp: reqwest::Response, cap: usize) -> Result<String, 
             return Err(too_large());
         }
     }
-    Ok(String::from_utf8_lossy(&buf).into_owned())
+    Ok(buf)
 }
 
 fn extract_content(body: &str, lenient: bool) -> Result<String, ApiError> {
@@ -505,6 +626,26 @@ mod tests {
                 { "type": "input_audio", "input_audio": { "data": "QUJD", "format": "wav" } },
             ])
         );
+    }
+
+    #[test]
+    fn openai_dialect_uses_max_completion_tokens_without_sampling() {
+        let req = ChatRequest::text("gpt-5.4-mini", "sys", "hello", 100, Duration::from_secs(5), 1024);
+        let body = req.body_for(ChatDialect::OpenAi);
+        assert_eq!(body["max_completion_tokens"], 100);
+        assert!(body.get("max_tokens").is_none() && body.get("temperature").is_none() && body.get("top_p").is_none());
+        assert_eq!(body["messages"][1]["content"], "hello");
+    }
+
+    #[tokio::test]
+    async fn config_error_and_https_are_checked_before_sending() {
+        let settings = ApiSettings { endpoint: "https://x.example/v1/chat/completions".into(), config_error: Some("不支持".into()), ..ApiSettings::default() };
+        let client = ChatClient::new(Arc::new(RwLock::new(settings)), Arc::new(FnKeySource::new(|| Ok("k".to_string()))));
+        assert_eq!(client.validated_endpoint().unwrap_err().message, "不支持");
+        assert_eq!(test_chat(&client, "m").await.unwrap_err().code, TranslationErrorCode::InvalidConfig);
+        assert!(validate_https("http://x.example").is_err());
+        assert!(validate_https("https://x.example/a").is_ok());
+        assert!(client.download("http://oss.example/a.wav", Duration::from_secs(1), 10).await.is_err());
     }
 
     #[test]

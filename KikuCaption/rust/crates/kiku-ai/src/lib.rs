@@ -1,14 +1,19 @@
-//! The company OpenAI-compatible API: caption translation (durable queue), meeting summaries and
-//! segment transcription for the API caption mode.
+//! Cloud APIs per provider profile: caption translation (durable queue), meeting summaries,
+//! segment transcription for the API caption mode (four protocols) and text-to-speech.
 
 pub mod chat;
 pub mod coordinator;
+pub mod multipart;
+pub mod providers;
 pub mod summary;
 pub mod transcription;
 pub mod translation;
+pub mod tts;
 
 pub use coordinator::{build_request, can_generate, confirmed_segments, summary_exists, SummaryContext};
 
-pub use chat::{ApiError, ApiSettings, AuthMode, ChatClient, FnKeySource, KeySource, SharedSettings};
+pub use chat::{test_chat, ApiError, ApiSettings, AuthMode, ChatClient, FnKeySource, KeySource, SharedSettings};
+pub use providers::{endpoint_url, probe_settings, settings_for, Endpoint};
+pub use tts::{test_tts, SynthesizedAudio, TtsClient};
 pub use transcription::{error_code, test_asr_api, ApiSegmentTranscriber, AsrTestReport};
 pub use translation::{prompt_version_for, TranslationOutcome, TranslationQueue, TranslationRequest, Translator};
