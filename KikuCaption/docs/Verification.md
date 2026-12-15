@@ -138,3 +138,34 @@ final 的 p50 约 1.0 s，其中包含 VAD 要等的约 500 ms 静音；管线�
 各 crate 测试数：kiku-ai 35（库 28 + `queue` 7）、kiku-app 14、kiku-audio 6、kiku-cli 22（库 21 + `local_transcribe` 1）、kiku-components 28、kiku-config 16、kiku-core 24、kiku-recording 11、kiku-sherpa 26、kiku-speech 28、kiku-storage 15。
 
 发布目录 `publish/run-20261215b/KikuCaption-0.1.0-full-rust-x86_64-pc-windows-gnu`（52.3 MB），zip 20.27 MB，SHA-256 `72BD3188476B9CAB20771D6DEEE18EA4D3F866A75B1F7AD96CBCEF087242066A`。界面构建 JS 253.43 KB / gzip 77.67 KB。随后把 `testdata\kiku-models\sherpa` 复制到该目录的 `models\sherpa`（约 652.8 MB，含 Parakeet、Silero VAD、说话人模型），未启动程序。浮窗拖动、缩放、停止按钮和穿透开关需要在这台机器上打开新目录里的 `KikuCaption.exe` 手工确认。
+
+## 2026-12-15 本地模式热词（kiku-ctc）
+
+本地字幕在日语词典有热词时改用 `kiku-ctc`（ort + CTC 前缀束搜索 + 热词图），与 sherpa 共用同一个 `onnxruntime.dll`。LLM API 模式不变。设计与取舍见 `asr-bench/hotwords/research/REPORT.md`。
+
+| 命令 | 结果 |
+|---|---|
+| `scripts/cargo-ucrt.sh test --workspace` | 253 通过，0 失败（kiku-ctc 24，含 fbank 与 knf 对照、固定 log-prob 的解码金样、负对照、“半个热词吞掉整句”回归、热词图 5 项；kiku-sherpa 27、kiku-speech 29、kiku-cli 24） |
+| `scripts/cargo-ucrt.sh clippy --workspace --all-targets -- -D warnings` | 无告警 |
+| `KIKU_SHERPA_REAL=1 … test --release -p kiku-ctc --test real` | 通过。sherpa 先加载，ort 用同一 DLL；同进程 sherpa VAD 与 sherpa CTC 正常。`今井智晃と申します` → 加热词后 `今井智章と申します`。15 s 段：sherpa 贪心 663 ms、ort 贪心 668 ms、ort 热词束搜索 662 ms（束搜索本身约 40 ms） |
+| `scripts/publish-rust.ps1 -Edition Full -OutputRoot publish/run-20261215c` | 成功，53.5 MB，zip 20.75 MB，SHA-256 `132751CEF65DB028D616C8EB03374F9331A588945C93A8AA2389917DA45E4040`；随后复制 `testdata\kiku-models\sherpa` 到 `models\sherpa`（652.8 MB），未启动程序 |
+
+`kiku-cli transcribe --mode local --no-speakers`（release，136_5min.wav，`hotwords_136.txt` 12 词；负对照为 `hotwords_negative.txt`）。墙钟 RTF 含模型加载：
+
+| 配置 | CER | 热词召回 | 误插入 | 墙钟 RTF | 峰值内存 |
+|---|---|---|---|---|---|
+| sherpa 贪心 | 15.58% | 4/19 | 0 | 0.056 | 879 MB |
+| kiku-ctc，分 3.0 | **14.56%** | **11/19** | 1（DNA 多 1 次） | 0.056 | 882 MB |
+| kiku-ctc，分 2.0 | 14.66% | 9/19 | 0 | 0.059 | 884 MB |
+| kiku-ctc，负对照词表 | 15.43% | — | 1（OCR） | 0.057 | 882 MB |
+
+会议「帳票」片段（`chohyo_snippets.json`，`hotwords_chohyo.txt`）：召回 sherpa 6/14 → kiku-ctc 7/14，误插入 0/0；CER 00m10 20.09→19.18%、34m40 64.63→67.07%、101m40 72.77→73.30%（后两段参考只覆盖部分内容，CER 偏高，主要看召回）。
+
+`kiku-cli realtime … --seconds 300`（说话人开启）：
+
+| 配置 | CER | final p50 / p90 / max | 首个 partial p50 | CPU RTF | 跳过 partial | 峰值内存 |
+|---|---|---|---|---|---|---|
+| sherpa 贪心 | 15.58% | 1063 / 1252 / 1712 ms | 700 ms | 3.5 | 2 | 1023 MB |
+| kiku-ctc 热词 | 14.56% | 1156 / 1756 / 2128 ms | 998 ms | 3.6 | 3 | 1002 MB |
+
+丢弃样本均为 0。热词开启后 final 的 p90 多约 0.5 s；单次运行，存在 CPU 争用波动。

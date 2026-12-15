@@ -61,6 +61,7 @@ rust/
 │  ├─ kiku-recording       # FFmpeg 录屏，音频经私有命名管道送入
 │  ├─ kiku-speech          # 两种字幕模式（本地 VAD+CTC、分段 API）、说话人聚类、文件转写
 │  ├─ kiku-sherpa          # sherpa-onnx C API（运行时加载）：CTC、Silero VAD、说话人嵌入
+│  ├─ kiku-ctc             # 本地热词识别：ort + fbank + CTC 前缀束搜索 + 热词图（Aho-Corasick）
 │  ├─ kiku-ai              # OpenAI 兼容 API：翻译队列、会议要点、分段转写
 │  ├─ kiku-components      # 环境检查、sherpa 模型目录与下载
 │  ├─ kiku-cli             # 命令行 kiku-cli（转写 / 测试 ASR API / 翻译）
@@ -108,6 +109,8 @@ final 字幕 ─► SQLite + 导出（防抖）─► 事件 caption ─► 前�
 本地模式的 final 只来自已经闭合的 VAD 段，每段解码一次，按段顺序送出。段还开着时，大约每 `PartialIntervalMs`（默认 1 秒）用这段开头到当前的最新音频重解码一次作为 partial；上一次 partial 还在跑就跳过，下一次用更新后的音频。段已经闭合之后，针对它的 partial 不再送出。停止时先把 VAD 里尚未闭合的语音刷成一段，再在有限时间内等已经开始的 final。
 
 会议结束：先把会话标成停止中（界面和托盘一起更新）→ 停止识别 → 在阻塞线程上停止混音 → 结束录屏 → 完成会话与导出。
+
+本地模式的热词（`kiku-ctc`）：开始会议（或文件转写）时，如果当前日语词典里有热词，本地识别改用 `kiku-ctc`，不再创建 sherpa 的 `CtcRecognizer`；词典为空时仍是 sherpa 贪心解码。词典在会话开始时取一次快照。`kiku-ctc` 用 `ort`（`load-dynamic`）打开**与 sherpa 同一个** `onnxruntime.dll`（`SherpaRuntime::onnxruntime_path()` 给出完整路径，必须在 sherpa 之后加载；一个进程只能初始化一次）。前端与 sherpa 一致（80 维 fbank、per-feature 归一化，与 knf 最大差 6e-5），解码只取前 `T/8` 帧。束搜索默认 beam 32、每帧候选 60、热词分 3.0（每个词可写 `词 :2.5` 单独设分）。未完成的热词前缀超过 3 个输出帧没有进展会退回奖励，另保留 8 条「退回后」排序的备用路径（同 sherpa-onnx PR #4193），避免半个热词吞掉后面的句子。LLM API 模式不受影响，词典仍只进提示词。
 
 本地模式的识别语言固定为日语。API 模式默认为 `auto`（不向模型指定语言，按实际说话的语言转写）；已保存的 `RecognitionLanguage` 保持原值。每条 API 字幕带检测到的语言（假名→日语，谚文→韩语，无假名的汉字→中文，拉丁字母→英语）。翻译的目标语言是当前界面语言；与该句语言相同时不翻译。界面语言改变后，新的字幕使用新的目标语言。
 
@@ -216,3 +219,5 @@ kiku-cli translate "本日の会議を始めます。" --from ja --to zh
 可用 `--runtime-dir`、`--model-dir`，以及 `--model` / `--tokens` / `--vad` / `--speaker-model` 单独覆盖。
 翻译的环境变量是 `KIKU_TRANSLATION_ENDPOINT`、`KIKU_TRANSLATION_MODEL`、`KIKU_TRANSLATION_API_KEY`。
 参数优先于环境变量，环境变量优先于 `--use-app-settings`。
+
+本地模式（`transcribe --mode local` 与 `realtime`）可加 `--hotwords <文件>`（每行一个词，`#` 开头为注释，可写 `词 :2.5`）和 `--hotword-score <分>`（默认 3.0）。给了热词文件就走 `kiku-ctc`，否则仍是 sherpa 贪心。

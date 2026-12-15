@@ -14,6 +14,8 @@ KikuCaption 使用以下第三方组件。各组件版权归其作者所有，�
 | rusqlite（bundled SQLite） | 0.37.0 | MIT（SQLite 本体属公有领域） |
 | wasapi / hound | 0.28.0 / 3.5.1 | MIT / Apache-2.0 |
 | serde / serde_json / chrono / uuid / tracing / sha2 | 见 Cargo.lock | MIT OR Apache-2.0 |
+| ort / ort-sys（本地热词识别，`load-dynamic`，运行时加载随包的 `onnxruntime.dll`，不另带运行库） | 2.0.0-rc.15 | MIT OR Apache-2.0 |
+| realfft / rustfft（本地热词识别的 fbank 前端） | 3.5.1 / 6.4.1 | MIT / MIT OR Apache-2.0 |
 | Svelte（前端，编译后嵌入 exe） | 5.60.2 | MIT |
 | @tauri-apps/api | 2.13.0 | MIT OR Apache-2.0 |
 
