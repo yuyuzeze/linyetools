@@ -11,7 +11,7 @@ use kiku_ai::{
     SharedSettings, TranslationRequest, Translator,
 };
 use kiku_ai::{prompt_version_for, test_asr_api};
-use crate::local::{LocalHotwords, local_transcriber};
+use crate::local::{LocalHotwords, LocalModels, local_transcriber};
 use kiku_sherpa::{
     SherpaRuntime, SileroVad, SpeakerEmbedder, SpeakerEmbedderConfig, VadConfig,
 };
@@ -33,20 +33,19 @@ pub(crate) struct TranscribeJob {
     pub format: OutputFormat,
     pub out: Option<PathBuf>,
     pub runtime_dir: PathBuf,
-    pub model: PathBuf,
-    pub tokens: PathBuf,
+    pub models: LocalModels,
     pub vad: PathBuf,
     pub speaker_model: PathBuf,
     pub hotwords: LocalHotwords,
     pub api: ResolvedApi,
 }
 
-/// `auto` is accepted. Local CTC only recognizes Japanese, so `auto` means `ja` there.
+/// `auto` is accepted. Local mode has one model per language (`ja`, `en`, `zh`); `auto` and any
+/// other value mean `ja` there.
 pub(crate) fn resolve_transcribe_language(mode: TranscribeMode, language: String) -> String {
-    if mode == TranscribeMode::Local && kiku_core::is_auto_language(&language) {
-        "ja".into()
-    } else {
-        language
+    match mode {
+        TranscribeMode::Local => kiku_core::local_language(&language).into(),
+        TranscribeMode::Api => language,
     }
 }
 
@@ -122,8 +121,8 @@ fn backend(runtime: &Arc<SherpaRuntime>, job: &TranscribeJob) -> Result<FileBack
     match job.mode {
         TranscribeMode::Local => Ok(FileBackend::Local(local_transcriber(
             runtime,
-            &job.model,
-            &job.tokens,
+            &job.models,
+            &job.language,
             &job.hotwords,
         )?)),
         TranscribeMode::Api => {
@@ -237,6 +236,9 @@ mod tests {
     fn auto_is_japanese_for_local_and_kept_for_the_api() {
         assert_eq!(resolve_transcribe_language(TranscribeMode::Local, "auto".into()), "ja");
         assert_eq!(resolve_transcribe_language(TranscribeMode::Local, "AUTO".into()), "ja");
+        assert_eq!(resolve_transcribe_language(TranscribeMode::Local, "en".into()), "en");
+        assert_eq!(resolve_transcribe_language(TranscribeMode::Local, "zh-CN".into()), "zh");
+        assert_eq!(resolve_transcribe_language(TranscribeMode::Local, "ko".into()), "ja");
         assert_eq!(resolve_transcribe_language(TranscribeMode::Api, "auto".into()), "auto");
         assert_eq!(resolve_transcribe_language(TranscribeMode::Api, "zh".into()), "zh");
     }

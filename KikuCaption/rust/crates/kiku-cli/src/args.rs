@@ -27,11 +27,11 @@ pub struct Cli {
     #[arg(long, global = true)]
     model_dir: Option<PathBuf>,
 
-    /// 本地 CTC 模型（覆盖模型目录中的 model.int8.onnx）。
+    /// 日语本地 CTC 模型（覆盖模型目录中的 model.int8.onnx）。英语、中文模型按模型目录的布局查找。
     #[arg(long, global = true)]
     model: Option<PathBuf>,
 
-    /// CTC tokens.txt（覆盖模型目录中的同名文件）。
+    /// 日语 CTC 的 tokens.txt（覆盖模型目录中的同名文件）。
     #[arg(long, global = true)]
     tokens: Option<PathBuf>,
 
@@ -44,13 +44,14 @@ pub struct Cli {
     speaker_model: Option<PathBuf>,
 
     /// 本地模式的热词文件（UTF-8，每行一个词，可写 `词 :2.5` 单独指定分数，`#` 开头为注释）。
-    /// 给出时本地识别改用 ort + 热词 prefix beam search，不再用 sherpa greedy。
+    /// 日语改用 ort + 热词 prefix beam search，英语改用 sherpa modified beam search；
+    /// 中文模型不支持热词解码，热词只用于替换。
     #[arg(long, global = true)]
     hotwords: Option<PathBuf>,
 
-    /// 热词默认分数（每个 token 的加分，自然对数）。默认 3.0。
-    #[arg(long, global = true, default_value_t = kiku_ctc::DEFAULT_HOTWORD_SCORE)]
-    hotword_score: f32,
+    /// 热词默认分数（每个 token 的加分，自然对数）。默认日语 3.0、英语 1.5。
+    #[arg(long, global = true)]
+    hotword_score: Option<f32>,
 
     /// 读取桌面版的 settings.json 与 DPAPI 密钥（Windows）。参数和环境变量仍然优先。
     #[arg(long, global = true)]
@@ -94,8 +95,9 @@ pub enum Command {
         /// `local`：本机 CTC。`api`：按 VAD 切段调用 ASR API。
         #[arg(long, value_enum)]
         mode: TranscribeMode,
-        /// 识别语言：`ja`、`zh`、`en` 或 `auto`。本地模式只支持日语，`auto` 按 ja 处理。
-        /// API 模式的 `auto` 不指定语言。默认 ja；`--use-app-settings` 时默认用设置里的识别语言。
+        /// 识别语言：`ja`、`zh`、`en` 或 `auto`。本地模式按语言选模型，`auto` 按 ja 处理。
+        /// API 模式的 `auto` 不指定语言。默认 ja；`--use-app-settings` 时默认用设置里的识别语言
+        /// （本地模式用本地识别语言）。
         #[arg(long)]
         language: Option<String>,
         /// 标说话人（S1、S2…）。与 `--no-speakers` 互斥，后出现的为准。
@@ -115,6 +117,10 @@ pub enum Command {
     Realtime {
         /// 16 kHz 单声道 WAV，或其他可由 ffmpeg 解码的音频。
         input: PathBuf,
+        /// 识别语言：`ja`、`en` 或 `zh`，决定用哪个本地模型。默认 ja；`--use-app-settings`
+        /// 时默认用设置里的本地识别语言。
+        #[arg(long)]
+        language: Option<String>,
         /// 只使用开头的这么多秒。默认 300（5 分钟）。
         #[arg(long, default_value_t = 300.0)]
         seconds: f64,
@@ -214,10 +220,10 @@ mod tests {
     fn parses_hotword_flags() {
         let cli = parse(&["kiku-cli", "transcribe", "a.wav", "--mode", "local", "--hotwords", "h.txt", "--hotword-score", "2.5"]);
         let h = cli.local_hotwords();
-        assert_eq!((h.file.unwrap(), h.score), (PathBuf::from("h.txt"), 2.5));
+        assert_eq!((h.file.unwrap(), h.score), (PathBuf::from("h.txt"), Some(2.5)));
         let cli = parse(&["kiku-cli", "realtime", "clip.wav"]);
         let h = cli.local_hotwords();
-        assert_eq!((h.file, h.score), (None, kiku_ctc::DEFAULT_HOTWORD_SCORE));
+        assert_eq!((h.file, h.score), (None, None));
     }
 
     #[test]
@@ -303,12 +309,13 @@ mod tests {
 
     #[test]
     fn parses_realtime_and_defaults_to_five_minutes() {
-        let cli = parse(&["kiku-cli", "--model-dir", "md", "realtime", "clip.mp3", "--reference", "ref.txt"]);
+        let cli = parse(&["kiku-cli", "--model-dir", "md", "realtime", "clip.mp3", "--reference", "ref.txt", "--language", "en"]);
         assert_eq!(cli.path_flags().model_dir.unwrap(), PathBuf::from("md"));
-        let Command::Realtime { input, seconds, reference, speakers, no_speakers, ffmpeg, out } = cli.command else {
+        let Command::Realtime { input, language, seconds, reference, speakers, no_speakers, ffmpeg, out } = cli.command else {
             panic!("realtime");
         };
         assert_eq!(input, PathBuf::from("clip.mp3"));
+        assert_eq!(language.as_deref(), Some("en"));
         assert_eq!(seconds, 300.0);
         assert_eq!(reference.unwrap(), PathBuf::from("ref.txt"));
         assert!(!speakers && !no_speakers);

@@ -6,7 +6,7 @@
 
 use crate::config::NUM_THREADS;
 use crate::error::CliError;
-use crate::local::{LocalHotwords, local_transcriber};
+use crate::local::{LocalHotwords, LocalModels, local_transcriber};
 use kiku_sherpa::{
     SherpaRuntime, SileroVad, SpeakerEmbedder as SherpaSpeaker, SpeakerEmbedderConfig, VadConfig,
 };
@@ -30,14 +30,15 @@ const BRANCH_CAPACITY: usize = 256;
 
 pub(crate) struct RealtimeJob {
     pub input: PathBuf,
+    /// `ja`, `en` or `zh`: picks the local model, and is stored on every final.
+    pub language: String,
     pub seconds: f64,
     pub reference: Option<PathBuf>,
     pub ffmpeg: Option<PathBuf>,
     pub out: Option<PathBuf>,
     pub speakers: bool,
     pub runtime_dir: PathBuf,
-    pub model: PathBuf,
-    pub tokens: PathBuf,
+    pub models: LocalModels,
     pub vad: PathBuf,
     pub speaker_model: PathBuf,
     pub hotwords: LocalHotwords,
@@ -76,7 +77,13 @@ pub(crate) async fn run(job: RealtimeJob) -> Result<(), CliError> {
     if !(job.seconds.is_finite() && job.seconds > 0.0 && job.seconds <= 3_600.0) {
         return Err(CliError::new("--seconds 必须在 (0, 3600] 内。"));
     }
-    for path in [&job.runtime_dir, &job.model, &job.tokens, &job.vad] {
+    let model_paths = if job.language == "ja" {
+        vec![job.models.ja_model.clone(), job.models.ja_tokens.clone()]
+    } else {
+        let entry = kiku_components::ModelCatalog::local_model_for(&job.language);
+        entry.files.iter().map(|f| job.models.model_dir.join(&entry.install_dir).join(&f.name)).collect()
+    };
+    for path in [&job.runtime_dir, &job.vad].into_iter().chain(&model_paths) {
         if !path.exists() {
             return Err(CliError::new(format!("找不到：{}", path.display())));
         }
@@ -92,7 +99,12 @@ pub(crate) async fn run(job: RealtimeJob) -> Result<(), CliError> {
 
     let pcm = load_audio(&job)?;
     let audio_seconds = pcm.len() as f64 / f64::from(SAMPLE_RATE);
-    eprintln!("realtime: {:.2} s of audio, speakers {}", audio_seconds, if job.speakers { "on" } else { "off" });
+    eprintln!(
+        "realtime: {:.2} s of audio, language {}, speakers {}",
+        audio_seconds,
+        job.language,
+        if job.speakers { "on" } else { "off" }
+    );
 
     let load_started = Instant::now();
     let loaded = load_engine(&job)?;
@@ -101,7 +113,7 @@ pub(crate) async fn run(job: RealtimeJob) -> Result<(), CliError> {
 
     let (audio_tx, audio_rx) = mpsc::channel(BRANCH_CAPACITY);
     let (event_tx, event_rx) = mpsc::unbounded_channel();
-    let running = loaded.engine.start(audio_rx, "ja", event_tx).await?;
+    let running = loaded.engine.start(audio_rx, &job.language, event_tx).await?;
     let (peak_threads, stop_sampler) = spawn_thread_sampler();
     let cpu_before = process_cpu_seconds();
     let started = Instant::now();
@@ -175,7 +187,7 @@ struct Loaded {
 fn load_engine(job: &RealtimeJob) -> Result<Loaded, CliError> {
     let runtime = SherpaRuntime::load(&job.runtime_dir)?;
     let version = runtime.version().to_string();
-    let transcriber = local_transcriber(&runtime, &job.model, &job.tokens, &job.hotwords)?;
+    let transcriber = local_transcriber(&runtime, &job.models, &job.language, &job.hotwords)?;
     let vad_model = job.vad.clone();
     let vad_runtime = runtime.clone();
     let vad: VadFactory = Arc::new(move || {
@@ -423,7 +435,8 @@ fn build_report(
     let gap_stats = stats(&gaps_ms);
     let wall_seconds = feed.started.elapsed().as_secs_f64();
     let tail_seconds = (wall_seconds - audio_seconds).max(0.0);
-    let hypothesis: String = finals.iter().map(|fin| fin.text.as_str()).collect();
+    let separator = if job.language == "en" { " " } else { "" };
+    let hypothesis = finals.iter().map(|fin| fin.text.as_str()).collect::<Vec<_>>().join(separator);
     let score = job.reference.as_ref().and_then(|reference| score_hypothesis(reference, &hypothesis));
     let logical_cpus = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(0);
     let samples = finals
@@ -441,6 +454,8 @@ fn build_report(
         .collect::<Vec<_>>();
     json!({
         "sherpa": sherpa_version,
+        "language": job.language,
+        "model": kiku_components::ModelCatalog::local_model_for(&job.language).component_id,
         "num_threads": NUM_THREADS,
         "logical_cpus": logical_cpus,
         "peak_process_threads": peak_threads,

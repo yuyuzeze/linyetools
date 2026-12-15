@@ -59,6 +59,9 @@ pub(crate) struct PathFlags {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ModelLayout {
     pub runtime_dir: PathBuf,
+    /// Where the English and Chinese models are found (catalog layout).
+    pub model_dir: PathBuf,
+    /// The Japanese CTC model and its tokens.
     pub model: PathBuf,
     pub tokens: PathBuf,
     pub vad: PathBuf,
@@ -92,6 +95,7 @@ pub(crate) struct AppApi {
 pub(crate) struct AppSnapshot {
     pub first_launch: bool,
     pub recognition_language: String,
+    pub local_recognition_language: String,
     pub speaker_labels: bool,
     pub ui_language: String,
     pub asr: AppApi,
@@ -178,6 +182,7 @@ pub(crate) fn resolve_layout(
         .unwrap_or_else(|| default_model_dir(exe_dir));
     ModelLayout {
         runtime_dir,
+        model_dir: model_dir.clone(),
         model: flags
             .model
             .clone()
@@ -368,6 +373,7 @@ pub(crate) fn load_app_snapshot_from(
     Ok(AppSnapshot {
         first_launch: loaded.first_launch,
         recognition_language: settings.recognition_language,
+        local_recognition_language: settings.local_recognition_language,
         speaker_labels: settings.speaker_labels,
         ui_language: settings.ui_language,
         asr,
@@ -418,8 +424,11 @@ mod tests {
         assert_eq!(layout.vad, PathBuf::from("vad.onnx"));
         assert_eq!(layout.speaker_model, PathBuf::from("spk.onnx"));
 
+        assert_eq!(layout.model_dir, PathBuf::from("M"));
+
         let layout = resolve_layout(&PathFlags::default(), Some(exe()), |_| false);
         let dir = exe().join("models").join("sherpa");
+        assert_eq!(layout.model_dir, dir);
         assert_eq!(layout.runtime_dir, SherpaRuntime::default_dir(exe()));
         assert_eq!(
             layout.model,
@@ -539,6 +548,7 @@ mod tests {
         let settings = kiku_config::UserSettings {
             asr_api_model: "asr-model".into(),
             recognition_language: "zh".into(),
+            local_recognition_language: "en".into(),
             speaker_labels: false,
             translation_model: "tr-model".into(),
             translation_target_language: "en".into(),
@@ -556,6 +566,7 @@ mod tests {
         let snap = load_app_snapshot_from(dir.path(), &secrets_dir).unwrap();
         assert!(!snap.first_launch);
         assert_eq!(snap.recognition_language, "zh");
+        assert_eq!(snap.local_recognition_language, "en");
         assert!(!snap.speaker_labels);
         assert_eq!(snap.ui_language, "zh-CN");
         assert_eq!(snap.asr.model, "asr-model");

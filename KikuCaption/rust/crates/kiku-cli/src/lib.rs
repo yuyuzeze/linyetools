@@ -18,7 +18,7 @@ mod wav;
 pub use args::Cli;
 pub use error::CliError;
 
-use args::Command;
+use args::{Command, TranscribeMode};
 use commands::{TranscribeJob, resolve_transcribe_language, run_test_api, run_transcribe, run_translate};
 use config::{
     ASR_DEFAULTS, ProcessEnv, TRANSLATION_DEFAULTS, language_or, load_app_snapshot, resolve_api,
@@ -53,6 +53,11 @@ pub async fn execute(cli: Cli) -> Result<(), CliError> {
     let asr_flags = cli.asr_override();
     let translation_flags = cli.translation_override();
     let hotwords = cli.local_hotwords();
+    let models = local::LocalModels {
+        model_dir: layout.model_dir.clone(),
+        ja_model: layout.model.clone(),
+        ja_tokens: layout.tokens.clone(),
+    };
     match cli.command {
         Command::Transcribe {
             wav,
@@ -70,17 +75,14 @@ pub async fn execute(cli: Cli) -> Result<(), CliError> {
                 ASR_DEFAULTS,
             )
             .map_err(CliError::new)?;
+            let app_language = app.as_ref().map(|s| match mode {
+                TranscribeMode::Local => s.local_recognition_language.as_str(),
+                TranscribeMode::Api => s.recognition_language.as_str(),
+            });
             run_transcribe(TranscribeJob {
                 wav,
                 mode,
-                language: resolve_transcribe_language(
-                    mode,
-                    language_or(
-                        language.as_deref(),
-                        app.as_ref().map(|s| s.recognition_language.as_str()),
-                        "ja",
-                    ),
-                ),
+                language: resolve_transcribe_language(mode, language_or(language.as_deref(), app_language, "ja")),
                 speakers: speakers_enabled(
                     speakers,
                     no_speakers,
@@ -89,8 +91,7 @@ pub async fn execute(cli: Cli) -> Result<(), CliError> {
                 format,
                 out,
                 runtime_dir: layout.runtime_dir,
-                model: layout.model,
-                tokens: layout.tokens,
+                models,
                 vad: layout.vad,
                 speaker_model: layout.speaker_model,
                 hotwords,
@@ -115,6 +116,7 @@ pub async fn execute(cli: Cli) -> Result<(), CliError> {
         }
         Command::Realtime {
             input,
+            language,
             seconds,
             reference,
             ffmpeg,
@@ -122,16 +124,17 @@ pub async fn execute(cli: Cli) -> Result<(), CliError> {
             speakers,
             no_speakers,
         } => {
+            let app_language = app.as_ref().map(|s| s.local_recognition_language.as_str());
             realtime::run(realtime::RealtimeJob {
                 input,
+                language: kiku_core::local_language(&language_or(language.as_deref(), app_language, "ja")).into(),
                 seconds,
                 reference,
                 ffmpeg,
                 out,
                 speakers: speakers || !no_speakers,
                 runtime_dir: layout.runtime_dir,
-                model: layout.model,
-                tokens: layout.tokens,
+                models,
                 vad: layout.vad,
                 speaker_model: layout.speaker_model,
                 hotwords,
