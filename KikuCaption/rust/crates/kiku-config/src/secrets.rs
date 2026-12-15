@@ -6,6 +6,9 @@
 //! * speech recognition API (LLM API caption mode): `asr.key` / `asr.endpoint`, with their own
 //!   entropy so a file copied between the two names never decrypts.
 //!
+//! * provider profiles: `provider-<id>.url` / `provider-<id>.key`, entropy
+//!   `KikuCaption.Provider.<id>.v1` (a file renamed to another provider never decrypts).
+//!
 //! Outside Windows there is no DPAPI: saving fails with [`SecretError::Encrypt`].
 
 use std::path::{Path, PathBuf};
@@ -23,6 +26,8 @@ pub enum SecretError {
     Decrypt,
     #[error("加密失败。")]
     Encrypt,
+    #[error("无效的服务商 ID。")]
+    InvalidId,
     #[error(transparent)]
     Io(#[from] std::io::Error),
 }
@@ -30,7 +35,7 @@ pub enum SecretError {
 /// One encrypted file.
 struct Secret {
     path: PathBuf,
-    entropy: &'static [u8],
+    entropy: std::borrow::Cow<'static, [u8]>,
 }
 
 impl Secret {
@@ -39,7 +44,7 @@ impl Secret {
     }
 
     fn save(&self, value: &str) -> Result<(), SecretError> {
-        let cipher = dpapi::protect(value.as_bytes(), self.entropy).ok_or(SecretError::Encrypt)?;
+        let cipher = dpapi::protect(value.as_bytes(), &self.entropy).ok_or(SecretError::Encrypt)?;
         crate::user::write_atomic(&self.path, &cipher)?;
         Ok(())
     }
@@ -51,7 +56,7 @@ impl Secret {
             return Ok(None);
         }
         let cipher = std::fs::read(&self.path)?;
-        let plain = dpapi::unprotect(&cipher, self.entropy).ok_or(SecretError::Decrypt)?;
+        let plain = dpapi::unprotect(&cipher, &self.entropy).ok_or(SecretError::Decrypt)?;
         String::from_utf8(plain).map(Some).map_err(|_| SecretError::Decrypt)
     }
 
@@ -80,6 +85,7 @@ impl Secret {
 }
 
 pub struct SecretStore {
+    dir: PathBuf,
     key: Secret,
     endpoint: Secret,
     asr_key: Secret,
@@ -89,8 +95,9 @@ pub struct SecretStore {
 impl SecretStore {
     pub fn new(directory: &Path) -> std::io::Result<Self> {
         std::fs::create_dir_all(directory)?;
-        let secret = |name: &str, entropy| Secret { path: directory.join(name), entropy };
+        let secret = |name: &str, entropy: &'static [u8]| Secret { path: directory.join(name), entropy: entropy.into() };
         Ok(Self {
+            dir: directory.to_path_buf(),
             key: secret("translation.key", TRANSLATION_ENTROPY),
             endpoint: secret("translation.endpoint", TRANSLATION_ENTROPY),
             asr_key: secret("asr.key", ASR_ENTROPY),
@@ -168,6 +175,53 @@ impl SecretStore {
 
     pub fn delete_asr_endpoint(&self) -> std::io::Result<()> {
         self.asr_endpoint.delete()
+    }
+
+    // ----- provider profiles -----
+
+    fn provider(&self, id: &str, kind: &str) -> Result<Secret, SecretError> {
+        if !crate::api::valid_provider_id(id) {
+            return Err(SecretError::InvalidId);
+        }
+        Ok(Secret {
+            path: self.dir.join(format!("provider-{id}.{kind}")),
+            entropy: format!("KikuCaption.Provider.{id}.v1").into_bytes().into(),
+        })
+    }
+
+    pub fn has_provider_key(&self, id: &str) -> bool {
+        self.provider(id, "key").is_ok_and(|s| s.exists())
+    }
+
+    pub fn save_provider_key(&self, id: &str, key: &str) -> Result<(), SecretError> {
+        self.provider(id, "key")?.save_key(key)
+    }
+
+    pub fn read_provider_key(&self, id: &str) -> Result<String, SecretError> {
+        self.provider(id, "key")?.read_key()
+    }
+
+    pub fn delete_provider_key(&self, id: &str) -> Result<(), SecretError> {
+        Ok(self.provider(id, "key")?.delete()?)
+    }
+
+    /// The base URL (or, with `ExactChatUrl`, the full chat URL). Encrypted: it can embed a credential.
+    pub fn save_provider_url(&self, id: &str, url: &str) -> Result<(), SecretError> {
+        self.provider(id, "url")?.save_endpoint(url)
+    }
+
+    pub fn read_provider_url(&self, id: &str) -> Result<Option<String>, SecretError> {
+        self.provider(id, "url")?.read()
+    }
+
+    pub fn delete_provider_url(&self, id: &str) -> Result<(), SecretError> {
+        Ok(self.provider(id, "url")?.delete()?)
+    }
+
+    /// Removes both secrets of a deleted provider.
+    pub fn delete_provider(&self, id: &str) -> Result<(), SecretError> {
+        self.delete_provider_key(id)?;
+        self.delete_provider_url(id)
     }
 }
 
@@ -286,6 +340,28 @@ fn saving_without_dpapi_fails_instead_of_writing_plain_text() {
     let s = SecretStore::new(dir.path()).unwrap();
     assert!(matches!(s.save_asr_api_key("k"), Err(SecretError::Encrypt)));
     assert!(!s.has_asr_api_key());
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn provider_secrets_are_per_provider() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = SecretStore::new(dir.path()).unwrap();
+    assert!(matches!(s.save_provider_key("../evil", "k"), Err(SecretError::InvalidId)));
+    assert!(!s.has_provider_key("../evil"));
+    assert!(matches!(s.read_provider_key("p1"), Err(SecretError::NotConfigured)));
+    assert_eq!(s.read_provider_url("p1").unwrap(), None);
+    s.save_provider_key("p1", "key-one").unwrap();
+    s.save_provider_url("p1", "https://api.example/v1").unwrap();
+    s.save_provider_key("p2", "key-two").unwrap();
+    assert_eq!(s.read_provider_key("p1").unwrap(), "key-one");
+    assert_eq!(s.read_provider_url("p1").unwrap().as_deref(), Some("https://api.example/v1"));
+    assert!(dir.path().join("provider-p1.key").is_file());
+    std::fs::copy(dir.path().join("provider-p2.key"), dir.path().join("provider-p3.key")).unwrap();
+    assert!(matches!(s.read_provider_key("p3"), Err(SecretError::Decrypt)), "per-provider entropy");
+    s.delete_provider("p1").unwrap();
+    s.delete_provider("p1").unwrap();
+    assert!(!s.has_provider_key("p1") && s.has_provider_key("p2"));
 }
 
 /// Set `KIKU_DOTNET_SECRET_DIR` to a folder whose `translation.key` was written by .NET

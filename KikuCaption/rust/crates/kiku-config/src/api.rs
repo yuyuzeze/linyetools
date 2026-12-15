@@ -1,0 +1,1074 @@
+//! Cloud API settings: **provider profiles** (address, key, proxy, timeout and retries entered once
+//! per provider) and **per-feature model selection** (speech recognition, translation, meeting
+//! summary, text-to-speech).
+//!
+//! Only non-secret fields live in `settings.json`. A provider's base URL and API key are DPAPI
+//! secrets ([`crate::SecretStore::save_provider_url`] / [`crate::SecretStore::save_provider_key`]),
+//! like the endpoints and keys before them (an address can embed a credential).
+//!
+//! Older settings (`Translation*` and `AsrApi*` fields plus `translation.*` / `asr.*` secrets) are
+//! turned into providers once by [`plan_migration`] / [`migrate_legacy`]; the old fields and
+//! secret files are left untouched so nothing is lost and an older build still runs.
+
+use serde::{Deserialize, Serialize};
+
+pub const PRESET_BAILIAN: &str = "bailian";
+pub const PRESET_OPENAI: &str = "openai";
+pub const PRESET_DEEPSEEK: &str = "deepseek";
+pub const PRESET_CUSTOM: &str = "custom";
+
+/// `ApiSettingsVersion` after the legacy fields were migrated into providers.
+pub const API_SETTINGS_VERSION: i32 = 1;
+
+pub const PROVIDER_TIMEOUT_SECONDS: std::ops::RangeInclusive<i32> = 5..=600;
+pub const PROVIDER_MAX_RETRIES: std::ops::RangeInclusive<i32> = 0..=10;
+pub const ASR_MAX_CONCURRENCY: std::ops::RangeInclusive<i32> = 1..=8;
+
+// ----- protocols -------------------------------------------------------------------------------
+
+/// How a speech segment is sent to a provider.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AsrProtocol {
+    /// Chat Completions with an `input_audio` content part and a transcription prompt (any
+    /// audio-capable chat model; the behaviour of earlier versions).
+    #[default]
+    ChatAudio,
+    /// Chat Completions in the Qwen3-ASR shape: the audio as a data URL, the dictionary as the
+    /// system message (context), `asr_options.language` (Alibaba Cloud Bailian `qwen3-asr-flash`).
+    QwenAsr,
+    /// `POST {base}/audio/transcriptions`, multipart (OpenAI `gpt-transcribe`, `gpt-4o-*-transcribe`).
+    OpenAiTranscriptions,
+    /// `POST {origin}/v1/tools/asr`, multipart with only `file` (DeepSeek; no model, no prompt).
+    DeepSeekAsr,
+}
+
+impl AsrProtocol {
+    pub const ALL: [Self; 4] = [Self::ChatAudio, Self::QwenAsr, Self::OpenAiTranscriptions, Self::DeepSeekAsr];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ChatAudio => "chat-audio",
+            Self::QwenAsr => "qwen-asr",
+            Self::OpenAiTranscriptions => "openai-transcriptions",
+            Self::DeepSeekAsr => "deepseek-asr",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|p| p.as_str().eq_ignore_ascii_case(s.trim()))
+    }
+
+    /// False when the endpoint has no model field (DeepSeek ASR).
+    pub fn needs_model(self) -> bool {
+        !matches!(self, Self::DeepSeekAsr)
+    }
+
+    /// The dictionary reaches the model (prompt, context or vocabulary hint).
+    pub fn supports_hints(self) -> bool {
+        !matches!(self, Self::DeepSeekAsr)
+    }
+}
+
+/// How a phrase is synthesized.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TtsProtocol {
+    /// `POST {base}/audio/speech`, JSON → audio bytes (OpenAI).
+    #[default]
+    OpenAiSpeech,
+    /// `POST {origin}/v1/tools/tts`, JSON `{text, voice_id, format}` → audio bytes (DeepSeek).
+    DeepSeekTts,
+    /// DashScope native `POST {host}/api/v1/services/aigc/multimodal-generation/generation`
+    /// → `output.audio.url` (Alibaba Cloud Bailian `qwen3-tts-flash`).
+    DashScopeTts,
+}
+
+impl TtsProtocol {
+    pub const ALL: [Self; 3] = [Self::OpenAiSpeech, Self::DeepSeekTts, Self::DashScopeTts];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::OpenAiSpeech => "openai-speech",
+            Self::DeepSeekTts => "deepseek-tts",
+            Self::DashScopeTts => "dashscope-tts",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|p| p.as_str().eq_ignore_ascii_case(s.trim()))
+    }
+
+    pub fn needs_model(self) -> bool {
+        !matches!(self, Self::DeepSeekTts)
+    }
+}
+
+/// Chat Completions body dialect.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ChatDialect {
+    /// `max_tokens`, `temperature`, `top_p` (most OpenAI-compatible services).
+    #[default]
+    Classic,
+    /// `max_completion_tokens` and no sampling fields: current OpenAI models (GPT-5 family)
+    /// reject `max_tokens` and non-default sampling.
+    OpenAi,
+}
+
+/// A cloud feature that uses a provider.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Feature {
+    Asr,
+    Translation,
+    Summary,
+    Tts,
+}
+
+impl Feature {
+    pub const ALL: [Self; 4] = [Self::Asr, Self::Translation, Self::Summary, Self::Tts];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Asr => "asr",
+            Self::Translation => "translation",
+            Self::Summary => "summary",
+            Self::Tts => "tts",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|f| f.as_str().eq_ignore_ascii_case(s.trim()))
+    }
+}
+
+// ----- stored settings -------------------------------------------------------------------------
+
+/// One provider profile. Base URL and API key are secrets, stored under [`Self::id`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct ApiProvider {
+    /// `[a-z0-9-]`, unique; names the secret files.
+    pub id: String,
+    /// `bailian` | `openai` | `deepseek` | `custom`.
+    pub preset: String,
+    pub name: String,
+    /// Bailian only: `cn` (Beijing), `intl` (Singapore) or `us` (Virginia). Fills the base URL.
+    pub region: String,
+    /// Bailian only, optional: a workspace id for the workspace-specific host.
+    pub workspace_id: String,
+    /// Bearer | ApiKeyHeader | None.
+    pub auth_mode: String,
+    pub header_name: String,
+    /// Empty = system proxy.
+    pub proxy: String,
+    /// Appended as `api-version` to chat requests when set (Azure OpenAI).
+    pub api_version: String,
+    pub timeout_seconds: i32,
+    pub max_retries: i32,
+    /// The stored address is the complete chat request URL, used verbatim (a gateway whose
+    /// address does not end in `/chat/completions`). Other endpoints are not available then.
+    pub exact_chat_url: bool,
+}
+
+impl Default for ApiProvider {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            preset: PRESET_CUSTOM.into(),
+            name: String::new(),
+            region: String::new(),
+            workspace_id: String::new(),
+            auth_mode: "Bearer".into(),
+            header_name: "Authorization".into(),
+            proxy: String::new(),
+            api_version: String::new(),
+            timeout_seconds: 60,
+            max_retries: 2,
+            exact_chat_url: false,
+        }
+    }
+}
+
+impl ApiProvider {
+    pub fn preset(&self) -> &'static Preset {
+        preset(&self.preset)
+    }
+
+    pub fn dialect(&self) -> ChatDialect {
+        if self.preset == PRESET_OPENAI { ChatDialect::OpenAi } else { ChatDialect::Classic }
+    }
+
+    pub fn display_name(&self) -> String {
+        if self.name.trim().is_empty() { self.preset().name.to_string() } else { self.name.trim().to_string() }
+    }
+
+    /// Repairs out-of-range values from a hand-edited file.
+    pub fn normalize(&mut self) {
+        if !crate::user::AUTH_MODES.contains(&self.auth_mode.as_str()) {
+            self.auth_mode = "Bearer".into();
+        }
+        if self.header_name.trim().is_empty() {
+            self.header_name = if self.auth_mode == "ApiKeyHeader" { "api-key".into() } else { "Authorization".into() };
+        }
+        if find_preset(&self.preset).is_none() {
+            self.preset = PRESET_CUSTOM.into();
+        }
+        self.timeout_seconds = self.timeout_seconds.clamp(*PROVIDER_TIMEOUT_SECONDS.start(), *PROVIDER_TIMEOUT_SECONDS.end());
+        self.max_retries = self.max_retries.clamp(*PROVIDER_MAX_RETRIES.start(), *PROVIDER_MAX_RETRIES.end());
+    }
+}
+
+/// `true` for ids safe to use in a file name.
+pub fn valid_provider_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 40 && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// A fresh provider id (`p` + 10 hex digits).
+pub fn new_provider_id() -> String {
+    format!("p{}", &uuid::Uuid::new_v4().simple().to_string()[..10])
+}
+
+/// The model choice of one feature.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct FeatureSettings {
+    /// Empty = the primary provider.
+    pub provider_id: String,
+    pub model: String,
+    /// ASR / TTS protocol id; empty = the provider preset's default.
+    pub protocol: String,
+    /// TTS voice.
+    pub voice: String,
+    /// ASR: parallel segment requests (1–8).
+    pub max_concurrency: i32,
+}
+
+impl Default for FeatureSettings {
+    fn default() -> Self {
+        Self { provider_id: String::new(), model: String::new(), protocol: String::new(), voice: String::new(), max_concurrency: 2 }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct ApiFeatures {
+    pub asr: FeatureSettings,
+    pub translation: FeatureSettings,
+    pub summary: FeatureSettings,
+    pub tts: FeatureSettings,
+}
+
+impl ApiFeatures {
+    pub fn get(&self, f: Feature) -> &FeatureSettings {
+        match f {
+            Feature::Asr => &self.asr,
+            Feature::Translation => &self.translation,
+            Feature::Summary => &self.summary,
+            Feature::Tts => &self.tts,
+        }
+    }
+
+    pub fn get_mut(&mut self, f: Feature) -> &mut FeatureSettings {
+        match f {
+            Feature::Asr => &mut self.asr,
+            Feature::Translation => &mut self.translation,
+            Feature::Summary => &mut self.summary,
+            Feature::Tts => &mut self.tts,
+        }
+    }
+}
+
+// ----- presets ---------------------------------------------------------------------------------
+
+/// Recommended settings of one feature for a preset. `None` in [`Preset`] = not supported.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FeaturePreset {
+    /// ASR / TTS protocol id (empty for chat features).
+    pub protocol: &'static str,
+    pub model: &'static str,
+    pub models: &'static [&'static str],
+    pub voice: &'static str,
+    pub voices: &'static [&'static str],
+}
+
+const fn chat(model: &'static str, models: &'static [&'static str]) -> Option<FeaturePreset> {
+    Some(FeaturePreset { protocol: "", model, models, voice: "", voices: &[] })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Preset {
+    pub id: &'static str,
+    /// Shown in the UI (the UI localizes `Api.Preset.<id>`; this is the fallback).
+    pub name: &'static str,
+    /// `(region id, base URL)`; the first is the default. Empty for `custom`.
+    pub regions: &'static [(&'static str, &'static str)],
+    pub asr: Option<FeaturePreset>,
+    pub translation: Option<FeaturePreset>,
+    pub summary: Option<FeaturePreset>,
+    pub tts: Option<FeaturePreset>,
+    /// Official documentation the values come from (docs/Rust.md lists them with dates).
+    pub docs: &'static [&'static str],
+}
+
+impl Preset {
+    pub fn feature(&self, f: Feature) -> Option<&FeaturePreset> {
+        match f {
+            Feature::Asr => self.asr.as_ref(),
+            Feature::Translation => self.translation.as_ref(),
+            Feature::Summary => self.summary.as_ref(),
+            Feature::Tts => self.tts.as_ref(),
+        }
+    }
+
+    /// Base URL for a region (and, for Bailian, an optional workspace id).
+    pub fn base_url(&self, region: &str, workspace_id: &str) -> String {
+        let ws = workspace_id.trim();
+        if self.id == PRESET_BAILIAN && !ws.is_empty() && valid_workspace_id(ws) {
+            match region {
+                "intl" => return format!("https://{ws}.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1"),
+                "us" => {}
+                _ => return format!("https://{ws}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"),
+            }
+        }
+        self.regions
+            .iter()
+            .find(|(id, _)| *id == region)
+            .or_else(|| self.regions.first())
+            .map(|(_, url)| url.to_string())
+            .unwrap_or_default()
+    }
+}
+
+fn valid_workspace_id(ws: &str) -> bool {
+    ws.len() <= 64 && ws.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+/// Verified on 2026-12-15; see docs/Rust.md "API 设置" for the sources and caveats.
+pub const PRESETS: [Preset; 4] = [
+    Preset {
+        id: PRESET_BAILIAN,
+        name: "阿里云百炼（通义）",
+        regions: &[
+            ("cn", "https://dashscope.aliyuncs.com/compatible-mode/v1"),
+            ("intl", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"),
+            ("us", "https://dashscope-us.aliyuncs.com/compatible-mode/v1"),
+        ],
+        asr: Some(FeaturePreset { protocol: "qwen-asr", model: "qwen3-asr-flash", models: &["qwen3-asr-flash"], voice: "", voices: &[] }),
+        translation: chat("qwen-flash", &["qwen-flash", "qwen-plus", "qwen-turbo", "qwen3-max"]),
+        summary: chat("qwen-plus", &["qwen-plus", "qwen-flash", "qwen3-max"]),
+        tts: Some(FeaturePreset {
+            protocol: "dashscope-tts",
+            model: "qwen3-tts-flash",
+            models: &["qwen3-tts-flash", "qwen-tts"],
+            voice: "Cherry",
+            voices: &["Cherry"],
+        }),
+        docs: &[
+            "https://help.aliyun.com/en/model-studio/base-url",
+            "https://help.aliyun.com/en/model-studio/qwen-asr-api-reference",
+            "https://help.aliyun.com/en/model-studio/qwen-tts-api",
+            "https://help.aliyun.com/zh/model-studio/machine-translation",
+        ],
+    },
+    Preset {
+        id: PRESET_OPENAI,
+        name: "OpenAI (ChatGPT)",
+        regions: &[("global", "https://api.openai.com/v1")],
+        asr: Some(FeaturePreset {
+            protocol: "openai-transcriptions",
+            model: "gpt-transcribe",
+            models: &["gpt-transcribe", "gpt-4o-mini-transcribe", "gpt-4o-transcribe"],
+            voice: "",
+            voices: &[],
+        }),
+        translation: chat("gpt-5.4-mini", &["gpt-5.4-mini", "gpt-5.4-nano"]),
+        summary: chat("gpt-5.4-mini", &["gpt-5.4-mini", "gpt-5.4-nano"]),
+        tts: Some(FeaturePreset {
+            protocol: "openai-speech",
+            model: "gpt-4o-mini-tts",
+            models: &["gpt-4o-mini-tts", "tts-1", "tts-1-hd"],
+            voice: "alloy",
+            voices: &["alloy", "ash", "ballad", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer", "verse", "marin", "cedar"],
+        }),
+        docs: &[
+            "https://developers.openai.com/api/docs/guides/speech-to-text",
+            "https://developers.openai.com/api/docs/guides/text-to-speech",
+            "https://developers.openai.com/api/docs/models/gpt-5.4-mini",
+            "https://developers.openai.com/api/docs/deprecations",
+        ],
+    },
+    Preset {
+        id: PRESET_DEEPSEEK,
+        name: "DeepSeek",
+        regions: &[("global", "https://api.deepseek.com")],
+        asr: Some(FeaturePreset { protocol: "deepseek-asr", model: "", models: &[], voice: "", voices: &[] }),
+        translation: chat("deepseek-flash", &["deepseek-flash", "deepseek-v4-pro"]),
+        summary: chat("deepseek-flash", &["deepseek-flash", "deepseek-v4-pro"]),
+        tts: Some(FeaturePreset { protocol: "deepseek-tts", model: "", models: &[], voice: "stella", voices: &["stella", "tide"] }),
+        docs: &[
+            "https://api-docs.deepseek.com/",
+            "https://api-docs.deepseek.com/guides/asr",
+            "https://api-docs.deepseek.com/guides/tts",
+        ],
+    },
+    Preset {
+        id: PRESET_CUSTOM,
+        name: "自定义 OpenAI 兼容",
+        regions: &[],
+        asr: Some(FeaturePreset { protocol: "chat-audio", model: "", models: &[], voice: "", voices: &[] }),
+        translation: chat("", &[]),
+        summary: chat("", &[]),
+        tts: Some(FeaturePreset { protocol: "openai-speech", model: "", models: &[], voice: "", voices: &[] }),
+        docs: &[],
+    },
+];
+
+pub fn find_preset(id: &str) -> Option<&'static Preset> {
+    PRESETS.iter().find(|p| p.id.eq_ignore_ascii_case(id.trim()))
+}
+
+/// The preset for an id; unknown ids are `custom`.
+pub fn preset(id: &str) -> &'static Preset {
+    find_preset(id).unwrap_or(&PRESETS[3])
+}
+
+/// A provider filled from a preset (region default, recommended timeout).
+pub fn provider_from_preset(preset_id: &str, region: &str) -> ApiProvider {
+    let p = preset(preset_id);
+    let region = if p.regions.iter().any(|(id, _)| *id == region) {
+        region.to_string()
+    } else {
+        p.regions.first().map(|(id, _)| id.to_string()).unwrap_or_default()
+    };
+    ApiProvider { id: new_provider_id(), preset: p.id.into(), name: p.name.into(), region, ..ApiProvider::default() }
+}
+
+/// The preset's recommendation for `feature` (model, protocol, voice), keeping ASR concurrency.
+pub fn feature_from_preset(preset_id: &str, feature: Feature, provider_id: &str, keep: &FeatureSettings) -> FeatureSettings {
+    let fp = preset(preset_id).feature(feature).copied();
+    FeatureSettings {
+        provider_id: provider_id.to_string(),
+        model: fp.map(|f| f.model.to_string()).unwrap_or_default(),
+        protocol: fp.map(|f| f.protocol.to_string()).unwrap_or_default(),
+        voice: fp.map(|f| f.voice.to_string()).unwrap_or_default(),
+        max_concurrency: keep.max_concurrency,
+    }
+}
+
+/// Guess the preset from a stored address (migration and ad-hoc CLI providers).
+pub fn detect_preset(url: &str) -> &'static str {
+    let host = url
+        .trim()
+        .split("://")
+        .nth(1)
+        .unwrap_or("")
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or("")
+        .rsplit('@')
+        .next()
+        .unwrap_or("")
+        .split(':')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if host == "api.openai.com" {
+        PRESET_OPENAI
+    } else if host == "api.deepseek.com" {
+        PRESET_DEEPSEEK
+    } else if host.ends_with("dashscope.aliyuncs.com")
+        || host.ends_with("dashscope-intl.aliyuncs.com")
+        || host.ends_with("dashscope-us.aliyuncs.com")
+        || host.ends_with(".maas.aliyuncs.com")
+    {
+        PRESET_BAILIAN
+    } else {
+        PRESET_CUSTOM
+    }
+}
+
+// ----- resolution ------------------------------------------------------------------------------
+
+/// The provider and model a feature uses now.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResolvedFeature {
+    pub feature: Feature,
+    pub provider: ApiProvider,
+    pub model: String,
+    pub asr_protocol: AsrProtocol,
+    pub tts_protocol: TtsProtocol,
+    pub voice: String,
+    pub max_concurrency: i32,
+}
+
+/// The provider for `feature`: its own when it names an existing one, otherwise the primary,
+/// otherwise the first provider. `None` when there are no providers.
+pub fn resolve_feature(providers: &[ApiProvider], primary_id: &str, features: &ApiFeatures, feature: Feature) -> Option<ResolvedFeature> {
+    let fs = features.get(feature);
+    let by_id = |id: &str| providers.iter().find(|p| !id.is_empty() && p.id == id);
+    let provider = by_id(&fs.provider_id).or_else(|| by_id(primary_id)).or_else(|| providers.first())?.clone();
+    let preset = provider.preset().feature(feature).copied();
+    let asr_protocol = AsrProtocol::parse(&fs.protocol)
+        .or_else(|| preset.and_then(|p| AsrProtocol::parse(p.protocol)))
+        .unwrap_or_default();
+    let tts_protocol = TtsProtocol::parse(&fs.protocol)
+        .or_else(|| preset.and_then(|p| TtsProtocol::parse(p.protocol)))
+        .unwrap_or_default();
+    let voice = if fs.voice.trim().is_empty() { preset.map(|p| p.voice.to_string()).unwrap_or_default() } else { fs.voice.trim().to_string() };
+    Some(ResolvedFeature {
+        feature,
+        provider,
+        model: fs.model.trim().to_string(),
+        asr_protocol,
+        tts_protocol,
+        voice,
+        max_concurrency: fs.max_concurrency.clamp(*ASR_MAX_CONCURRENCY.start(), *ASR_MAX_CONCURRENCY.end()),
+    })
+}
+
+impl ResolvedFeature {
+    /// The feature can send a request without a model name.
+    pub fn model_ok(&self) -> bool {
+        match self.feature {
+            Feature::Asr if !self.asr_protocol.needs_model() => true,
+            Feature::Tts if !self.tts_protocol.needs_model() => true,
+            _ => !self.model.is_empty(),
+        }
+    }
+}
+
+// ----- migration -------------------------------------------------------------------------------
+
+/// One API as configured before providers existed.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct LegacyApi {
+    /// The full chat request URL (DPAPI-decrypted).
+    pub endpoint: String,
+    pub key: Option<String>,
+    pub model: String,
+    pub auth_mode: String,
+    pub header_name: String,
+    pub proxy: String,
+    pub api_version: String,
+    pub timeout_seconds: i32,
+    pub max_retries: i32,
+}
+
+impl LegacyApi {
+    fn configured(&self) -> bool {
+        !self.endpoint.trim().is_empty() || self.key.as_deref().is_some_and(|k| !k.is_empty()) || !self.model.trim().is_empty()
+    }
+
+    /// The same service and credentials: one provider can serve both.
+    fn same_provider(&self, other: &Self) -> bool {
+        normalize_url(&self.endpoint) == normalize_url(&other.endpoint)
+            && self.key == other.key
+            && self.auth_mode.eq_ignore_ascii_case(&other.auth_mode)
+            && (self.auth_mode.eq_ignore_ascii_case("None") || self.header_name.trim().eq_ignore_ascii_case(other.header_name.trim()))
+            && self.proxy.trim() == other.proxy.trim()
+            && self.api_version.trim() == other.api_version.trim()
+    }
+}
+
+fn normalize_url(url: &str) -> String {
+    url.trim().trim_end_matches('/').to_ascii_lowercase()
+}
+
+/// A provider produced by migration with its secrets (written by [`migrate_legacy`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct MigratedProvider {
+    pub provider: ApiProvider,
+    pub base_url: String,
+    pub key: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct MigrationPlan {
+    pub providers: Vec<MigratedProvider>,
+    pub primary_id: String,
+    pub features: ApiFeatures,
+}
+
+/// Splits a legacy full chat URL into a provider base URL. `/chat/completions` (with any query)
+/// is kept as is: the request builder uses such a URL for chat directly and strips the suffix for
+/// other endpoints. Anything else is a gateway URL and gets `exact_chat_url`.
+fn legacy_base(endpoint: &str) -> (String, bool) {
+    let e = endpoint.trim();
+    let path = e.split(['?', '#']).next().unwrap_or("").trim_end_matches('/');
+    if e.is_empty() || path.to_ascii_lowercase().ends_with("/chat/completions") {
+        (e.to_string(), false)
+    } else {
+        (e.to_string(), true)
+    }
+}
+
+fn provider_from_legacy(api: &LegacyApi, id: &str) -> MigratedProvider {
+    let preset_id = detect_preset(&api.endpoint);
+    let (base_url, exact) = legacy_base(&api.endpoint);
+    let host = base_url.split("://").nth(1).and_then(|r| r.split(['/', '?']).next()).unwrap_or("").to_string();
+    let mut provider = ApiProvider {
+        id: id.to_string(),
+        preset: preset_id.into(),
+        name: if host.is_empty() { preset(preset_id).name.to_string() } else { host },
+        auth_mode: if api.auth_mode.trim().is_empty() { "Bearer".into() } else { api.auth_mode.trim().to_string() },
+        header_name: api.header_name.trim().to_string(),
+        proxy: api.proxy.trim().to_string(),
+        api_version: api.api_version.trim().to_string(),
+        timeout_seconds: api.timeout_seconds,
+        max_retries: api.max_retries,
+        exact_chat_url: exact,
+        ..ApiProvider::default()
+    };
+    if preset_id == PRESET_BAILIAN {
+        provider.region = if base_url.contains("dashscope-intl.") || base_url.contains(".ap-southeast-1.") {
+            "intl".into()
+        } else if base_url.contains("dashscope-us.") {
+            "us".into()
+        } else {
+            "cn".into()
+        };
+    }
+    provider.normalize();
+    MigratedProvider { provider, base_url, key: api.key.clone().filter(|k| !k.is_empty()) }
+}
+
+/// Providers and feature choices for the legacy translation and ASR settings. Both point to the
+/// same service with the same key (and auth, proxy, api-version) → one provider whose timeout and
+/// retries are the larger of the two. Summary used the translation API, so it follows it.
+pub fn plan_migration(translation: &LegacyApi, asr: &LegacyApi, asr_max_concurrency: i32) -> MigrationPlan {
+    plan_migration_with_ids(translation, asr, asr_max_concurrency, &mut new_provider_id)
+}
+
+pub fn plan_migration_with_ids(
+    translation: &LegacyApi,
+    asr: &LegacyApi,
+    asr_max_concurrency: i32,
+    next_id: &mut dyn FnMut() -> String,
+) -> MigrationPlan {
+    let mut plan = MigrationPlan::default();
+    let tr = translation.configured().then(|| provider_from_legacy(translation, &next_id()));
+    let asr_provider = match &tr {
+        _ if !asr.configured() => None,
+        Some(t) if translation.same_provider(asr) => {
+            plan.providers.push(plan_shared(t, asr));
+            None
+        }
+        _ => Some(provider_from_legacy(asr, &next_id())),
+    };
+    let tr_id = tr.as_ref().map(|p| p.provider.id.clone());
+    if plan.providers.is_empty()
+        && let Some(tr) = tr
+    {
+        plan.providers.push(tr);
+    }
+    let asr_id = match asr_provider {
+        Some(p) => {
+            let id = p.provider.id.clone();
+            plan.providers.push(p);
+            Some(id)
+        }
+        None if asr.configured() => tr_id.clone(),
+        None => None,
+    };
+    plan.primary_id = tr_id.clone().or_else(|| asr_id.clone()).unwrap_or_default();
+    let model = translation.model.trim().to_string();
+    if let Some(id) = &tr_id {
+        plan.features.translation = FeatureSettings { provider_id: id.clone(), model: model.clone(), ..FeatureSettings::default() };
+        plan.features.summary = FeatureSettings { provider_id: id.clone(), model, ..FeatureSettings::default() };
+    }
+    plan.features.asr = FeatureSettings {
+        provider_id: asr_id.unwrap_or_default(),
+        model: asr.model.trim().to_string(),
+        // The legacy ASR mode always sent chat completions with input_audio.
+        protocol: if asr.configured() { AsrProtocol::ChatAudio.as_str().into() } else { String::new() },
+        max_concurrency: asr_max_concurrency.clamp(*ASR_MAX_CONCURRENCY.start(), *ASR_MAX_CONCURRENCY.end()),
+        ..FeatureSettings::default()
+    };
+    plan
+}
+
+fn plan_shared(tr: &MigratedProvider, asr: &LegacyApi) -> MigratedProvider {
+    let mut shared = tr.clone();
+    shared.provider.timeout_seconds = shared.provider.timeout_seconds.max(asr.timeout_seconds);
+    shared.provider.max_retries = shared.provider.max_retries.max(asr.max_retries);
+    shared.provider.normalize();
+    shared
+}
+
+/// Outcome of [`migrate_legacy`].
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct MigrationReport {
+    pub migrated: bool,
+    pub providers: usize,
+    pub backup: Option<std::path::PathBuf>,
+    /// Legacy secrets that could not be decrypted (left in place; the provider has no key).
+    pub unreadable: Vec<&'static str>,
+}
+
+/// Admin defaults from `appsettings.json` used when the user never saved a translation endpoint.
+#[derive(Debug, Clone, Default)]
+pub struct LegacyDefaults {
+    pub translation_endpoint: String,
+    pub translation_model: String,
+    pub translation_api_version: String,
+}
+
+/// Reads the legacy settings and secrets of `settings`.
+pub fn legacy_from(settings: &crate::UserSettings, secrets: &crate::SecretStore, defaults: &LegacyDefaults) -> (LegacyApi, LegacyApi, Vec<&'static str>) {
+    let mut unreadable = Vec::new();
+    let mut read = |r: Result<Option<String>, crate::SecretError>, what: &'static str| match r {
+        Ok(v) => v.filter(|s| !s.trim().is_empty()),
+        Err(_) => {
+            unreadable.push(what);
+            None
+        }
+    };
+    let tr_endpoint = read(secrets.read_endpoint(), "translation.endpoint").unwrap_or_else(|| defaults.translation_endpoint.trim().to_string());
+    let tr_key = read(secrets.read_api_key().map(Some).or_else(not_configured), "translation.key");
+    let asr_endpoint = read(secrets.read_asr_endpoint(), "asr.endpoint").unwrap_or_default();
+    let asr_key = read(secrets.read_asr_api_key().map(Some).or_else(not_configured), "asr.key");
+    let translation = LegacyApi {
+        endpoint: tr_endpoint,
+        key: tr_key,
+        model: if settings.translation_model.trim().is_empty() { defaults.translation_model.clone() } else { settings.translation_model.clone() },
+        auth_mode: settings.translation_auth_mode.clone(),
+        header_name: settings.translation_header_name.clone(),
+        proxy: settings.translation_proxy.clone(),
+        api_version: if settings.translation_api_version.trim().is_empty() {
+            defaults.translation_api_version.clone()
+        } else {
+            settings.translation_api_version.clone()
+        },
+        timeout_seconds: settings.translation_timeout_seconds,
+        max_retries: settings.translation_max_retries,
+    };
+    let asr = LegacyApi {
+        endpoint: asr_endpoint,
+        key: asr_key,
+        model: settings.asr_api_model.clone(),
+        auth_mode: settings.asr_api_auth_mode.clone(),
+        header_name: settings.asr_api_header_name.clone(),
+        proxy: settings.asr_api_proxy.clone(),
+        api_version: String::new(),
+        timeout_seconds: settings.asr_api_timeout_seconds,
+        max_retries: settings.asr_api_max_retries,
+    };
+    (translation, asr, unreadable)
+}
+
+fn not_configured(e: crate::SecretError) -> Result<Option<String>, crate::SecretError> {
+    match e {
+        crate::SecretError::NotConfigured => Ok(None),
+        other => Err(other),
+    }
+}
+
+/// Puts a plan into `settings` (without touching secrets).
+pub fn apply_plan(settings: &mut crate::UserSettings, plan: &MigrationPlan) {
+    settings.api_providers = plan.providers.iter().map(|p| p.provider.clone()).collect();
+    settings.primary_provider_id = plan.primary_id.clone();
+    settings.api_features = plan.features.clone();
+    settings.api_settings_version = API_SETTINGS_VERSION;
+}
+
+/// Migrates once (`ApiSettingsVersion` 0 → 1): writes the provider secrets, backs up
+/// `settings.json` as `settings.json.pre-api-providers.bak` (first time only) and saves the new
+/// settings. The legacy fields and secret files stay as they were.
+pub fn migrate_legacy(
+    store: &crate::UserSettingsStore,
+    settings: &mut crate::UserSettings,
+    secrets: &crate::SecretStore,
+    defaults: &LegacyDefaults,
+) -> Result<MigrationReport, String> {
+    if settings.api_settings_version >= API_SETTINGS_VERSION {
+        return Ok(MigrationReport::default());
+    }
+    let (translation, asr, unreadable) = legacy_from(settings, secrets, defaults);
+    let plan = plan_migration(&translation, &asr, settings.asr_api_max_concurrency);
+    for p in &plan.providers {
+        if !p.base_url.is_empty() {
+            secrets.save_provider_url(&p.provider.id, &p.base_url).map_err(|e| e.to_string())?;
+        }
+        if let Some(key) = &p.key {
+            secrets.save_provider_key(&p.provider.id, key).map_err(|e| e.to_string())?;
+        }
+    }
+    let backup = store.backup_once("pre-api-providers").map_err(|e| e.to_string())?;
+    apply_plan(settings, &plan);
+    store.save(settings).map_err(|e| e.to_string())?;
+    Ok(MigrationReport { migrated: true, providers: plan.providers.len(), backup, unreadable })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ids() -> impl FnMut() -> String {
+        let mut n = 0;
+        move || {
+            n += 1;
+            format!("p{n}")
+        }
+    }
+
+    fn legacy(endpoint: &str, key: Option<&str>, model: &str) -> LegacyApi {
+        LegacyApi {
+            endpoint: endpoint.into(),
+            key: key.map(str::to_string),
+            model: model.into(),
+            auth_mode: "Bearer".into(),
+            header_name: "Authorization".into(),
+            timeout_seconds: 30,
+            max_retries: 3,
+            ..LegacyApi::default()
+        }
+    }
+
+    #[test]
+    fn same_endpoint_and_key_become_one_provider() {
+        let tr = legacy("https://api.openai.com/v1/chat/completions", Some("k"), "gpt-x");
+        let asr = LegacyApi { timeout_seconds: 90, max_retries: 2, model: "gpt-audio".into(), ..legacy("https://api.openai.com/v1/chat/completions/", Some("k"), "") };
+        let plan = plan_migration_with_ids(&tr, &asr, 3, &mut ids());
+        assert_eq!(plan.providers.len(), 1);
+        let p = &plan.providers[0];
+        assert_eq!((p.provider.id.as_str(), p.provider.preset.as_str()), ("p1", PRESET_OPENAI));
+        assert_eq!((p.provider.timeout_seconds, p.provider.max_retries), (90, 3));
+        assert_eq!(p.base_url, "https://api.openai.com/v1/chat/completions");
+        assert!(!p.provider.exact_chat_url);
+        assert_eq!(p.key.as_deref(), Some("k"));
+        assert_eq!(plan.primary_id, "p1");
+        assert_eq!(plan.features.translation.provider_id, "p1");
+        assert_eq!(plan.features.translation.model, "gpt-x");
+        assert_eq!(plan.features.summary.model, "gpt-x");
+        assert_eq!(plan.features.asr.provider_id, "p1");
+        assert_eq!(plan.features.asr.model, "gpt-audio");
+        assert_eq!(plan.features.asr.protocol, "chat-audio");
+        assert_eq!(plan.features.asr.max_concurrency, 3);
+    }
+
+    #[test]
+    fn different_keys_or_endpoints_stay_separate() {
+        let tr = legacy("https://gw.example/v1/chat/completions", Some("a"), "m1");
+        let asr = legacy("https://gw.example/v1/chat/completions", Some("b"), "m2");
+        let plan = plan_migration_with_ids(&tr, &asr, 2, &mut ids());
+        assert_eq!(plan.providers.len(), 2);
+        assert_eq!(plan.providers[0].key.as_deref(), Some("a"));
+        assert_eq!(plan.providers[1].key.as_deref(), Some("b"));
+        assert_eq!(plan.primary_id, "p1");
+        assert_eq!(plan.features.asr.provider_id, "p2");
+        assert_eq!(plan.features.translation.provider_id, "p1");
+
+        let asr = LegacyApi { api_version: "2024-01-01".into(), ..legacy("https://gw.example/v1/chat/completions", Some("a"), "m2") };
+        assert_eq!(plan_migration_with_ids(&tr, &asr, 2, &mut ids()).providers.len(), 2, "api-version differs");
+    }
+
+    #[test]
+    fn only_asr_or_nothing_configured() {
+        let none = LegacyApi::default();
+        let asr = LegacyApi { auth_mode: "ApiKeyHeader".into(), header_name: "api-key".into(), ..legacy("https://x.example/openai/deployments/a/chat/completions?api-version=1", Some("k"), "m") };
+        let plan = plan_migration_with_ids(&none, &asr, 9, &mut ids());
+        assert_eq!(plan.providers.len(), 1);
+        assert_eq!(plan.primary_id, "p1");
+        assert_eq!(plan.features.asr.provider_id, "p1");
+        assert_eq!(plan.features.asr.max_concurrency, 8);
+        assert!(plan.features.translation.provider_id.is_empty());
+        assert_eq!(plan.providers[0].provider.auth_mode, "ApiKeyHeader");
+        assert_eq!(plan.providers[0].provider.header_name, "api-key");
+        assert!(!plan.providers[0].provider.exact_chat_url, "query after /chat/completions is fine");
+
+        let plan = plan_migration_with_ids(&none, &none, 2, &mut ids());
+        assert!(plan.providers.is_empty());
+        assert!(plan.primary_id.is_empty());
+        assert!(plan.features.asr.protocol.is_empty());
+    }
+
+    #[test]
+    fn gateway_urls_keep_the_exact_url_and_presets_are_detected() {
+        let tr = legacy("https://gw.example/api/invoke?code=secret", Some("k"), "m");
+        let plan = plan_migration_with_ids(&tr, &LegacyApi::default(), 2, &mut ids());
+        assert!(plan.providers[0].provider.exact_chat_url);
+        assert_eq!(plan.providers[0].base_url, "https://gw.example/api/invoke?code=secret");
+        assert_eq!(plan.providers[0].provider.name, "gw.example");
+        assert_eq!(detect_preset("https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions"), PRESET_BAILIAN);
+        assert_eq!(detect_preset("https://ws1.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"), PRESET_BAILIAN);
+        assert_eq!(detect_preset("https://API.DeepSeek.com/chat/completions"), PRESET_DEEPSEEK);
+        assert_eq!(detect_preset("https://api.openai.com.evil.example/v1"), PRESET_CUSTOM);
+        assert_eq!(detect_preset("not a url"), PRESET_CUSTOM);
+        let intl = plan_migration_with_ids(&legacy("https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions", None, "qwen-plus"), &LegacyApi::default(), 2, &mut ids());
+        assert_eq!((intl.providers[0].provider.preset.as_str(), intl.providers[0].provider.region.as_str()), (PRESET_BAILIAN, "intl"));
+        assert_eq!(intl.providers[0].key, None);
+    }
+
+    #[test]
+    fn presets_fill_base_urls_and_models() {
+        let b = preset(PRESET_BAILIAN);
+        assert_eq!(b.base_url("cn", ""), "https://dashscope.aliyuncs.com/compatible-mode/v1");
+        assert_eq!(b.base_url("intl", ""), "https://dashscope-intl.aliyuncs.com/compatible-mode/v1");
+        assert_eq!(b.base_url("us", ""), "https://dashscope-us.aliyuncs.com/compatible-mode/v1");
+        assert_eq!(b.base_url("cn", "ws-1"), "https://ws-1.cn-beijing.maas.aliyuncs.com/compatible-mode/v1");
+        assert_eq!(b.base_url("intl", "ws-1"), "https://ws-1.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1");
+        assert_eq!(b.base_url("us", "ws-1"), "https://dashscope-us.aliyuncs.com/compatible-mode/v1");
+        assert_eq!(b.base_url("cn", "bad/host"), "https://dashscope.aliyuncs.com/compatible-mode/v1");
+        assert_eq!(b.base_url("mars", ""), "https://dashscope.aliyuncs.com/compatible-mode/v1");
+        assert_eq!(preset(PRESET_OPENAI).base_url("", ""), "https://api.openai.com/v1");
+        assert_eq!(preset(PRESET_DEEPSEEK).base_url("", ""), "https://api.deepseek.com");
+        assert_eq!(preset(PRESET_CUSTOM).base_url("", ""), "");
+        assert_eq!(preset("nope").id, PRESET_CUSTOM);
+
+        let keep = FeatureSettings { max_concurrency: 5, ..FeatureSettings::default() };
+        let asr = feature_from_preset(PRESET_BAILIAN, Feature::Asr, "p1", &keep);
+        assert_eq!((asr.model.as_str(), asr.protocol.as_str(), asr.max_concurrency), ("qwen3-asr-flash", "qwen-asr", 5));
+        let tts = feature_from_preset(PRESET_OPENAI, Feature::Tts, "p1", &keep);
+        assert_eq!((tts.model.as_str(), tts.protocol.as_str(), tts.voice.as_str()), ("gpt-4o-mini-tts", "openai-speech", "alloy"));
+        let ds = feature_from_preset(PRESET_DEEPSEEK, Feature::Asr, "p2", &keep);
+        assert_eq!((ds.model.as_str(), ds.protocol.as_str()), ("", "deepseek-asr"));
+        assert_eq!(feature_from_preset(PRESET_DEEPSEEK, Feature::Translation, "p2", &keep).model, "deepseek-flash");
+
+        let p = provider_from_preset(PRESET_BAILIAN, "intl");
+        assert!(valid_provider_id(&p.id));
+        assert_eq!((p.preset.as_str(), p.region.as_str()), (PRESET_BAILIAN, "intl"));
+        assert_eq!(provider_from_preset(PRESET_BAILIAN, "x").region, "cn");
+        assert_eq!(p.dialect(), ChatDialect::Classic);
+        assert_eq!(provider_from_preset(PRESET_OPENAI, "").dialect(), ChatDialect::OpenAi);
+    }
+
+    #[test]
+    fn features_resolve_to_their_own_provider_or_the_primary() {
+        let a = ApiProvider { id: "a".into(), preset: PRESET_BAILIAN.into(), ..ApiProvider::default() };
+        let b = ApiProvider { id: "b".into(), preset: PRESET_DEEPSEEK.into(), ..ApiProvider::default() };
+        let providers = vec![a, b];
+        let mut features = ApiFeatures::default();
+        features.translation.model = " qwen-plus ".into();
+        features.asr = FeatureSettings { provider_id: "b".into(), max_concurrency: 0, ..FeatureSettings::default() };
+        features.tts = FeatureSettings { provider_id: "gone".into(), ..FeatureSettings::default() };
+
+        let tr = resolve_feature(&providers, "a", &features, Feature::Translation).unwrap();
+        assert_eq!((tr.provider.id.as_str(), tr.model.as_str()), ("a", "qwen-plus"));
+        let asr = resolve_feature(&providers, "a", &features, Feature::Asr).unwrap();
+        assert_eq!(asr.provider.id, "b");
+        assert_eq!(asr.asr_protocol, AsrProtocol::DeepSeekAsr, "preset default protocol");
+        assert_eq!(asr.max_concurrency, 1);
+        assert!(asr.model_ok(), "DeepSeek ASR has no model field");
+        let tts = resolve_feature(&providers, "a", &features, Feature::Tts).unwrap();
+        assert_eq!(tts.provider.id, "a", "a deleted provider falls back to the primary");
+        assert_eq!(tts.tts_protocol, TtsProtocol::DashScopeTts);
+        assert_eq!(tts.voice, "Cherry");
+        assert!(!tts.model_ok());
+        let summary = resolve_feature(&providers, "missing", &features, Feature::Summary).unwrap();
+        assert_eq!(summary.provider.id, "a", "no primary → the first provider");
+
+        features.asr.protocol = "chat-audio".into();
+        assert_eq!(resolve_feature(&providers, "a", &features, Feature::Asr).unwrap().asr_protocol, AsrProtocol::ChatAudio);
+        assert!(resolve_feature(&[], "a", &features, Feature::Asr).is_none());
+    }
+
+    #[test]
+    fn protocol_and_feature_ids_round_trip() {
+        for p in AsrProtocol::ALL {
+            assert_eq!(AsrProtocol::parse(p.as_str()), Some(p));
+        }
+        for p in TtsProtocol::ALL {
+            assert_eq!(TtsProtocol::parse(p.as_str()), Some(p));
+        }
+        for f in Feature::ALL {
+            assert_eq!(Feature::parse(f.as_str()), Some(f));
+        }
+        assert_eq!(AsrProtocol::parse("nope"), None);
+        assert!(valid_provider_id("p0a-1") && !valid_provider_id("../x") && !valid_provider_id("") && !valid_provider_id("P1"));
+    }
+
+    #[test]
+    fn old_settings_files_load_unmigrated_and_new_fields_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::UserSettingsStore::new(dir.path(), dir.path()).unwrap();
+        std::fs::write(store.path(), r#"{"TranslationModel":"gpt-x","AsrApiModel":"gpt-audio","AsrApiMaxConcurrency":4}"#).unwrap();
+        let s = store.load().settings;
+        assert_eq!(s.api_settings_version, 0);
+        assert!(s.api_providers.is_empty());
+        let mut s = s;
+        s.api_providers.push(ApiProvider { id: "p1".into(), preset: "weird".into(), timeout_seconds: 9999, ..ApiProvider::default() });
+        s.api_providers.push(ApiProvider { id: "p1".into(), ..ApiProvider::default() });
+        s.api_providers.push(ApiProvider { id: "Bad Id".into(), ..ApiProvider::default() });
+        s.primary_provider_id = "gone".into();
+        s.api_features.asr.max_concurrency = 50;
+        store.save(&s).unwrap();
+        let text = std::fs::read_to_string(store.path()).unwrap();
+        assert!(text.contains("\"ApiProviders\"") && text.contains("\"ApiFeatures\"") && text.contains("\"PrimaryProviderId\""), "{text}");
+        let loaded = store.load().settings;
+        assert_eq!(loaded.api_providers.len(), 1, "duplicates and invalid ids are dropped");
+        assert_eq!(loaded.api_providers[0].preset, PRESET_CUSTOM);
+        assert_eq!(loaded.api_providers[0].timeout_seconds, 600);
+        assert_eq!(loaded.primary_provider_id, "p1");
+        assert_eq!(loaded.api_features.asr.max_concurrency, 8);
+        assert_eq!(loaded.translation_model, "gpt-x", "legacy fields are kept");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn migrate_legacy_writes_provider_secrets_and_a_backup_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::UserSettingsStore::new(dir.path(), dir.path()).unwrap();
+        std::fs::write(
+            store.path(),
+            r#"{"TranslationModel":"qwen-plus","TranslationTimeoutSeconds":30,"AsrApiModel":"qwen-omni","AsrApiTimeoutSeconds":120,"AsrApiMaxConcurrency":3,"CaptionMode":"LlmApi"}"#,
+        )
+        .unwrap();
+        let secrets_dir = dir.path().join("secrets");
+        let secrets = crate::SecretStore::new(&secrets_dir).unwrap();
+        let url = "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions";
+        secrets.save_endpoint(url).unwrap();
+        secrets.save_api_key("same-key").unwrap();
+        secrets.save_asr_endpoint(url).unwrap();
+        secrets.save_asr_api_key("same-key").unwrap();
+
+        let mut s = store.load().settings;
+        let report = migrate_legacy(&store, &mut s, &secrets, &LegacyDefaults::default()).unwrap();
+        assert!(report.migrated);
+        assert_eq!(report.providers, 1);
+        assert!(report.unreadable.is_empty());
+        let backup = report.backup.unwrap();
+        assert!(std::fs::read_to_string(&backup).unwrap().contains("qwen-omni"), "backup holds the old file");
+        assert_eq!(s.api_settings_version, API_SETTINGS_VERSION);
+        let p = &s.api_providers[0];
+        assert_eq!((p.preset.as_str(), p.region.as_str(), p.timeout_seconds), (PRESET_BAILIAN, "cn", 120));
+        assert_eq!(secrets.read_provider_key(&p.id).unwrap(), "same-key");
+        assert_eq!(secrets.read_provider_url(&p.id).unwrap().as_deref(), Some(url));
+        assert_eq!(s.api_features.asr.model, "qwen-omni");
+        assert_eq!(s.api_features.translation.model, "qwen-plus");
+        assert_eq!(s.api_features.asr.max_concurrency, 3);
+        // Legacy secrets and fields stay for older builds.
+        assert_eq!(secrets.read_api_key().unwrap(), "same-key");
+        let reloaded = store.load().settings;
+        assert_eq!(reloaded, s);
+        assert_eq!(reloaded.asr_api_model, "qwen-omni");
+
+        // Second run: nothing happens, the backup is not overwritten.
+        std::fs::write(&backup, "first").unwrap();
+        let mut again = reloaded;
+        let report = migrate_legacy(&store, &mut again, &secrets, &LegacyDefaults::default()).unwrap();
+        assert!(!report.migrated);
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), "first");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn migration_uses_admin_defaults_and_survives_unreadable_secrets() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::UserSettingsStore::new(dir.path(), dir.path()).unwrap();
+        let secrets_dir = dir.path().join("secrets");
+        let secrets = crate::SecretStore::new(&secrets_dir).unwrap();
+        std::fs::write(secrets_dir.join("asr.key"), b"garbage").unwrap();
+        secrets.save_asr_endpoint("https://asr.example/v1/chat/completions").unwrap();
+        let defaults = LegacyDefaults {
+            translation_endpoint: "https://admin.example/v1/chat/completions".into(),
+            translation_model: "admin-model".into(),
+            translation_api_version: String::new(),
+        };
+        let mut s = crate::UserSettings::default();
+        let report = migrate_legacy(&store, &mut s, &secrets, &defaults).unwrap();
+        assert_eq!(report.unreadable, vec!["asr.key"]);
+        assert_eq!(report.backup, None, "no settings file yet");
+        assert_eq!(s.api_providers.len(), 2);
+        assert_eq!(s.api_features.translation.model, "admin-model");
+        assert!(!secrets.has_provider_key(&s.api_features.asr.provider_id));
+        assert!(secrets_dir.join("asr.key").is_file(), "the unreadable file is kept");
+    }
+}

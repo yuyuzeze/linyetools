@@ -81,6 +81,14 @@ pub struct UserSettings {
     pub subtitle_original_color: String,
     pub subtitle_translation_color: String,
     pub subtitle_partial_opacity: f64,
+    /// Provider profiles (base URL and key are DPAPI secrets keyed by provider id).
+    pub api_providers: Vec<crate::api::ApiProvider>,
+    /// Used by every feature that does not pick its own provider.
+    pub primary_provider_id: String,
+    /// Provider and model per feature (speech recognition, translation, summary, TTS).
+    pub api_features: crate::api::ApiFeatures,
+    /// 0 = the `Translation*` / `AsrApi*` fields have not been migrated into providers yet.
+    pub api_settings_version: i32,
 }
 
 impl Default for UserSettings {
@@ -139,6 +147,11 @@ impl Default for UserSettings {
             subtitle_original_color: "#F5F5F5".into(),
             subtitle_translation_color: "#6FC3FF".into(),
             subtitle_partial_opacity: 0.6,
+            api_providers: Vec::new(),
+            primary_provider_id: String::new(),
+            api_features: crate::api::ApiFeatures::default(),
+            // Migration runs once on every install; with no legacy settings it only bumps this.
+            api_settings_version: 0,
         }
     }
 }
@@ -188,6 +201,18 @@ impl UserSettings {
         self.asr_api_timeout_seconds = clamp(self.asr_api_timeout_seconds, &ASR_API_TIMEOUT_SECONDS);
         self.asr_api_max_retries = clamp(self.asr_api_max_retries, &ASR_API_MAX_RETRIES);
         self.asr_api_max_concurrency = clamp(self.asr_api_max_concurrency, &ASR_API_MAX_CONCURRENCY);
+        let mut seen = std::collections::HashSet::new();
+        self.api_providers.retain(|p| crate::api::valid_provider_id(&p.id) && seen.insert(p.id.clone()));
+        for p in &mut self.api_providers {
+            p.normalize();
+        }
+        if !self.api_providers.iter().any(|p| p.id == self.primary_provider_id) {
+            self.primary_provider_id = self.api_providers.first().map(|p| p.id.clone()).unwrap_or_default();
+        }
+        for f in crate::api::Feature::ALL {
+            let fs = self.api_features.get_mut(f);
+            fs.max_concurrency = clamp(fs.max_concurrency, &crate::api::ASR_MAX_CONCURRENCY);
+        }
     }
 }
 
@@ -259,6 +284,21 @@ impl UserSettingsStore {
     pub fn save(&self, settings: &UserSettings) -> std::io::Result<()> {
         let json = serde_json::to_string_pretty(settings).map_err(std::io::Error::other)?;
         write_atomic(&self.path, json.as_bytes())
+    }
+
+    /// Copies `settings.json` to `settings.json.<tag>.bak` unless that backup already exists.
+    /// `None` when there is no settings file yet.
+    pub fn backup_once(&self, tag: &str) -> std::io::Result<Option<PathBuf>> {
+        let mut backup = self.path.as_os_str().to_owned();
+        backup.push(format!(".{tag}.bak"));
+        let backup = PathBuf::from(backup);
+        if !self.path.is_file() {
+            return Ok(None);
+        }
+        if !backup.exists() {
+            std::fs::copy(&self.path, &backup)?;
+        }
+        Ok(Some(backup))
     }
 
     fn is_recording_only_edition(&self) -> bool {
