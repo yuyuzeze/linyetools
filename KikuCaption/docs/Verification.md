@@ -183,3 +183,45 @@ final 的 p50 约 1.0 s，其中包含 VAD 要等的约 500 ms 静音；管线�
 | 同一词表，只把 `DNA`、`深掘りFM` 改成 `DNA = DNA`、`深掘りFM = 深掘りFM` | 解码不变，输出只差 `dna`→`DNA`、`深掘りfm`→`深掘りFM`（CER 14.56%，召回 11/19） |
 | `--hotwords asr-bench/hotwords/hotwords_136_display.txt`（另加 `ai`/`cto`/`vr` 和 ジェミニ、クロード、チャットGPT 等 AI 名称及替换） | 输出出现 AI ×2、CTO ×1、DNA ×3、VR ×5、深掘りFM ×1，没有残留的小写形式；Gemini/Claude/ChatGPT 未误插入。热词变多，解码也随之变化：CER 14.80%，召回 9/19 |
 | `scripts/publish-rust.ps1 -Edition Full -OutputRoot publish/run-20261215d` | 成功，53.5 MB，zip 20.77 MB，SHA-256 `5F0A5FA71A352C1B7D3A097D9D148D4FF5B5B6DBD4DB80DACC1FBAF1C7535862`；随后复制 `testdata\kiku-models\sherpa` 到 `models\sherpa`（652.8 MB），未启动程序。词典页的两列表格需在程序里手工确认 |
+
+## 2026-12-15 本地模式支持英语、中文
+
+本地字幕可选日语（默认）、英语、中文，每种语言一个模型，只加载所选语言的那一个：日语 Parakeet-ja CTC（不变），英语 Parakeet TDT 0.6B v3（sherpa transducer），中文 X-ASR zh-en（Zipformer transducer，带标点）。选型见 `asr-bench/multilang/REPORT.md`。英语、中文的热词由 sherpa `modified_beam_search` 解码；本地字幕段带本地识别语言，翻译跳过与界面语言相同的段。
+
+| 命令 | 结果 |
+|---|---|
+| `scripts/cargo-ucrt.sh test --workspace` | 288 通过，0 失败。这次在 `KIKU_SHERPA_REAL=1`、`KIKU_MODEL_DIR=testdata\kiku-models\sherpa` 下运行，真实模型测试也一起执行并通过 |
+| `scripts/cargo-ucrt.sh clippy --workspace --all-targets -- -D warnings` | 无告警 |
+| `cd rust/ui && npm run check` | 0 错误 0 警告 |
+| `KIKU_SHERPA_REAL=1 … test --release -p kiku-sherpa --test real` | 8 通过。日语 CTC 输出与之前逐字相同（10 s，RTF 0.041）；英语 v3 贪心 17 s 用 593 ms，热词 `Brigham` 把 “Bringham” 纠正，后半句保留，无关词 Kubernetes 未插入，含汉字的词被跳过；中文 X-ASR 14 s 用 217 ms，带标点 |
+| `KIKU_SHERPA_REAL=1 … test --release -p kiku-ctc --test real` | 通过（`今井智晃` → 加热词后 `今井智章`） |
+| `KIKU_SHERPA_REAL=1 … test --release -p kiku-app local_vad_captions_match_the_bench_cer` | 通过，CER **15.58%**、CER-kana **13.05%**，23 段 final，与之前相同 |
+
+各 crate 测试数：kiku-ai 35、kiku-app 14、kiku-audio 6、kiku-cli 25（库 24 + `local_transcribe` 1）、kiku-components 29、kiku-config 18、kiku-core 35、kiku-ctc 24、kiku-recording 11、kiku-sherpa 44（库 36 + `real` 8）、kiku-speech 32、kiku-storage 15。新增：本地语言解析与回落、设置字段读写与修复、英语内置词典、catalog 每种语言一个模型且文件齐全、模型状态带语言与热词能力、本地 final 带会话语言、sherpa transducer / SenseVoice / FireRed / Paraformer 配置、热词切分（`▁` 逐字、无全大写逐字母变体、`bpe.vocab` 模式跳过未覆盖字符）、全角标点空格、开始会议选项、CLI `--language`。
+
+release `kiku-cli transcribe --mode local --no-speakers --format json`（模型在 `testdata\kiku-models\sherpa`，catalog 布局，SHA-256 与 catalog 一致），用 `asr-bench/multilang/score_cli.py` 打分：
+
+| 语言 / 音频 | 配置 | 错误率 | 热词召回 | 墙钟（含加载） | 峰值内存 |
+|---|---|---|---|---|---|
+| 日语 136_5min | 贪心 | CER 15.58% | 4/19 | 18.3 s | 879 MB |
+| 日语 136_5min | `hotwords_136.txt`（kiku-ctc） | CER **14.56%** | **11/19**，误插入 1 | 19.3 s | 881 MB |
+| 英语 en_5min | 贪心 | WER 4.33% | 22/24 | 15.4 s | 1066 MB |
+| 英语 en_5min | `hotwords_en.txt`（16 词，sherpa beam + `bpe.vocab`） | WER **4.22%** | **23/24**，误插入 0 | 19.8 s | 1071 MB |
+| 中文 AISHELL-4 会议 | 贪心 | CER 3.80% | — | 9.5 s | 459 MB |
+| 中文 ASCEND 对话 | 贪心 | MER 19.35% | 18/22 | 8.6 s | 437 MB |
+| 中文 ASCEND 对话 | `hotwords_zh_ascend.txt`（16 词） | MER **18.91%** | **20/22**，误插入 0 | 8.5 s | 439 MB |
+
+日语两行与之前的验收数字逐字相同。英语、中文的错误率与 bench（`stream_sim` 的切段）略有差别，因为这里是应用自己的 VAD 管线。
+
+release `kiku-cli realtime … --seconds 300`（说话人开启，送音频方式同 `SessionMixer`，墙钟对齐）：
+
+| 语言 / 模型 | final 延迟 p50 / p90 / max | 首个 partial p50 / p90 | final 段数 | CPU RTF | 丢弃样本 | 错误率 | 模型加载 |
+|---|---|---|---|---|---|---|---|
+| 英语 / Parakeet v3 | 985 / 1357 / 1696 ms | 999 / 1331 ms | 23 | 3.6 | 0 | WER 4.33% | 3.69 s |
+| 中文 / X-ASR（会议音频） | 613 / 741 / 861 ms | 867 / 1324 ms | 36 | 2.8 | 0 | CER 3.80% | 3.25 s |
+
+final 延迟从语音段最后一帧算起，含 Silero 判定说完要等的 500 ms 静音；管线自己记的 final 平均延迟（段闭合之后）英语 590 ms、中文 158 ms。结果 JSON：`testdata\kiku-models\rt-latency-en.json`、`rt-latency-zh.json`。日语的实时延迟沿用上面「本地字幕实时延迟」一节（1008 / 1423 ms）。
+
+| 命令 | 结果 |
+|---|---|
+| `scripts/publish-rust.ps1 -Edition Full -OutputRoot publish/run-20261215e` | 成功，53.6 MB，zip 20.8 MB，SHA-256 `D53004F22B7FAC7295FCD9644099758828CC480358F38D95DE38F6124C3537DD`；随后复制 `testdata\kiku-models\sherpa` 到 `models\sherpa`（13 个文件，1460.9 MB，含日语、英语、中文模型、VAD 与说话人模型），未启动程序。设置页、首页的本地语言选择和环境页的三个模型需在程序里手工确认 |

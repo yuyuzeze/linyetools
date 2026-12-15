@@ -1,8 +1,8 @@
 # 开发说明（Rust + Tauri 2 + Svelte）
 
 KikuCaption 由 Rust（Tauri 2）后端与 Svelte 5 前端组成，源码位于 `rust/`。数据格式与旧版本保持一致，
-已有用户数据可直接沿用。识别在进程内完成：sherpa-onnx 提供本地 CTC、Silero VAD 与说话人嵌入；
-不再有独立的识别子进程。
+已有用户数据可直接沿用。识别在进程内完成：sherpa-onnx 提供本地识别（日语 Parakeet CTC、英语 Parakeet v3、
+中文 X-ASR）、Silero VAD 与说话人嵌入；不再有独立的识别子进程。
 
 | 项目 | 实测 |
 |---|---|
@@ -17,7 +17,7 @@ KikuCaption 由 Rust（Tauri 2）后端与 Svelte 5 前端组成，源码位于 
 
 - 会议：预检、开始/停止、屏幕或窗口录制（FFmpeg）、系统声音 + 麦克风混音、实时字幕、SQLite 实时保存、
   JSON/TXT/SRT 导出、崩溃恢复、退出时先安全停止会议。
-- 两种字幕模式：本地 Parakeet CTC（默认），或按 VAD 切段后调用多模态 LLM API。两种模式都可以标说话人（S1、S2…）。
+- 两种字幕模式：本地模型（默认；识别语言可选日语、英语、中文，每种语言一个模型），或按 VAD 切段后调用多模态 LLM API。两种模式都可以标说话人（S1、S2…）。
 - 翻译：持久化翻译队列（并发 2）、会议中开关翻译、译文实时补到时间线与浮窗。
 - 会议要点（摘要）生成。会后校正版字幕已移除。
 - 历史会议、删除（隔离后删除）、回放窗口（点击字幕跳转、倍速、字幕偏移、搜索）。
@@ -42,7 +42,7 @@ KikuCaption 由 Rust（Tauri 2）后端与 Svelte 5 前端组成，源码位于 
 | 专业术语词典 | `%LOCALAPPDATA%\KikuCaption\dictionaries.json` |
 | 管理员默认配置（可选） | 程序目录 `appsettings.json`（缺省时使用内置默认值；参考样例 `rust/crates/kiku-config/appsettings.json`） |
 | 会议输出与数据库 | 默认 `<程序目录>\Meetings\`，数据库 `kikucaption.db` |
-| 模型 | `<程序目录>\models\sherpa\`（Parakeet CTC、`silero_vad.onnx`、说话人模型） |
+| 模型 | `<程序目录>\models\sherpa\`（日语 `parakeet-tdt_ctc-0.6b-ja-int8\`、英语 `parakeet-tdt-0.6b-v3-int8\`、中文 `x-asr-zh-en-punct-int8\`、`silero_vad.onnx`、说话人模型） |
 | sherpa-onnx 运行库 | `<程序目录>\tools\sherpa-onnx\` |
 | 日志 | `<程序目录>\logs\app-YYYYMMDD.log`（按 `LogRetentionDays` 清理） |
 
@@ -60,7 +60,7 @@ rust/
 │  ├─ kiku-audio           # WASAPI 采集（回环/麦克风）、混音分发、电平表、WAV 读写
 │  ├─ kiku-recording       # FFmpeg 录屏，音频经私有命名管道送入
 │  ├─ kiku-speech          # 两种字幕模式（本地 VAD+CTC、分段 API）、说话人聚类、文件转写
-│  ├─ kiku-sherpa          # sherpa-onnx C API（运行时加载）：CTC、Silero VAD、说话人嵌入
+│  ├─ kiku-sherpa          # sherpa-onnx C API（运行时加载）：CTC、transducer（可带热词）、Silero VAD、说话人嵌入
 │  ├─ kiku-ctc             # 本地热词识别：ort + fbank + CTC 前缀束搜索 + 热词图（Aho-Corasick）
 │  ├─ kiku-ai              # OpenAI 兼容 API：翻译队列、会议要点、分段转写
 │  ├─ kiku-components      # 环境检查、sherpa 模型目录与下载
@@ -86,7 +86,7 @@ rust/
 
 ```text
 KikuCaption.exe ─┬─ WebView2（主窗口；浮窗与回放窗口按需创建、关闭即释放）
-                 ├─ sherpa-onnx（进程内，tools/sherpa-onnx 的 DLL：本地 CTC、Silero VAD、说话人嵌入）
+                 ├─ sherpa-onnx（进程内，tools/sherpa-onnx 的 DLL：本地识别、Silero VAD、说话人嵌入）
                  └─ ffmpeg.exe（录屏）
 ```
 
@@ -97,7 +97,7 @@ FFmpeg 以无控制台窗口方式启动（`CREATE_NO_WINDOW`）。sherpa-onnx �
 ```text
 WASAPI 回环 + 麦克风 ─► 混音器（16 kHz mono i16，按时钟出帧）─┬─► FFmpeg 命名管道 ─► meeting.mp4
                                                              └─► 字幕管线
-                                                                   ├─ 本地 CTC：Silero VAD 切段 → 段未结束时约每 1 秒重识别一次（partial）
+                                                                   ├─ 本地模型：Silero VAD 切段 → 段未结束时约每 1 秒重识别一次（partial）
                                                                    │            → 段关闭后整段再识别一次（final，按段顺序）
                                                                    └─ LLM API：同一套 VAD 切段 → 每段一次请求 → 按段顺序出 final
                                                                       （空 partial 只表示“正在识别”，没有文本）
@@ -110,7 +110,17 @@ final 字幕 ─► SQLite + 导出（防抖）─► 事件 caption ─► 前�
 
 会议结束：先把会话标成停止中（界面和托盘一起更新）→ 停止识别 → 在阻塞线程上停止混音 → 结束录屏 → 完成会话与导出。
 
-本地模式的热词（`kiku-ctc`）：开始会议（或文件转写）时，如果当前日语词典里有热词，本地识别改用 `kiku-ctc`，不再创建 sherpa 的 `CtcRecognizer`；词典为空时仍是 sherpa 贪心解码。词典在会话开始时取一次快照。`kiku-ctc` 用 `ort`（`load-dynamic`）打开**与 sherpa 同一个** `onnxruntime.dll`（`SherpaRuntime::onnxruntime_path()` 给出完整路径，必须在 sherpa 之后加载；一个进程只能初始化一次）。前端与 sherpa 一致（80 维 fbank、per-feature 归一化，与 knf 最大差 6e-5），解码只取前 `T/8` 帧。束搜索默认 beam 32、每帧候选 60、热词分 3.0（每个词可写 `词 :2.5` 单独设分）。未完成的热词前缀超过 3 个输出帧没有进展会退回奖励，另保留 8 条「退回后」排序的备用路径（同 sherpa-onnx PR #4193），避免半个热词吞掉后面的句子。LLM API 模式不做热词解码，词典只进提示词。
+本地模式按「本地识别语言」（`LocalRecognitionLanguage`：`ja` 默认 / `en` / `zh`）选模型，组件目录里每种语言正好一个（`ModelCatalog::local_model_for`），只加载所选语言的那一个（两个同时加载内存基本相加，见 `asr-bench/multilang/REPORT.md`）。旧设置文件没有这个字段，读入时为 `ja`；`LocalAsrModel` 仍然写入（旧版本靠它选日语模型），新版本不再用它选模型。
+
+| 语言 | 模型（catalog id） | sherpa-onnx 类型 | 词典为空 | 词典有热词 |
+|---|---|---|---|---|
+| 日语 | Parakeet TDT-CTC 0.6B ja（`parakeet-tdt_ctc-0.6b-ja`） | `nemo_ctc` | sherpa 贪心 | `kiku-ctc` 前缀束搜索（见下） |
+| 英语 | Parakeet TDT 0.6B v3（`parakeet-tdt-0.6b-v3`） | `nemo_transducer` | sherpa 贪心 | sherpa `modified_beam_search`，热词由 sherpa 用模型的 `bpe.vocab` 编码 |
+| 中文 | X-ASR zh-en，带标点（`x-asr-zh-en`） | `transducer` | sherpa 贪心 | sherpa `modified_beam_search`，热词在应用里切成 `tokens.txt` 的片段（中文逐字 `▁自 ▁制 ▁力`） |
+
+非 CTC 的模型由 `kiku_sherpa::OfflineRecognizer` 加载（`kiku-app` 的 `local_loader` 与 `kiku-cli` 的 `local_transcriber` 按 catalog 的 `LocalModelType` 选择）。transducer 的热词随每个识别流传入（`SherpaOnnxCreateOfflineStreamWithHotwords`，`/` 分隔，每行 `词 :分数`），默认分 1.5。英语必须用 `bpe.vocab` 编码：按 `tokens.txt` 自己切的写法可能和模型实际输出的切法不同，长短语尾巴对不上时会把后半句吞掉（bench 实测 WER 4.45% → 6.21%；改用 `bpe.vocab` 后 3.86%）。sherpa 只要有一个词编码成 `<unk>` 就会丢掉整份热词表，所以含有词表外字符的词在交给 sherpa 前被跳过（日志里有计数）。sherpa 对 X-ASR 输出的全角标点后会多一个空格，`OfflineRecognizer` 会去掉紧挨全角标点的空格。本地字幕段的语言就是本地识别语言，所以翻译目标（界面语言）相同的段不翻译。
+
+日语热词（`kiku-ctc`）：开始会议（或文件转写）时，如果当前日语词典里有热词，本地识别改用 `kiku-ctc`，不再创建 sherpa 的 `CtcRecognizer`；词典为空时仍是 sherpa 贪心解码。词典在会话开始时取一次快照。`kiku-ctc` 用 `ort`（`load-dynamic`）打开**与 sherpa 同一个** `onnxruntime.dll`（`SherpaRuntime::onnxruntime_path()` 给出完整路径，必须在 sherpa 之后加载；一个进程只能初始化一次）。前端与 sherpa 一致（80 维 fbank、per-feature 归一化，与 knf 最大差 6e-5），解码只取前 `T/8` 帧。束搜索默认 beam 32、每帧候选 60、热词分 3.0（每个词可写 `词 :2.5` 单独设分）。未完成的热词前缀超过 3 个输出帧没有进展会退回奖励，另保留 8 条「退回后」排序的备用路径（同 sherpa-onnx PR #4193），避免半个热词吞掉后面的句子。LLM API 模式不做热词解码，词典只进提示词。
 
 词典条目分「热词」和可选的「替换」两列（`dictionaries.json` 里 `hotwords` 仍是字符串数组，另加可选的 `replacements: [{hotword, replacement}]`，键是去掉 ` :分数` 的热词；旧文件照常读入，旧版本会忽略这个字段）。Parakeet-ja 的词表没有大写字母，也没有多字母的拉丁 token，所以 Gemini、ChatGPT 这类词只会被写成片假名或小写字母：热词按模型的写法填（`ジェミニ`、`chatgpt`），替换填要显示的写法（`Gemini`、`ChatGPT`），多个热词可以对应同一个替换。替换由 `kiku_core::replace::Replacer` 完成：从左到右、最长匹配优先、不重叠；拉丁字母和数字不分大小写和全半角，并且不能紧挨着其他拉丁字母或数字（`api` 不会命中 `rapid`）；假名和汉字要求完全一致。本地模式在会话开始时把它包在模型外面（`ReplacingTranscriber`），partial 和 final 在送出、入库、翻译和导出之前都已经替换；API 模式的提示词改为发送显示形式（有替换用替换，没有就用热词本身，去重，不带分数），返回的结果也做同样的替换。替换文本每条最多 40 字、只能一行，合计最多 1000 字，和热词分开计数。示例（界面的「批量粘贴」和 `kiku-cli --hotwords` 文件都用这个格式，也可以用 Tab 分隔）：
 
@@ -124,7 +134,7 @@ chatgpt = ChatGPT
 施策 :2.5
 ```
 
-本地模式的识别语言固定为日语。API 模式默认为 `auto`（不向模型指定语言，按实际说话的语言转写）；已保存的 `RecognitionLanguage` 保持原值。每条 API 字幕带检测到的语言（假名→日语，谚文→韩语，无假名的汉字→中文，拉丁字母→英语）。翻译的目标语言是当前界面语言；与该句语言相同时不翻译。界面语言改变后，新的字幕使用新的目标语言。
+本地模式的识别语言是上面的 `LocalRecognitionLanguage`（首页、开始会议、设置页和音频页都可以选；本地模式不做自动语种识别）。API 模式默认为 `auto`（不向模型指定语言，按实际说话的语言转写）；已保存的 `RecognitionLanguage` 保持原值。每条 API 字幕带检测到的语言（假名→日语，谚文→韩语，无假名的汉字→中文，拉丁字母→英语）。翻译的目标语言是当前界面语言；与该句语言相同时不翻译。界面语言改变后，新的字幕使用新的目标语言。
 
 ## 5. 前端（`rust/ui/src`）
 
@@ -179,7 +189,9 @@ cd rust/ui && npm run check      # svelte-check（TypeScript + Svelte）
 
 需要真实设备、FFmpeg 或 sherpa 模型的测试默认跳过，用环境变量打开：`KIKU_REAL_AUDIO=1`（WASAPI）、
 `KIKU_REAL_FFMPEG=1`、`KIKU_SHERPA_REAL=1`（需要 `tools/sherpa-onnx` 与 `asr-bench` 里的模型；
-`kiku-cli` 会转写 `136_5min.wav` 的前 30 秒）。
+`kiku-cli` 会转写 `136_5min.wav` 的前 30 秒）。`kiku-sherpa` 的英语、中文模型测试另需 `KIKU_MODEL_DIR`
+（按 catalog 布局放好模型的目录，即 `<程序目录>\models\sherpa`），以及 `asr-bench/data/en_5min.wav`、
+`zh_meeting_5min.wav`（制作方法见 `asr-bench/multilang/README.md`）；没有设置时这两项跳过。
 
 更早的工作区测试记录（识别实现已换成进程内 sherpa-onnx）见 [Verification.md](Verification.md)。
 `KIKU_SHERPA_REAL=1` 时，`kiku-app` 会把整段 `136_5min.wav`（100 ms 一块）送进本地 VAD 管线，写出带 `model` 与 `hypothesis` 的 JSON，再用 `asr-bench/common/score.py` 对 `reference_5min.txt` 打 CER。
@@ -199,7 +211,7 @@ cd rust/ui && npm run check      # svelte-check（TypeScript + Svelte）
 
 ## 9. 已知限制与待办
 
-- **本地模型目前是日语 Parakeet CTC**。中文或英文实时字幕请用 LLM API 模式，或等目录里增加对应的 CTC 模型。
+- **本地模式每次只识别一种语言**（日语、英语或中文，需事先选择），不做自动语种识别；其他语言或多语混说请用 LLM API 模式。中文模型 X-ASR 能识别句中夹杂的英语。
 - **Parakeet CTC 导出在约 25 秒以上的缓冲区上会变差**。实时与文件转写都按 Silero VAD 切段（`VadMaxSpeechSeconds` 默认 15 秒），不会把整段会议一次送进模型。本地模式预检因此也要求 VAD 模型。`Speech.PartialIntervalMs`（默认 1000）是未结束语音段的重识别间隔；`SilenceFinalMs`、`StableRepeatCount`、`MaxSentenceSeconds`、`MaxWaitSeconds` 仍能从旧的 `appsettings.json` 读入，但不再影响管线。
 - **WAV 识别没有文件选择对话框**：音频页可输入路径、把文件拖进窗口或使用刚录的 WAV（未引入 dialog 插件以控制体积）。
 - **窗口位置不保存**：只保存时间线宽度。
@@ -209,9 +221,11 @@ cd rust/ui && npm run check      # svelte-check（TypeScript + Svelte）
 `kiku-cli` 与桌面版共用 `kiku-speech` / `kiku-sherpa` / `kiku-ai`，不启动界面。进度写到标准错误，转写结果写到标准输出或 `--out`。密钥不会打印；API Key 优先用环境变量，避免出现在进程命令行里。
 
 ```bash
-# 本机 CTC。WAV 必须是 16 kHz、单声道、s16。其他格式先转换：
+# 本机识别，--language 选模型（ja / en / zh）。WAV 必须是 16 kHz、单声道、s16。其他格式先转换：
 #   ffmpeg -i INPUT -ar 16000 -ac 1 -c:a pcm_s16le clip.wav
 kiku-cli transcribe clip.wav --mode local --language ja --format txt --out transcript.txt
+kiku-cli transcribe clip.wav --mode local --language en --format txt
+kiku-cli realtime meeting.wav --language zh --seconds 300 --out rt.json
 
 # 不标说话人；srt / json 的说话人写法与桌面版导出相同
 kiku-cli transcribe clip.wav --mode local --no-speakers --format srt
@@ -232,4 +246,4 @@ kiku-cli translate "本日の会議を始めます。" --from ja --to zh
 翻译的环境变量是 `KIKU_TRANSLATION_ENDPOINT`、`KIKU_TRANSLATION_MODEL`、`KIKU_TRANSLATION_API_KEY`。
 参数优先于环境变量，环境变量优先于 `--use-app-settings`。
 
-本地模式（`transcribe --mode local` 与 `realtime`）可加 `--hotwords <文件>`（每行 `热词`、`热词<Tab>替换` 或 `热词 = 替换`，`#` 开头为注释，热词可带 ` :2.5`）和 `--hotword-score <分>`（默认 3.0）。给了热词文件就走 `kiku-ctc`，否则仍是 sherpa 贪心。
+本地模式（`transcribe --mode local` 与 `realtime`）用 `--language ja|en|zh` 选模型（`--use-app-settings` 时默认用设置里的本地识别语言，否则 ja），英语、中文模型按 `--model-dir` 下的 catalog 布局查找；`--model` / `--tokens` 只覆盖日语 CTC。可加 `--hotwords <文件>`（每行 `热词`、`热词<Tab>替换` 或 `热词 = 替换`，`#` 开头为注释，热词可带 ` :2.5`）和 `--hotword-score <分>`（默认日语 3.0、英语和中文 1.5）。给了热词文件时，日语走 `kiku-ctc`，英语、中文走 sherpa `modified_beam_search`；没给时都是 sherpa 贪心。`realtime` 的 JSON 里有 `language` 和 `model`。

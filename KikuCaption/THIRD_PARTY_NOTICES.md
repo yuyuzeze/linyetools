@@ -45,10 +45,12 @@ KikuCaption 使用以下第三方组件。各组件版权归其作者所有，�
 | 组件 | 许可证 | 核对来源 |
 |---|---|---|
 | Parakeet TDT-CTC 0.6B 日语 int8（`nvidia/parakeet-tdt_ctc-0.6b-ja`，k2-fsa 导出的 CTC 分支 `model.int8.onnx` + `tokens.txt`） | CC-BY-4.0 | Hugging Face 模型卡 `license: cc-by-4.0` |
+| Parakeet TDT 0.6B v3 int8（`nvidia/parakeet-tdt-0.6b-v3`，k2-fsa 导出的 `encoder/decoder/joiner.int8.onnx`、`tokens.txt`、`bpe.vocab`；本地英语字幕） | CC-BY-4.0 | Hugging Face 模型卡 `license: cc-by-4.0` |
+| X-ASR zh-en 离线 Zipformer transducer（带标点）int8（`GilgameshWind/X-ASR-zh-en`，上海交通大学 / 上海创智学院等；k2-fsa 导出，Hugging Face `csukuangfj2/sherpa-onnx-x-asr-zipformer-transducer-zh-en-punct-int8-2026-06-03`；本地中文字幕） | Apache-2.0 | Hugging Face 模型卡 `license: apache-2.0`，github.com/Gilgamesh-J/X-ASR `LICENSE` |
 | Silero VAD（`silero_vad.onnx`） | MIT | github.com/snakers4/silero-vad `LICENSE` |
 | 3D-Speaker CAM++（`3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx`） | Apache-2.0 | github.com/modelscope/3D-Speaker `LICENSE` |
 
-下载后按固定的 SHA-256 与文件大小校验（见 [`docs/UserGuide.md`](docs/UserGuide.md)）。Parakeet 权重使用须遵守 CC-BY-4.0（保留署名）。
+下载后按固定的 SHA-256 与文件大小校验（见 [`docs/UserGuide.md`](docs/UserGuide.md)）。每种本地识别语言只需要下载自己的模型。Parakeet 权重（日语、英语）使用须遵守 CC-BY-4.0：保留署名 “NVIDIA, Parakeet”，注明许可并标明是否修改（int8 量化与 ONNX 导出由 k2-fsa 完成，KikuCaption 未改动权重）。X-ASR 按 Apache-2.0 使用，再分发时附带 Apache-2.0 许可文本与原有声明。
 
 ## FFmpeg 与分发义务（务必阅读）
 
