@@ -13,7 +13,7 @@
 
 ## 配置（全部可配置，不硬编码厂商域名/deployment/api-version）
 
-管理员默认值在 `appsettings.json` 的 `Translation` 段（**绝不包含 ApiKey**），用户在「设置 → 翻译」中修改的值保存在
+管理员默认值在 `appsettings.json` 的 `Translation` 段（**绝不包含 ApiKey**），用户在「设置 → API 设置」中的配置（服务商与翻译模型，见 [Rust.md](Rust.md) 第 11 节）保存在
 `settings.json` 并优先生效：
 
 ```json
@@ -111,8 +111,9 @@ final 原文 →（立即保存 + 界面立即显示）→ 写入 `TranslationJo
 
 ## 界面
 
-「设置 → 翻译」：启用开关、Endpoint、Model/Deployment、API Version、认证模式、Header 名、代理、超时、最大重试次数、目标语言、
-API Key 安全输入（保存/清除，只显示是否已配置）、**测试连接**。
+「设置 → API 设置」：翻译与会议要点各自选择服务商（默认主服务商）和模型；服务商档案里是 Base URL、API Version、认证模式、Header 名、代理、超时、
+最大重试次数和 API Key 安全输入（保存/清除，只显示是否已保存）；**测试**按钮。启用开关在「设置 → 常用」，目标语言跟随界面语言。
+（上面 `appsettings.json` 的 `Translation` 段现在只在第一次迁移旧设置时作为默认值使用。）
 
 - **测试连接**：发送固定的非敏感示例句（日语 `本日の会議を始めます。` 或中文 `今天的会议现在开始。`），
   **绝不发送真实会议字幕**，按错误类别显示本地化结果，不回显密钥。
@@ -133,7 +134,7 @@ API Key 安全输入（保存/清除，只显示是否已配置）、**测试连
 
 ## 真实公司 API 验证步骤（需要**非敏感**的配置信息）
 
-1. 在「设置 → 翻译」填写 Endpoint、Model/Deployment、API Version（如需要）、认证模式与 Header 名。
+1. 在「设置 → API 设置」添加「自定义 OpenAI 兼容」服务商：Base URL（或勾「完整聊天 URL」填完整请求地址）、API Version（如需要）、认证模式与 Header 名；翻译一行填 Model/Deployment。
 2. 输入 API Key 并保存（DPAPI 加密到本机，**不要贴进代码或聊天**）。
 3. 点「测试连接」确认连通与认证。
 4. 用一条非敏感测试句走完整流程，确认译文原地出现、`translation.srt` 生成。
@@ -146,7 +147,7 @@ API Key 安全输入（保存/清除，只显示是否已配置）、**测试连
 
 ## 不会上传哪些数据
 
-以下针对**翻译和会议要点**。语音识别 API 是另一个 Endpoint：LLM API 字幕模式会把切好的语音片段发给它，见 [Security.md](Security.md)。
+以下针对**翻译和会议要点**。语音识别可以用另一个服务商：LLM API 字幕模式会把切好的语音片段发给它，见 [Security.md](Security.md)。
 
 - ❌ 会议音频、PCM、录屏视频（不发给翻译 / 要点接口）
 - ❌ 声纹向量

@@ -225,3 +225,23 @@ final 延迟从语音段最后一帧算起，含 Silero 判定说完要等的 50
 | 命令 | 结果 |
 |---|---|
 | `scripts/publish-rust.ps1 -Edition Full -OutputRoot publish/run-20261215e` | 成功，53.6 MB，zip 20.8 MB，SHA-256 `D53004F22B7FAC7295FCD9644099758828CC480358F38D95DE38F6124C3537DD`；随后复制 `testdata\kiku-models\sherpa` 到 `models\sherpa`（13 个文件，1460.9 MB，含日语、英语、中文模型、VAD 与说话人模型），未启动程序。设置页、首页的本地语言选择和环境页的三个模型需在程序里手工确认 |
+## 2026-12-15 统一 API 设置（服务商 + 功能）
+
+所有命令在本机 Windows 上运行，不连网络。**没有用真实密钥调用任何云端 API**：DeepSeek、百炼、OpenAI 的请求格式只用单元测试按文档核对（见 [Rust.md](Rust.md) 第 11 节的来源），需要用户在程序里用真实密钥点「测试」确认。
+
+| 命令 | 结果 |
+|---|---|
+| `bash scripts/cargo-ucrt.sh test --workspace` | 全部通过 |
+| `bash scripts/cargo-ucrt.sh clippy --workspace --all-targets -- -D warnings` | 无警告 |
+| `npm run check`（`rust/ui`） | 122 个文件，0 错误，0 警告 |
+| `scripts/publish-rust.ps1 -Edition Full -OutputRoot publish/run-20261215f` | 成功，53.7 MB，zip 20.88 MB，SHA-256 `E82D4CCD475C3F2AE9F320ACF0819A4111B673FCECEA8592891F35B29C0D077D`；随后复制 `testdata\kiku-models\sherpa` 到 `models\sherpa`（13 个文件，1460.9 MB），未启动程序 |
+| `kiku-cli tts --help`、`kiku-cli test-api --provider x`（debug） | 帮助正常；`--provider` 不带 `--use-app-settings` 时报错退出 |
+
+各 crate 测试数：kiku-ai 50（库 43 + `queue` 7）、kiku-app 18、kiku-audio 6、kiku-cli 27（库 26 + `local_transcribe` 1）、kiku-components 29、kiku-config 29、kiku-core 35、kiku-ctc 24、kiku-recording 11、kiku-sherpa 44、kiku-speech 32、kiku-storage 15。
+新增：服务商去重 / 分开 / 只有 ASR / 什么都没有的迁移计划；网关完整 URL 与预设识别；预设与百炼地域、业务空间地址；功能解析（自己的服务商、主服务商、已删除服务商回落、协议与音色默认值、并发范围）；旧 settings.json 能读并修复；
+Windows 上端到端迁移（DPAPI 写服务商密钥、备份一次、第二次启动不再迁移、旧文件保留）与解不开的旧密钥；每个服务商独立的 DPAPI 密钥；
+各协议 URL 拼接（含带查询串的完整聊天地址、DeepSeek 工具路径、DashScope 原生路径、完整 URL 服务商只能聊天）；multipart 编码；
+四种 ASR 请求体与响应解析（gpt-transcribe 不发 language、DeepSeek 只有 file）；三种 TTS 请求体、DashScope URL / data 响应；OpenAI 聊天用 `max_completion_tokens`；
+Tauri 命令（保存服务商不返回密钥、删除后功能回到主服务商、清除密钥、一般设置保存不覆盖 API 设置）；CLI `--provider`、临时服务商不沿用桌面版协议、内存迁移不写文件、`KIKU_TTS_*`。
+
+需要在程序里手工确认（真实密钥）：百炼 `qwen3-asr-flash` 的 data URL 与 system 上下文写法、`qwen3-tts-flash` 的音色与下载；OpenAI `gpt-transcribe`、`gpt-4o-mini-tts`、`gpt-5.4-mini`；DeepSeek `/v1/tools/asr`、`/v1/tools/tts`、`deepseek-flash`；旧设置迁移后翻译与 API 字幕照常工作。
