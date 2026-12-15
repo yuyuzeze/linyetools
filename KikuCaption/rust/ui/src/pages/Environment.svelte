@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { api, bytes, errorText, on, type DependencyCheck, type InstallProgress, type ModelStatus } from "../api";
-  import { t } from "../i18n.svelte";
+  import { langName, t } from "../i18n.svelte";
   import { app } from "../store.svelte";
 
   let { onhealth }: { onhealth: (overall: string) => void } = $props();
@@ -90,17 +90,19 @@
   }
 
   const KNOWN: ModelStatus[] = [
-    { componentId: "parakeet-tdt_ctc-0.6b-ja", kind: "LocalAsrModel", nameKey: "Models.ParakeetJa", installed: false, sizeBytes: 0, totalBytes: 655_571_161, path: null, verificationLevel: "None" },
+    { componentId: "parakeet-tdt_ctc-0.6b-ja", kind: "LocalAsrModel", nameKey: "Models.ParakeetJa", installed: false, sizeBytes: 0, totalBytes: 655_571_161, path: null, verificationLevel: "None", language: "ja" },
+    { componentId: "parakeet-tdt-0.6b-v3", kind: "LocalAsrModel", nameKey: "Models.ParakeetEn", installed: false, sizeBytes: 0, totalBytes: 671_724_799, path: null, verificationLevel: "None", language: "en" },
+    { componentId: "x-asr-zh-en", kind: "LocalAsrModel", nameKey: "Models.XasrZh", installed: false, sizeBytes: 0, totalBytes: 175_693_762, path: null, verificationLevel: "None", language: "zh" },
     { componentId: "silero-vad", kind: "VadModel", nameKey: "Models.SileroVad", installed: false, sizeBytes: 0, totalBytes: 643_854, path: null, verificationLevel: "None" },
     { componentId: "speaker-campplus", kind: "SpeakerModel", nameKey: "Models.SpeakerCampplus", installed: false, sizeBytes: 0, totalBytes: 28_281_139, path: null, verificationLevel: "None" },
   ];
 
   const rows = $derived(models.length ? models : KNOWN);
 
-  function roleKey(kind: string): string {
-    if (kind === "VadModel") return "Models.Role.Vad";
-    if (kind === "SpeakerModel") return "Models.Role.Speaker";
-    return "Models.Role.Realtime";
+  function role(m: ModelStatus): string {
+    if (m.kind === "VadModel") return t("Models.Role.Vad");
+    if (m.kind === "SpeakerModel") return t("Models.Role.Speaker");
+    return m.language ? t("Models.Role.RealtimeLang", langName(m.language)) : t("Models.Role.Realtime");
   }
 
   function tipKey(nameKey: string): string {
@@ -154,7 +156,7 @@
           </span>
         </div>
         <p class="small muted">
-          {t(roleKey(m.kind))}
+          {role(m)}
           {m.installed ? ` · ${bytes(m.sizeBytes)}` : m.totalBytes ? ` · ${bytes(m.totalBytes)}` : ""}
         </p>
         {#if downloading === m.componentId}

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, errorText, type AsrApiConfig, type ModelStatus, type Settings, type TranslationConfig } from "../api";
+  import { api, errorText, LOCAL_LANGUAGES, localLanguage, type AsrApiConfig, type ModelStatus, type Settings, type TranslationConfig } from "../api";
   import { langName, setLang, t } from "../i18n.svelte";
   import { app } from "../store.svelte";
 
@@ -13,7 +13,13 @@
   function withCaptionDefaults(s: Settings): Settings {
     const mode = s.CaptionMode === "LlmApi" ? "LlmApi" : "LocalCtc";
     const model = typeof s.LocalAsrModel === "string" && s.LocalAsrModel.trim() ? s.LocalAsrModel.trim() : DEFAULT_LOCAL_MODEL;
-    return { ...s, CaptionMode: mode, LocalAsrModel: model, SpeakerLabels: s.SpeakerLabels !== false };
+    return {
+      ...s,
+      CaptionMode: mode,
+      LocalAsrModel: model,
+      LocalRecognitionLanguage: localLanguage(s.LocalRecognitionLanguage),
+      SpeakerLabels: s.SpeakerLabels !== false,
+    };
   }
 
   // Each tab edits a draft; Save writes it.
@@ -31,7 +37,7 @@
   let asrStatus = $state<{ text: string; kind: "ok" | "warn" | "bad" | "" } | null>(null);
   let asrError = $state("");
 
-  const localModels = $derived(models.filter((m) => m.kind === "LocalAsrModel"));
+  const localModel = $derived(models.find((m) => m.kind === "LocalAsrModel" && m.language === draft.LocalRecognitionLanguage) ?? null);
 
   const fonts = ["Segoe UI, Microsoft YaHei UI", "Microsoft YaHei UI", "Yu Gothic UI", "Meiryo", "Consolas"];
 
@@ -151,7 +157,7 @@
     return "zh";
   }
   const targetLang = $derived(uiTarget(draft.UiLanguage));
-  const sourceLang = $derived(draft.CaptionMode === "LlmApi" ? draft.RecognitionLanguage : "ja");
+  const sourceLang = $derived(draft.CaptionMode === "LlmApi" ? draft.RecognitionLanguage : localLanguage(draft.LocalRecognitionLanguage));
   const sameLanguage = $derived(sourceLang.toLowerCase() !== "auto" && sourceLang.toLowerCase() === targetLang);
   const previewBackground = $derived(`rgba(20, 22, 20, ${draft.SubtitleOpacity})`);
 
@@ -239,6 +245,7 @@
         <select bind:value={draft.RecognitionLanguage} disabled={draft.CaptionMode !== "LlmApi"}>
           <option value="auto">{langName("auto")}</option>
           <option value="ja">{langName("ja")}</option>
+          <option value="en">{langName("en")}</option>
           <option value="zh">{langName("zh")}</option>
         </select>
         {#if draft.CaptionMode !== "LlmApi"}<span>{t("General.LocalLanguageHint")}</span>{/if}
@@ -257,13 +264,18 @@
       </label>
       {#if draft.CaptionMode === "LocalCtc"}
         <label class="field">
-          <span>{t("Caption.LocalModel")}</span>
-          <select bind:value={draft.LocalAsrModel}>
-            {#each localModels.length ? localModels : [{ componentId: DEFAULT_LOCAL_MODEL, nameKey: "Models.ParakeetJa" }] as m (m.componentId)}
-              <option value={m.componentId}>{t(m.nameKey)}</option>
+          <span>{t("Caption.LocalLanguage")}</span>
+          <select bind:value={draft.LocalRecognitionLanguage}>
+            {#each LOCAL_LANGUAGES as code (code)}
+              <option value={code}>{langName(code)}</option>
             {/each}
           </select>
+          <span>
+            {t("Caption.LocalModel")}: {localModel ? t(localModel.nameKey) : "—"}
+            · {localModel?.installed ? t("Models.Installed") : t("Models.Missing")}
+          </span>
           <span>{t("Caption.LocalModelHint")}</span>
+          {#if localModel && localModel.supportsHotwords === false}<span>{t("Caption.NoHotwordDecoding")}</span>{/if}
         </label>
       {/if}
       <div class="field">

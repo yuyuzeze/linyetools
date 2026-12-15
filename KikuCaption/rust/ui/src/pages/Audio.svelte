@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
-  import { api, clock, errorText, type Devices, type WavStatus } from "../api";
+  import { api, clock, errorText, LOCAL_LANGUAGES, localLanguage, type Devices, type WavStatus } from "../api";
   import { langName, t } from "../i18n.svelte";
   import { app } from "../store.svelte";
 
@@ -80,7 +80,8 @@
 
   // WAV → text with the realtime engine.
   let wavPath = $state("");
-  let language = $state(app.settings?.RecognitionLanguage ?? "ja");
+  const localMode = app.settings?.CaptionMode !== "LlmApi";
+  let language = $state(localMode ? localLanguage(app.settings?.LocalRecognitionLanguage) : (app.settings?.RecognitionLanguage ?? "auto"));
   let recognizing = $state(false);
   let results = $state<Array<{ startMs: number; endMs: number; text: string }> | null>(null);
   let recognizeError = $state("");
@@ -201,9 +202,10 @@
       <label class="field inline">
         <span>{t("Audio.RecognitionLanguage")}</span>
         <select bind:value={language} disabled={recognizing}>
-          <option value="auto">{langName("auto")}</option>
-          <option value="ja">{langName("ja")}</option>
-          <option value="zh">{langName("zh")}</option>
+          {#if !localMode}<option value="auto">{langName("auto")}</option>{/if}
+          {#each LOCAL_LANGUAGES as code (code)}
+            <option value={code}>{langName(code)}</option>
+          {/each}
         </select>
       </label>
       <button class="primary" disabled={recognizing || !wavPath.trim()} onclick={recognize}>

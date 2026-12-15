@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, errorText, type Dictionary, type HotwordReplacement } from "../api";
+  import { api, errorText, localLanguage, type Dictionary, type HotwordReplacement, type ModelStatus } from "../api";
   import { langName, t } from "../i18n.svelte";
   import { app } from "../store.svelte";
   import Modal from "../components/Modal.svelte";
@@ -12,7 +12,16 @@
   const MAX_TERM = 40;
   const MAX_TOTAL = 1000;
 
-  let language = $state(app.settings?.RecognitionLanguage === "zh" ? "zh" : "ja");
+  let language = $state(
+    app.settings?.CaptionMode === "LlmApi"
+      ? ["zh", "en"].includes(app.settings?.RecognitionLanguage ?? "")
+        ? app.settings!.RecognitionLanguage
+        : "ja"
+      : localLanguage(app.settings?.LocalRecognitionLanguage),
+  );
+  let models = $state<ModelStatus[]>([]);
+  /** The local model of this language decodes greedily: hotwords only drive replacements and API hints. */
+  const replacementsOnly = $derived(models.some((m) => m.kind === "LocalAsrModel" && m.language === language && m.supportsHotwords === false));
   let list = $state<Dictionary[]>([]);
   let activeId = $state("");
   let selected = $state<Dictionary | null>(null);
@@ -204,6 +213,10 @@
 
   onMount(() => {
     reload().catch(app.fail.bind(app));
+    api
+      .modelStatus()
+      .then((m) => (models = m))
+      .catch(() => {});
   });
 </script>
 
@@ -226,11 +239,13 @@
         }}
       >
         <option value="ja">{langName("ja")}</option>
+        <option value="en">{langName("en")}</option>
         <option value="zh">{langName("zh")}</option>
       </select>
     </label>
   </div>
   <p class="small muted">{t("Dict.Disclaimer")}</p>
+  {#if replacementsOnly}<p class="notice small">{t("Dict.NoHotwordDecoding", langName(language))}</p>{/if}
 
   <div class="layout">
     <aside class="card side">

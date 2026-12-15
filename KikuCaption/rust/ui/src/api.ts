@@ -10,10 +10,12 @@ export type CaptionMode = "LocalCtc" | "LlmApi";
 export interface Settings {
   OutputDirectory: string | null;
   RecognitionLanguage: string;
-  /** `LocalCtc` (local Parakeet CTC) or `LlmApi` (multimodal chat completions). */
+  /** `LocalCtc` (local models) or `LlmApi` (multimodal chat completions). */
   CaptionMode: CaptionMode;
-  /** Component catalog id, e.g. `parakeet-tdt_ctc-0.6b-ja`. */
+  /** Component catalog id of the Japanese local model (older builds read it; the local model now follows `LocalRecognitionLanguage`). */
   LocalAsrModel: string;
+  /** Local caption language: `ja` (default), `en` or `zh`. Each has its own model. */
+  LocalRecognitionLanguage: string;
   /** Local voiceprint labels ("S1", "S2", …) in both caption modes. */
   SpeakerLabels: boolean;
   FFmpegPath: string | null;
@@ -132,6 +134,19 @@ export interface ModelStatus {
   path: string | null;
   /** `None` | `StructureVerified` (present, size differs) | `Verified` (pinned size). */
   verificationLevel: string;
+  /** Local recognition language of a recognition model (`ja`, `en`, `zh`). */
+  language?: string | null;
+  /** Dictionary hotwords bias this recognition model's decoding. */
+  supportsHotwords?: boolean;
+}
+
+/** Local caption languages, in UI order. Each has one model in the catalog. */
+export const LOCAL_LANGUAGES = ["ja", "en", "zh"] as const;
+
+/** The stored local language, or `ja` for anything else (same rule as the backend). */
+export function localLanguage(value: unknown): string {
+  const v = typeof value === "string" ? value.trim().toLowerCase().split(/[-_]/)[0] : "";
+  return (LOCAL_LANGUAGES as readonly string[]).includes(v) ? v : "ja";
 }
 
 export interface InstallProgress {
@@ -221,6 +236,8 @@ export interface WavStatus {
 
 export interface StartOptions {
   recognitionLanguage?: string;
+  /** Local caption language (`ja` / `en` / `zh`). */
+  localRecognitionLanguage?: string;
   translationEnabled?: boolean;
   captureType?: string;
   captureTarget?: string | null;

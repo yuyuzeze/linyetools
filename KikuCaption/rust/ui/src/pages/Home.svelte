@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, clock, dateTime, errorText, type StartOptions } from "../api";
+  import { api, clock, dateTime, errorText, LOCAL_LANGUAGES, localLanguage, type StartOptions } from "../api";
   import { langName, t } from "../i18n.svelte";
   import { app, history, timeline } from "../store.svelte";
   import Timeline from "../components/Timeline.svelte";
@@ -25,7 +25,8 @@
     return "zh";
   }
   const target = $derived(uiTarget(s.UiLanguage));
-  const source = $derived(apiMode ? (running && meeting?.isLive ? meeting.language : s.RecognitionLanguage) : "ja");
+  const localLang = $derived(localLanguage(s.LocalRecognitionLanguage));
+  const source = $derived(running && meeting?.isLive ? meeting.language : apiMode ? s.RecognitionLanguage : localLang);
   const sameLanguage = $derived(!!source && source.toLowerCase() !== "auto" && source.toLowerCase() === target);
   const elapsed = $derived(meeting?.isLive && running ? clock(now - new Date(meeting.startedAt).getTime()) : "");
 
@@ -36,6 +37,10 @@
 
   async function setLanguage(value: string) {
     await app.update({ RecognitionLanguage: value }).catch(app.fail.bind(app));
+  }
+
+  async function setLocalLanguage(value: string) {
+    await app.update({ LocalRecognitionLanguage: value }).catch(app.fail.bind(app));
   }
 
   async function setTranslation(enabled: boolean) {
@@ -55,6 +60,7 @@
       const report = await api.start({
         ...options,
         recognitionLanguage: s.RecognitionLanguage,
+        localRecognitionLanguage: localLang,
         translationEnabled: s.TranslationEnabled,
       });
       const blocks = report.checks.filter((c) => c.severity === "Block");
@@ -115,10 +121,15 @@
         <select value={s.RecognitionLanguage} disabled={running} title={t("Home.LanguageTooltip")} onchange={(e) => setLanguage(e.currentTarget.value)}>
           <option value="auto">{langName("auto")}</option>
           <option value="ja">{langName("ja")}</option>
+          <option value="en">{langName("en")}</option>
           <option value="zh">{langName("zh")}</option>
         </select>
       {:else}
-        <span title={t("Home.LocalLanguageFixed")}>{langName("ja")}</span>
+        <select value={localLang} disabled={running} title={t("Home.LocalLanguageTooltip")} onchange={(e) => setLocalLanguage(e.currentTarget.value)}>
+          {#each LOCAL_LANGUAGES as code (code)}
+            <option value={code}>{langName(code)}</option>
+          {/each}
+        </select>
       {/if}
     </label>
 
