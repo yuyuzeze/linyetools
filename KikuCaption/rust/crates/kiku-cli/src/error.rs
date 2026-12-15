@@ -24,6 +24,12 @@ impl From<SherpaError> for CliError {
     }
 }
 
+impl From<kiku_ctc::CtcError> for CliError {
+    fn from(value: kiku_ctc::CtcError) -> Self {
+        Self::new(value.to_string())
+    }
+}
+
 impl From<SpeechError> for CliError {
     fn from(value: SpeechError) -> Self {
         Self::new(value.to_string())

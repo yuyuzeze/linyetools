@@ -6,6 +6,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
 
 use crate::config::{ApiOverride, PathFlags};
+use crate::local::LocalHotwords;
 
 #[derive(Parser)]
 #[command(
@@ -41,6 +42,15 @@ pub struct Cli {
     /// 说话人嵌入模型（覆盖模型目录中的 3D-Speaker CAM++ 文件）。
     #[arg(long, global = true)]
     speaker_model: Option<PathBuf>,
+
+    /// 本地模式的热词文件（UTF-8，每行一个词，可写 `词 :2.5` 单独指定分数，`#` 开头为注释）。
+    /// 给出时本地识别改用 ort + 热词 prefix beam search，不再用 sherpa greedy。
+    #[arg(long, global = true)]
+    hotwords: Option<PathBuf>,
+
+    /// 热词默认分数（每个 token 的加分，自然对数）。默认 3.0。
+    #[arg(long, global = true, default_value_t = kiku_ctc::DEFAULT_HOTWORD_SCORE)]
+    hotword_score: f32,
 
     /// 读取桌面版的 settings.json 与 DPAPI 密钥（Windows）。参数和环境变量仍然优先。
     #[arg(long, global = true)]
@@ -169,6 +179,10 @@ impl Cli {
         }
     }
 
+    pub(crate) fn local_hotwords(&self) -> LocalHotwords {
+        LocalHotwords { file: self.hotwords.clone(), score: self.hotword_score }
+    }
+
     pub(crate) fn asr_override(&self) -> ApiOverride {
         ApiOverride {
             endpoint: self.asr_endpoint.clone(),
@@ -194,6 +208,16 @@ mod tests {
 
     fn parse(args: &[&str]) -> Cli {
         Cli::try_parse_from(args).unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    #[test]
+    fn parses_hotword_flags() {
+        let cli = parse(&["kiku-cli", "transcribe", "a.wav", "--mode", "local", "--hotwords", "h.txt", "--hotword-score", "2.5"]);
+        let h = cli.local_hotwords();
+        assert_eq!((h.file.unwrap(), h.score), (PathBuf::from("h.txt"), 2.5));
+        let cli = parse(&["kiku-cli", "realtime", "clip.wav"]);
+        let h = cli.local_hotwords();
+        assert_eq!((h.file, h.score), (None, kiku_ctc::DEFAULT_HOTWORD_SCORE));
     }
 
     #[test]

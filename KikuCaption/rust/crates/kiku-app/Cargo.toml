@@ -21,6 +21,7 @@ kiku-config = { path = "../kiku-config" }
 kiku-core = { path = "../kiku-core" }
 kiku-recording = { path = "../kiku-recording" }
 kiku-sherpa = { path = "../kiku-sherpa" }
+kiku-ctc = { path = "../kiku-ctc" }
 kiku-speech = { path = "../kiku-speech" }
 kiku-storage = { path = "../kiku-storage" }
 tauri = { version = "2", features = ["tray-icon", "protocol-asset"] }

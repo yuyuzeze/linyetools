@@ -6,11 +6,12 @@
 
 use crate::config::NUM_THREADS;
 use crate::error::CliError;
+use crate::local::{LocalHotwords, local_transcriber};
 use kiku_sherpa::{
-    CtcModelConfig, CtcRecognizer, SherpaRuntime, SileroVad, SpeakerEmbedder as SherpaSpeaker, SpeakerEmbedderConfig, VadConfig,
+    SherpaRuntime, SileroVad, SpeakerEmbedder as SherpaSpeaker, SpeakerEmbedderConfig, VadConfig,
 };
 use kiku_speech::{
-    CaptionEngine, CaptionEvent, CaptionMetrics, LocalVadOptions, LocalVadPipeline, OfflineTranscriber, SpeakerConfig,
+    CaptionEngine, CaptionEvent, CaptionMetrics, LocalVadOptions, LocalVadPipeline, SpeakerConfig,
     SpeakerEmbedder, VadFactory, VoiceActivityDetector, read_pcm16_mono,
 };
 use serde_json::{Value, json};
@@ -39,6 +40,7 @@ pub(crate) struct RealtimeJob {
     pub tokens: PathBuf,
     pub vad: PathBuf,
     pub speaker_model: PathBuf,
+    pub hotwords: LocalHotwords,
 }
 
 struct FeedReport {
@@ -173,10 +175,7 @@ struct Loaded {
 fn load_engine(job: &RealtimeJob) -> Result<Loaded, CliError> {
     let runtime = SherpaRuntime::load(&job.runtime_dir)?;
     let version = runtime.version().to_string();
-    let recognizer = CtcRecognizer::new(
-        &runtime,
-        &CtcModelConfig { model: job.model.clone(), tokens: job.tokens.clone(), num_threads: NUM_THREADS },
-    )?;
+    let transcriber = local_transcriber(&runtime, &job.model, &job.tokens, &job.hotwords)?;
     let vad_model = job.vad.clone();
     let vad_runtime = runtime.clone();
     let vad: VadFactory = Arc::new(move || {
@@ -193,7 +192,6 @@ fn load_engine(job: &RealtimeJob) -> Result<Loaded, CliError> {
         )?;
         Ok(Box::new(detector) as Box<dyn VoiceActivityDetector>)
     });
-    let transcriber: Arc<dyn OfflineTranscriber> = Arc::new(recognizer);
     let mut pipeline = LocalVadPipeline::new(transcriber, vad).with_options(LocalVadOptions::default());
     if job.speakers {
         let embedder = SherpaSpeaker::new(

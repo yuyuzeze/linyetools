@@ -10,6 +10,7 @@ mod args;
 mod commands;
 mod config;
 mod error;
+mod local;
 mod output;
 mod realtime;
 mod wav;
@@ -51,6 +52,7 @@ pub async fn execute(cli: Cli) -> Result<(), CliError> {
     let env = ProcessEnv::capture();
     let asr_flags = cli.asr_override();
     let translation_flags = cli.translation_override();
+    let hotwords = cli.local_hotwords();
     match cli.command {
         Command::Transcribe {
             wav,
@@ -91,6 +93,7 @@ pub async fn execute(cli: Cli) -> Result<(), CliError> {
                 tokens: layout.tokens,
                 vad: layout.vad,
                 speaker_model: layout.speaker_model,
+                hotwords,
                 api,
             })
             .await
@@ -131,6 +134,7 @@ pub async fn execute(cli: Cli) -> Result<(), CliError> {
                 tokens: layout.tokens,
                 vad: layout.vad,
                 speaker_model: layout.speaker_model,
+                hotwords,
             })
             .await
         }

@@ -11,12 +11,12 @@ use kiku_ai::{
     SharedSettings, TranslationRequest, Translator,
 };
 use kiku_ai::{prompt_version_for, test_asr_api};
+use crate::local::{LocalHotwords, local_transcriber};
 use kiku_sherpa::{
-    CtcModelConfig, CtcRecognizer, SherpaRuntime, SileroVad, SpeakerEmbedder,
-    SpeakerEmbedderConfig, VadConfig,
+    SherpaRuntime, SileroVad, SpeakerEmbedder, SpeakerEmbedderConfig, VadConfig,
 };
 use kiku_speech::{
-    FileBackend, FileProgress, OfflineTranscriber, SpeakerConfig, TranscribeContext, VadFactory,
+    FileBackend, FileProgress, SpeakerConfig, TranscribeContext, VadFactory,
     VoiceActivityDetector, transcribe_file_pcm,
 };
 use std::path::{Path, PathBuf};
@@ -37,6 +37,7 @@ pub(crate) struct TranscribeJob {
     pub tokens: PathBuf,
     pub vad: PathBuf,
     pub speaker_model: PathBuf,
+    pub hotwords: LocalHotwords,
     pub api: ResolvedApi,
 }
 
@@ -119,19 +120,12 @@ fn speaker_config(
 
 fn backend(runtime: &Arc<SherpaRuntime>, job: &TranscribeJob) -> Result<FileBackend, CliError> {
     match job.mode {
-        TranscribeMode::Local => {
-            let recognizer = CtcRecognizer::new(
-                runtime,
-                &CtcModelConfig {
-                    model: job.model.clone(),
-                    tokens: job.tokens.clone(),
-                    num_threads: NUM_THREADS,
-                },
-            )?;
-            Ok(FileBackend::Local(
-                Arc::new(recognizer) as Arc<dyn OfflineTranscriber>
-            ))
-        }
+        TranscribeMode::Local => Ok(FileBackend::Local(local_transcriber(
+            runtime,
+            &job.model,
+            &job.tokens,
+            &job.hotwords,
+        )?)),
         TranscribeMode::Api => {
             let shared = job.api.to_shared(&job.language, "zh");
             let concurrency = shared

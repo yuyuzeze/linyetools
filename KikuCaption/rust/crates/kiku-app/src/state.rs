@@ -11,6 +11,7 @@ use kiku_components::{
 use kiku_config::{user_data_dir, AppConfig, DictionaryStore, SecretStore, SpeechContext, UserSettings, UserSettingsStore};
 use kiku_core::session::SessionStateMachine;
 use kiku_core::CaptionMode;
+use kiku_ctc::{HotwordCtcConfig, HotwordCtcRecognizer};
 use kiku_sherpa::{
     CtcModelConfig, CtcRecognizer, SherpaRuntime, SileroVad, SpeakerEmbedder as SherpaSpeaker, SpeakerEmbedderConfig, VadConfig,
 };
@@ -606,10 +607,25 @@ fn ctc_loader(sherpa: Arc<SherpaSlot>, fallback_dir: PathBuf) -> TranscriberLoad
         let tokens = catalog
             .installed_file(&entry, "tokens.txt")
             .ok_or_else(|| SpeechError::new("model_not_found", "本地识别模型缺少 tokens.txt。"))?;
+        if opts.local_hotwords() {
+            // A non-empty dictionary: ort + prefix beam search with hotword biasing, on the same
+            // onnxruntime sherpa-onnx loaded. sherpa's own CTC recognizer is not created, so the
+            // model is resident once.
+            let onnxruntime = rt
+                .onnxruntime_path()
+                .ok_or_else(|| SpeechError::new("onnxruntime_load_failed", "语音识别运行库目录中没有 onnxruntime。"))?
+                .to_path_buf();
+            let recognizer =
+                HotwordCtcRecognizer::new(&HotwordCtcConfig::new(model, tokens, onnxruntime, opts.num_threads.max(1)))?;
+            let sequences = recognizer.set_hotwords(&opts.hotwords);
+            tracing::info!(terms = opts.hotwords.len(), sequences, "local recognizer: hotword beam search");
+            return Ok(Arc::new(recognizer));
+        }
         let recognizer = CtcRecognizer::new(
             &rt,
             &CtcModelConfig { model, tokens, num_threads: opts.num_threads.max(1) as i32 },
         )?;
+        tracing::info!("local recognizer: sherpa-onnx greedy");
         Ok(Arc::new(recognizer))
     })
 }
