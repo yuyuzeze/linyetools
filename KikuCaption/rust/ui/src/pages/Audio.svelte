@@ -201,6 +201,7 @@
       <label class="field inline">
         <span>{t("Audio.RecognitionLanguage")}</span>
         <select bind:value={language} disabled={recognizing}>
+          <option value="auto">{langName("auto")}</option>
           <option value="ja">{langName("ja")}</option>
           <option value="zh">{langName("zh")}</option>
         </select>

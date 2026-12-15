@@ -15,7 +15,7 @@ use kiku_sherpa::{
     CtcModelConfig, CtcRecognizer, SherpaRuntime, SileroVad, SpeakerEmbedder as SherpaSpeaker, SpeakerEmbedderConfig, VadConfig,
 };
 use kiku_speech::{
-    ApiPipelineOptions, CaptionEngine, CorrectionEngine, FileBackend, LocalVadOptions, LocalVadPipeline, SegmentTranscriber,
+    ApiPipelineOptions, CaptionEngine, FileBackend, LocalVadOptions, LocalVadPipeline, SegmentTranscriber,
     SegmentedApiPipeline, SpeakerConfig, SpeakerEmbedder, SpeechError, SpeechOptions, SpeechOptionsProvider,
     SpeechRecognizerPrewarmer, TranscriberLoader, VadFactory, VoiceActivityDetector,
 };
@@ -87,18 +87,18 @@ struct VadParams {
     max_speech_seconds: f32,
 }
 
-/// A file transcription (WAV page or post-meeting correction) with its models kept leased.
+/// A file transcription (the audio page) with its models kept leased.
 pub struct FileJob {
-    pub engine: CorrectionEngine,
-    /// Local catalog id, or the ASR API model name. Recorded in the correction export.
-    pub model: String,
+    pub vad: VadFactory,
+    pub backend: FileBackend,
+    pub speakers: Option<SpeakerConfig>,
     _guard: SpeechGuard,
 }
 
 pub struct AppState {
     pub base: PathBuf,
     pub settings_store: UserSettingsStore,
-    pub settings: Mutex<UserSettings>,
+    pub settings: Arc<Mutex<UserSettings>>,
     pub dictionaries: Arc<DictionaryStore>,
     pub secrets: Arc<SecretStore>,
     pub machine: SessionStateMachine,
@@ -122,8 +122,6 @@ pub struct AppState {
     pub translation_enabled_by_config: bool,
     /// Startup crash-recovery outcome shown once on the home page (empty when nothing happened).
     pub recovery: Mutex<String>,
-    /// The post-meeting correction in progress (one at a time).
-    pub correction: Mutex<Option<(uuid::Uuid, CancellationToken)>>,
     pub wav_tool: Mutex<crate::audio_tools::WavTool>,
     sherpa: Arc<SherpaSlot>,
     loader: TranscriberLoader,
@@ -236,7 +234,7 @@ impl AppState {
         let state = Self {
             base: base.to_path_buf(),
             settings_store,
-            settings: Mutex::new(settings),
+            settings: Arc::new(Mutex::new(settings)),
             dictionaries,
             secrets,
             machine: SessionStateMachine::new(),
@@ -257,7 +255,6 @@ impl AppState {
             exporter,
             translation_enabled_by_config: config.translation.enabled,
             recovery: Mutex::new(String::new()),
-            correction: Mutex::new(None),
             wav_tool: Mutex::new(Default::default()),
             sherpa,
             loader,
@@ -286,7 +283,10 @@ impl AppState {
     }
 
     /// Persists settings and pushes the translation and ASR ones into the live API settings.
-    pub fn store_settings(&self, settings: UserSettings) -> Result<(), String> {
+    pub fn store_settings(&self, mut settings: UserSettings) -> Result<(), String> {
+        // The live target is the UI language. Keep the stored field aligned so older readers
+        // and the CLI still see a concrete language after the next save.
+        settings.translation_target_language = kiku_core::ui_target_language(&settings.ui_language).into();
         self.settings_store.save(&settings).map_err(|e| e.to_string())?;
         {
             let mut api = self.api.write().unwrap_or_else(|p| p.into_inner());
@@ -297,6 +297,7 @@ impl AppState {
         self.schedule_prewarm();
         if let Some(app) = self.app.get() {
             let _ = app.emit("settings-changed", &settings);
+            crate::tray::sync(app);
         }
         Ok(())
     }
@@ -379,6 +380,7 @@ impl AppState {
     /// when the setting is on and the speaker model is installed.
     pub(crate) async fn prepare_file_job(&self, language: &str) -> Result<FileJob, String> {
         let settings = self.settings();
+        let language = kiku_core::effective_recognition_language(settings.caption_mode, language);
         self.sync_asr_settings(&settings);
         self.ensure_runtime().await?;
         let mut ids = vec![SILERO_VAD.to_string()];
@@ -392,28 +394,27 @@ impl AppState {
         let vad = self.vad_factory()?;
         let speakers = self.speakers_for(&settings).await;
         let provider = self.provider_for(&settings);
-        let (backend, model) = match settings.caption_mode {
+        let backend = match settings.caption_mode {
             CaptionMode::LocalCtc => {
-                let options = provider.for_language(language);
+                let options = provider.for_language(&language);
                 let loader = self.loader.clone();
                 let transcriber = tokio::task::spawn_blocking(move || loader(&options))
                     .await
                     .map_err(|e| e.to_string())?
                     .map_err(|e| e.message)?;
-                (FileBackend::Local(transcriber), settings.local_asr_model.clone())
+                FileBackend::Local(transcriber)
             }
             CaptionMode::LlmApi => {
                 let transcriber: Arc<dyn SegmentTranscriber> =
                     Arc::new(ApiSegmentTranscriber::new(self.asr.clone(), Arc::clone(&self.asr_keys)));
-                let backend = FileBackend::Api {
+                FileBackend::Api {
                     transcriber,
-                    context: provider.transcribe_context(language),
+                    context: provider.transcribe_context(&language),
                     concurrency: settings.asr_api_max_concurrency.max(1) as usize,
-                };
-                (backend, settings.asr_api_model.clone())
+                }
             }
         };
-        Ok(FileJob { engine: CorrectionEngine { vad, backend, speakers }, model, _guard: guard })
+        Ok(FileJob { vad, backend, speakers, _guard: guard })
     }
 
     /// Warms the local CTC model when it is installed and nothing else is using it.
@@ -429,7 +430,8 @@ impl AppState {
         if self.inflight.load(Ordering::SeqCst) > 0 || !self.runtime_present() || !self.model_installed(&settings.local_asr_model) {
             return;
         }
-        let options = self.provider_for(&settings).for_language(&settings.recognition_language);
+        let language = kiku_core::effective_recognition_language(settings.caption_mode, &settings.recognition_language);
+        let options = self.provider_for(&settings).for_language(&language);
         let prewarmer = self.prewarmer.clone();
         handle.spawn(async move {
             if let Err(e) = prewarmer.prewarm(&options).await {
@@ -546,9 +548,7 @@ fn apply_user_settings(api: &mut ApiSettings, s: &UserSettings, enabled_by_confi
     api.proxy = s.translation_proxy.clone();
     api.timeout_seconds = s.translation_timeout_seconds;
     api.max_retries = s.translation_max_retries;
-    if !s.translation_target_language.trim().is_empty() {
-        api.target_language = s.translation_target_language.clone();
-    }
+    api.target_language = kiku_core::ui_target_language(&s.ui_language).into();
 }
 
 pub(crate) fn asr_settings_from(settings: &UserSettings, endpoint: &str) -> ApiSettings {
@@ -675,6 +675,7 @@ mod tests {
             translation_timeout_seconds: 42,
             translation_max_retries: 1,
             translation_target_language: "en".into(),
+            ui_language: "zh-CN".into(),
             ..UserSettings::default()
         };
         apply_user_settings(&mut api, &s, false);
@@ -684,10 +685,13 @@ mod tests {
         assert_eq!(api.auth_mode, AuthMode::ApiKeyHeader);
         assert_eq!(api.header_name, "api-key");
         assert_eq!((api.timeout_seconds, api.max_retries), (42, 1));
+        assert_eq!(api.target_language, "zh", "the target follows the UI language, not TranslationTargetLanguage");
+        let english_ui = UserSettings { ui_language: "en-US".into(), ..s };
+        apply_user_settings(&mut api, &english_ui, false);
         assert_eq!(api.target_language, "en");
 
         // appsettings.json can force translation on regardless of the user toggle.
-        apply_user_settings(&mut api, &s, true);
+        apply_user_settings(&mut api, &english_ui, true);
         assert!(api.enabled);
     }
 

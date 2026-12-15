@@ -63,25 +63,26 @@ pub fn build_system_prompt(version: i32, source: &str, target: &str) -> Option<S
 
 /// English name used inside the prompt; `zh` is explicitly Simplified Chinese.
 pub fn language_name(code: &str) -> String {
-    match code.to_lowercase().as_str() {
+    match kiku_core::language_tag(code).as_str() {
         "ja" => "Japanese".into(),
         "zh" => "Simplified Chinese".into(),
         "en" => "English".into(),
-        "" => "the source language".into(),
-        _ => code.to_string(),
+        "ko" => "Korean".into(),
+        "auto" | "und" => "the spoken language".into(),
+        other => other.to_string(),
     }
 }
 
 // ----- enqueue rule -----
 
-/// Effective-enabled, final (or failed, for a retry), in the session's source language, non-empty
-/// and not already translated.
+/// Translate a final line when it is not already in the target language. The target is the UI
+/// language; the source is the segment's own language (Japanese locally, detected in API mode).
 pub fn should_enqueue(segment: &TranscriptSegment, session: &SessionTranslationOptions) -> bool {
     session.effective_enabled()
         && matches!(segment.status, TranscriptStatus::Final | TranscriptStatus::TranslationFailed)
-        && segment.language.eq_ignore_ascii_case(&session.source_language)
         && !segment.text.trim().is_empty()
         && segment.translation.as_deref().is_none_or(|t| t.trim().is_empty())
+        && !kiku_core::same_language(&segment.language, &session.target_language)
 }
 
 // ----- translator -----
@@ -515,10 +516,51 @@ mod tests {
     fn prompt_version_matches_the_language_pair() {
         assert_eq!(prompt_version_for("ja", "zh"), 1);
         assert_eq!(prompt_version_for("JA", "ZH"), 1);
-        for (s, t) in [("zh", "ja"), ("ja", "en"), ("en", "zh"), ("zh", "en")] {
+        for (s, t) in [("zh", "ja"), ("ja", "en"), ("en", "zh"), ("zh", "en"), ("ko", "zh")] {
             let v = prompt_version_for(s, t);
             assert_eq!(v, PROMPT_VERSION, "{s}->{t}");
             assert!(build_system_prompt(v, s, t).unwrap().contains(&language_name(t)));
         }
+        let ko = build_system_prompt(PROMPT_VERSION, "ko", "en").unwrap();
+        assert!(ko.contains("Korean") && ko.contains("English"), "{ko}");
+    }
+
+    fn segment(language: &str) -> TranscriptSegment {
+        TranscriptSegment {
+            id: Uuid::nil(),
+            session_id: Uuid::nil(),
+            start: Duration::ZERO,
+            end: Duration::from_secs(1),
+            language: language.into(),
+            text: "hello".into(),
+            translation: None,
+            status: TranscriptStatus::Final,
+            confidence: None,
+            speaker: None,
+            created_at: now_utc(),
+        }
+    }
+
+    fn session(target: &str) -> SessionTranslationOptions {
+        SessionTranslationOptions {
+            source_language: "ja".into(),
+            target_language: target.into(),
+            enabled: true,
+            model: "m".into(),
+            prompt_version: 2,
+        }
+    }
+
+    #[test]
+    fn same_language_as_the_ui_is_not_translated() {
+        assert!(should_enqueue(&segment("ja"), &session("zh")));
+        assert!(should_enqueue(&segment("en"), &session("zh")));
+        assert!(!should_enqueue(&segment("zh"), &session("zh")));
+        assert!(!should_enqueue(&segment("zh-CN"), &session("zh")));
+        assert!(!should_enqueue(&segment("ja-JP"), &session("ja")));
+        assert!(should_enqueue(&segment("und"), &session("zh")));
+        let mut off = session("zh");
+        off.enabled = false;
+        assert!(!should_enqueue(&segment("ja"), &off));
     }
 }

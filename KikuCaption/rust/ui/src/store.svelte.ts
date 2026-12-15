@@ -2,7 +2,7 @@
 // switching tabs, and the caption/translation listeners are registered once.
 
 import { api, errorText, on, translationState, type Caption, type Meeting, type Segment, type Settings, type TranslationState } from "./api";
-import { setLang, t } from "./i18n.svelte";
+import { setLang } from "./i18n.svelte";
 
 export interface Entry {
   id: string;
@@ -24,8 +24,6 @@ class AppStore {
   outputRoot = $state("");
   recovery = $state("");
   overlayVisible = $state(false);
-  /** Meeting whose post-meeting correction is running (manual or automatic). */
-  correcting = $state<string | null>(null);
   /** Shown in the main window's bottom bar; cleared after a while. */
   toast = $state<{ text: string; kind: "ok" | "warn" | "bad" } | null>(null);
 
@@ -43,7 +41,6 @@ class AppStore {
     this.recovery = b.recovery;
     setLang(b.settings.UiLanguage);
     this.overlayVisible = await api.overlayVisible();
-    this.correcting = await api.correctionRunning();
     if (b.live) {
       await timeline.load(b.live.id);
     } else if (b.settings.LoadRecentOnStartup) {
@@ -198,13 +195,6 @@ export function connect(): () => void {
       setLang(s.UiLanguage);
     }),
     on("overlay-visible", (v) => (app.overlayVisible = v)),
-    on("correction", (c) => {
-      app.correcting = c.state === "running" ? c.sessionId : null;
-      if (c.state === "running") app.notify(t("Correction.Running"));
-      else if (c.state === "done") app.notify(t("Correction.Completed"));
-      else if (c.state === "cancelled") app.notify(t("Correction.Cancelled"), "warn");
-      else app.notify(`${t("Correction.Failed")} ${c.error}`, "bad");
-    }),
   ];
   return () => stops.forEach((stop) => stop());
 }

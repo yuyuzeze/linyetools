@@ -162,7 +162,8 @@ pub(crate) fn save_translation_config(state: State<AppState>, config: Translatio
     s.translation_proxy = config.proxy.trim().to_string();
     s.translation_timeout_seconds = config.timeout_seconds.clamp(5, 300);
     s.translation_max_retries = config.max_retries.clamp(0, 10);
-    s.translation_target_language = config.target_language;
+    // The target follows the UI language; `store_settings` writes that into the saved field.
+    let _ = config.target_language;
     state.store_settings(s)?;
     state.api.write().unwrap_or_else(|p| p.into_inner()).endpoint = endpoint;
     Ok(())
@@ -173,23 +174,22 @@ pub(crate) fn save_translation_config(state: State<AppState>, config: Translatio
 #[tauri::command]
 pub(crate) async fn test_translation(state: State<'_, AppState>) -> Res<String> {
     let s = state.settings();
-    let (model, target) = {
-        let api = state.api.read().unwrap_or_else(|p| p.into_inner());
-        (api.model.clone(), api.target_language.clone())
+    let model = state.api.read().unwrap_or_else(|p| p.into_inner()).model.clone();
+    let target = kiku_core::ui_target_language(&s.ui_language).to_string();
+    // A connection test, not a meeting. Pick a source that is not the UI language.
+    let (source, text) = if target == "ja" {
+        ("zh", "今天的会议现在开始。")
+    } else {
+        ("ja", "本日の会議を始めます。")
     };
-    let source = s.recognition_language.clone();
-    if source.eq_ignore_ascii_case(&target) {
-        return Err("SameLanguage".into());
-    }
-    let text = if source == "ja" { "本日の会議を始めます。" } else { "今天的会议现在开始。" };
     let keys: std::sync::Arc<dyn kiku_ai::KeySource> = state.secrets.clone();
     let client = kiku_ai::ChatClient::new(state.api.clone(), keys);
     let request = TranslationRequest {
         text: text.into(),
-        source_language: source.clone(),
+        source_language: source.to_string(),
         target_language: target.clone(),
         model,
-        prompt_version: kiku_ai::prompt_version_for(&source, &target),
+        prompt_version: kiku_ai::prompt_version_for(source, &target),
     };
     client.translate(&request).await.map_err(|e| e.code.as_str().to_string())
 }
@@ -464,16 +464,24 @@ pub(crate) fn open_path(state: State<AppState>, path: String, select: Option<boo
 }
 
 // ---- overlay and playback windows (created on demand, closed when hidden) ---------------------
+//
+// These commands are async on purpose. `WebviewWindowBuilder::build` and `Window::close` hop to
+// the UI thread and wait for it. A synchronous command already *is* that thread, so on Windows the
+// wait deadlocks the whole app — the overlay button, the stop button and the tray all stop
+// responding (Tauri window docs; wry#583). The tray spawns these instead of calling them inline.
 
-const OVERLAY: &str = "overlay";
+pub(crate) const OVERLAY: &str = "overlay";
 const PLAYBACK: &str = "playback";
 
 #[tauri::command]
-pub(crate) fn show_overlay(app: AppHandle, state: State<AppState>) -> Res<()> {
-    let settings = state.settings();
+pub(crate) async fn show_overlay(app: AppHandle, state: State<'_, AppState>) -> Res<()> {
+    open_overlay(&app, &state.settings()).await
+}
+
+pub(crate) async fn open_overlay(app: &AppHandle, settings: &kiku_config::UserSettings) -> Res<()> {
     let window = match app.get_webview_window(OVERLAY) {
         Some(window) => window,
-        None => WebviewWindowBuilder::new(&app, OVERLAY, WebviewUrl::App("index.html?view=overlay".into()))
+        None => WebviewWindowBuilder::new(app, OVERLAY, WebviewUrl::App("index.html?view=overlay".into()))
             .title("KikuCaption")
             .inner_size(920.0, 180.0)
             .min_inner_size(320.0, 80.0)
@@ -490,16 +498,18 @@ pub(crate) fn show_overlay(app: AppHandle, state: State<AppState>) -> Res<()> {
     let _ = window.set_always_on_top(settings.subtitle_topmost);
     window.show().map_err(|e| e.to_string())?;
     let _ = app.emit("overlay-visible", true);
+    crate::tray::sync(app);
     Ok(())
 }
 
 /// Closing (not hiding) frees the overlay's WebView2 process.
 #[tauri::command]
-pub(crate) fn hide_overlay(app: AppHandle) -> Res<()> {
+pub(crate) async fn hide_overlay(app: AppHandle) -> Res<()> {
     if let Some(window) = app.get_webview_window(OVERLAY) {
         window.close().map_err(|e| e.to_string())?;
     }
     let _ = app.emit("overlay-visible", false);
+    crate::tray::sync(&app);
     Ok(())
 }
 
@@ -516,17 +526,12 @@ pub(crate) fn set_click_through(app: AppHandle, state: State<AppState>, enabled:
     if let Some(window) = app.get_webview_window(OVERLAY) {
         window.set_ignore_cursor_events(enabled).map_err(|e| e.to_string())?;
     }
+    crate::tray::sync(&app);
     Ok(())
 }
 
-/// Starts dragging the overlay (it has no title bar).
 #[tauri::command]
-pub(crate) fn overlay_drag(app: AppHandle) -> Res<()> {
-    app.get_webview_window(OVERLAY).ok_or("字幕浮窗未打开。")?.start_dragging().map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub(crate) fn open_playback(app: AppHandle, state: State<AppState>, session_id: String) -> Res<()> {
+pub(crate) async fn open_playback(app: AppHandle, state: State<'_, AppState>, session_id: String) -> Res<()> {
     let sid = id(&session_id)?;
     let stored = state.store.get_session(sid).map_err(|e| e.to_string())?.ok_or("会议不存在。")?;
     if !stored.session.recording_path.as_deref().is_some_and(|p| Path::new(p).is_file()) {
@@ -548,7 +553,7 @@ pub(crate) fn open_playback(app: AppHandle, state: State<AppState>, session_id: 
         .map_err(|e| e.to_string())
 }
 
-// ---- summary and correction (any finished meeting, not just the live one) --------------------
+// ---- summary (any finished meeting, not just the live one) ------------------------------------
 
 struct Target {
     session_id: Uuid,
@@ -634,21 +639,6 @@ pub(crate) async fn summary_generate(
         .await
         .map_err(|e| format!("{}: {}", e.code.as_str(), e.message))?;
     Ok(path.display().to_string())
-}
-
-#[tauri::command]
-pub(crate) async fn correct_meeting(app: AppHandle, state: State<'_, AppState>, session_id: String) -> Res<String> {
-    crate::correction::run(&state, &app, id(&session_id)?).await
-}
-
-#[tauri::command]
-pub(crate) fn correction_running(state: State<'_, AppState>) -> Option<String> {
-    crate::correction::running(&state).map(|id| id.to_string())
-}
-
-#[tauri::command]
-pub(crate) fn cancel_correction(state: State<'_, AppState>) {
-    crate::correction::cancel(&state);
 }
 
 #[tauri::command]

@@ -392,7 +392,8 @@ impl ApiWorker {
                 let end = done.end.max(start);
                 self.last_final_end = end;
                 let reason = if done.flushed { FinalizeReason::FlushRequested } else { FinalizeReason::Silence };
-                self.emit(CaptionEvent::Final { text: text.to_string(), start, end, reason, speaker: done.speaker });
+                let language = kiku_core::segment_language(&self.language, text);
+                self.emit(CaptionEvent::Final { text: text.to_string(), start, end, reason, speaker: done.speaker, language });
             }
             Err(e) => {
                 m.failed_segment_count += 1;

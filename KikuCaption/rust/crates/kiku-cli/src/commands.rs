@@ -40,6 +40,15 @@ pub(crate) struct TranscribeJob {
     pub api: ResolvedApi,
 }
 
+/// `auto` is accepted. Local CTC only recognizes Japanese, so `auto` means `ja` there.
+pub(crate) fn resolve_transcribe_language(mode: TranscribeMode, language: String) -> String {
+    if mode == TranscribeMode::Local && kiku_core::is_auto_language(&language) {
+        "ja".into()
+    } else {
+        language
+    }
+}
+
 pub(crate) async fn run_transcribe(job: TranscribeJob) -> Result<(), CliError> {
     let pcm = load_wav(&job.wav)?;
     let started = Instant::now();
@@ -223,5 +232,18 @@ impl ResolvedApi {
             _ if key.is_empty() => Err("未配置 API Key。".into()),
             _ => Ok(key.expose().to_string()),
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn auto_is_japanese_for_local_and_kept_for_the_api() {
+        assert_eq!(resolve_transcribe_language(TranscribeMode::Local, "auto".into()), "ja");
+        assert_eq!(resolve_transcribe_language(TranscribeMode::Local, "AUTO".into()), "ja");
+        assert_eq!(resolve_transcribe_language(TranscribeMode::Api, "auto".into()), "auto");
+        assert_eq!(resolve_transcribe_language(TranscribeMode::Api, "zh".into()), "zh");
     }
 }

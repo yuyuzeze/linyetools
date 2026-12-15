@@ -149,7 +149,7 @@ pub async fn recognize(state: &AppState, path: &str, language: &str) -> Result<V
     }
     let job = state.prepare_file_job(language).await?;
     let progress: FileProgress = Arc::new(|_| {});
-    let captions = transcribe_file_pcm(&pcm, job.engine.vad.clone(), job.engine.backend.clone(), job.engine.speakers.clone(), CancellationToken::new(), progress)
+    let captions = transcribe_file_pcm(&pcm, job.vad.clone(), job.backend.clone(), job.speakers.clone(), CancellationToken::new(), progress)
         .await
         .map_err(|e| e.message);
     drop(job);

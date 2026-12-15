@@ -1,10 +1,10 @@
-//! Whole-file transcription (post-meeting correction, the audio page's WAV recognition, CLI):
-//! VAD segments -> optional speaker label -> local model or API -> captions in time order.
+//! Whole-file transcription (the audio page's WAV recognition, the CLI): VAD segments -> optional
+//! speaker label -> local model or API -> captions in time order.
 //!
 //! The VAD runs inline in 1 s chunks (a few ms of CPU per second of audio), so only the
 //! segments currently being transcribed are held in memory. Any transcription failure (local
 //! model error, or an API request that failed after the transcriber's own retries) aborts the
-//! whole file: a correction export with silent gaps would be worse than a clear error.
+//! whole file: a transcript with silent gaps would be worse than a clear error.
 
 use crate::engines::{f32_to_i16, i16_to_f32, OfflineTranscriber, SegmentTranscriber, SpeechSegment, TranscribeContext, VadFactory};
 use crate::speaker::{SpeakerConfig, SpeakerLabeler};

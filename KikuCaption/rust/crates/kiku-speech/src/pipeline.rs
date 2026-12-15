@@ -63,7 +63,8 @@ pub enum CaptionEvent {
     /// transcribed" (an activity indicator, no text).
     Partial { partial_text: String, stable_text: String },
     /// A finished caption. `speaker` is "S1", "S2", ... when speaker labels are enabled.
-    Final { text: String, start: Duration, end: Duration, reason: FinalizeReason, speaker: Option<String> },
+    /// `language` is `ja` in local mode, and the detected language (`ja`/`zh`/`en`/`ko`/`und`) in API mode.
+    Final { text: String, start: Duration, end: Duration, reason: FinalizeReason, speaker: Option<String>, language: String },
     /// One segment could not be transcribed and was dropped; captioning continues. Emitted in
     /// segment order.
     SegmentFailed { start: Duration, end: Duration, code: String, message: String },
@@ -518,7 +519,7 @@ impl LocalWorker {
                 let end = done.end.max(start);
                 self.last_final_end = end;
                 let reason = if done.flushed { FinalizeReason::FlushRequested } else { FinalizeReason::Silence };
-                self.emit(CaptionEvent::Final { text: text.to_string(), start, end, reason, speaker: done.speaker });
+                self.emit(CaptionEvent::Final { text: text.to_string(), start, end, reason, speaker: done.speaker, language: "ja".into() });
             }
             Err(e) => {
                 m.failed_segment_count += 1;

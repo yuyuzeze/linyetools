@@ -18,9 +18,15 @@
   const s = $derived(app.settings!);
   const meeting = $derived(timeline.meeting);
   const running = $derived(app.running);
-  const source = $derived(running && meeting?.isLive ? meeting.language : s.RecognitionLanguage);
-  const target = $derived(running && meeting?.isLive ? (meeting.translationTarget ?? s.TranslationTargetLanguage) : s.TranslationTargetLanguage);
-  const sameLanguage = $derived(source?.toLowerCase() === target?.toLowerCase());
+  const apiMode = $derived(s.CaptionMode === "LlmApi");
+  function uiTarget(ui: string) {
+    if (ui === "en-US") return "en";
+    if (ui === "ja-JP") return "ja";
+    return "zh";
+  }
+  const target = $derived(uiTarget(s.UiLanguage));
+  const source = $derived(apiMode ? (running && meeting?.isLive ? meeting.language : s.RecognitionLanguage) : "ja");
+  const sameLanguage = $derived(!!source && source.toLowerCase() !== "auto" && source.toLowerCase() === target);
   const elapsed = $derived(meeting?.isLive && running ? clock(now - new Date(meeting.startedAt).getTime()) : "");
 
   onMount(() => {
@@ -67,10 +73,13 @@
   }
 
   async function stop() {
+    const previous = app.session;
     busy = true;
+    app.session = "Stopping";
     try {
       await api.stop();
     } catch (e) {
+      if (app.session === "Stopping") app.session = previous;
       app.fail(e);
     } finally {
       busy = false;
@@ -93,13 +102,6 @@
     }
   }
 
-  async function correct() {
-    if (!meeting) return;
-    // Every outcome, failures included, arrives as a `correction` event (see store); the only
-    // other rejection is "already running", which the disabled button prevents.
-    api.correct(meeting.id).catch(() => {});
-  }
-
   function stateLabel(state: string) {
     return t("Session.State." + state);
   }
@@ -109,10 +111,15 @@
   <header class="bar">
     <label class="field">
       <span>{t("Home.RecognitionLanguage")}</span>
-      <select value={s.RecognitionLanguage} disabled={running} title={t("Home.LanguageTooltip")} onchange={(e) => setLanguage(e.currentTarget.value)}>
-        <option value="ja">{langName("ja")}</option>
-        <option value="zh">{langName("zh")}</option>
-      </select>
+      {#if apiMode}
+        <select value={s.RecognitionLanguage} disabled={running} title={t("Home.LanguageTooltip")} onchange={(e) => setLanguage(e.currentTarget.value)}>
+          <option value="auto">{langName("auto")}</option>
+          <option value="ja">{langName("ja")}</option>
+          <option value="zh">{langName("zh")}</option>
+        </select>
+      {:else}
+        <span title={t("Home.LocalLanguageFixed")}>{langName("ja")}</span>
+      {/if}
     </label>
 
     <div class="field">
@@ -171,13 +178,6 @@
                 <button onclick={() => api.openPath(meeting.summaryPath).catch(app.fail.bind(app))}>{t("Summary.Open")}</button>
               {/if}
               <button onclick={() => api.openPath(meeting.directory).catch(app.fail.bind(app))}>{t("Home.OpenFolder")}</button>
-              {#if meeting.hasRecording}
-                {#if app.correcting === meeting.id}
-                  <button onclick={() => api.cancelCorrection()} title={t("Common.Cancel")}>{t("Home.Correcting")} ✕</button>
-                {:else}
-                  <button disabled={app.correcting !== null} onclick={correct}>{t("Home.Correct")}</button>
-                {/if}
-              {/if}
               <button class="danger" onclick={() => (confirmDelete = true)}>{t("History.Delete")}</button>
               <button class="ghost" title={t("Timeline.ClearDisplay")} onclick={() => timeline.clear()}>✕</button>
             {/if}

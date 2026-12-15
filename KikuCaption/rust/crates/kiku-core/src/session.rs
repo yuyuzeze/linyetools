@@ -197,30 +197,23 @@ fn warnable(code: &str, name: &str, ok: bool, fail: &str) -> PreflightCheck {
     if ok { check(code, name, PreflightSeverity::Pass, "通过") } else { check(code, name, PreflightSeverity::Warn, fail) }
 }
 
-/// What one meeting will do. Translation and correction both require recognition.
+/// What one meeting will do. Translation requires recognition.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionCapabilities {
     pub recording_enabled: bool,
     pub speech_recognition_enabled: bool,
     pub translation_enabled: bool,
-    pub post_meeting_correction_enabled: bool,
     /// Speaker labels (local voiceprints) for this meeting; requires recognition.
     pub speaker_labels_enabled: bool,
 }
 
 impl SessionCapabilities {
-    pub fn compute(
-        recording_available: bool,
-        speech_recognition_enabled: bool,
-        translation_effective: bool,
-        post_meeting_correction_requested: bool,
-    ) -> Self {
+    pub fn compute(recording_available: bool, speech_recognition_enabled: bool, translation_effective: bool) -> Self {
         Self {
             recording_enabled: recording_available,
             speech_recognition_enabled,
             translation_enabled: speech_recognition_enabled && translation_effective,
-            post_meeting_correction_enabled: speech_recognition_enabled && post_meeting_correction_requested,
             speaker_labels_enabled: false,
         }
     }
@@ -421,13 +414,12 @@ mod tests {
 
     #[test]
     fn speech_gates_translation_and_a_meeting_must_do_something() {
-        let caps = SessionCapabilities::compute(true, false, true, true);
+        let caps = SessionCapabilities::compute(true, false, true);
         assert!(caps.is_recording_only());
         assert!(!caps.translation_enabled);
-        assert!(!caps.post_meeting_correction_enabled);
-        assert!(SessionCapabilities::compute(false, false, true, true).produces_nothing());
-        let full = SessionCapabilities::compute(true, true, true, true);
-        assert!(full.translation_enabled && full.post_meeting_correction_enabled);
+        assert!(SessionCapabilities::compute(false, false, true).produces_nothing());
+        let full = SessionCapabilities::compute(true, true, true);
+        assert!(full.translation_enabled);
     }
 
     fn ready_local() -> PreflightInputs {
@@ -504,9 +496,9 @@ mod tests {
         assert!(!report.speaker_labels_available);
         let ok = evaluate_preflight(&PreflightInputs { speaker_model_ok: true, ..wanted });
         assert!(ok.speaker_labels_available && !ok.has_warnings());
-        let caps = SessionCapabilities::compute(true, true, false, false).with_speaker_labels(ok.speaker_labels_available);
+        let caps = SessionCapabilities::compute(true, true, false).with_speaker_labels(ok.speaker_labels_available);
         assert!(caps.speaker_labels_enabled);
-        assert!(!SessionCapabilities::compute(true, false, false, false).with_speaker_labels(true).speaker_labels_enabled);
+        assert!(!SessionCapabilities::compute(true, false, false).with_speaker_labels(true).speaker_labels_enabled);
         let off = evaluate_preflight(&ready_local());
         assert_eq!(severity(&off, "SpeakerModel"), None);
         assert!(!off.speaker_labels_available);

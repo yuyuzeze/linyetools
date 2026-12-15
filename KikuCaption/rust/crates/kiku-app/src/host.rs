@@ -30,8 +30,6 @@ pub struct Live {
     pub session_id: Uuid,
     /// Read by the caption task for every final line; the home-page toggle flips it live.
     pub translate: Arc<AtomicBool>,
-    /// Run the post-meeting correction when this meeting stops (fixed at start).
-    auto_correct: bool,
     /// Keeps the meeting's models leased until stop finishes.
     _speech: Option<crate::state::SpeechGuard>,
 }
@@ -79,44 +77,49 @@ pub async fn start(state: &AppState, app: &AppHandle, options: Option<StartOptio
     if !state.machine.can_start() {
         return Err("已有会议在进行。".into());
     }
-    // The live pipeline needs the CPU more than a background correction does.
-    crate::correction::cancel(state);
     if let Some(options) = options {
         let mut settings = state.settings();
         options.apply(&mut settings);
         state.store_settings(settings)?;
     }
     state.machine.begin_preflight();
+    publish_session(state, app);
     let settings = state.settings();
     let report = preflight(state, &settings);
     if report.has_blocking() {
         state.machine.try_transition(kiku_core::SessionState::Idle);
+        publish_session(state, app);
         let _ = app.emit("preflight", &report);
         return Ok(report);
     }
     let recording = report.recording_available;
     let speech = settings.enable_speech_recognition;
-    let caps = SessionCapabilities::compute(recording, speech, report.translation_available, settings.auto_correct_after_meeting)
+    let caps = SessionCapabilities::compute(recording, speech, report.translation_available)
         .with_speaker_labels(report.speaker_labels_available);
     if caps.produces_nothing() {
         state.machine.try_transition(kiku_core::SessionState::Idle);
+        publish_session(state, app);
         return Err("当前设置既不录制也不识别语音，无法开始会议。".into());
     }
     if !state.machine.try_transition(kiku_core::SessionState::Starting) {
+        publish_session(state, app);
         return Err("无法进入启动状态。".into());
     }
+    publish_session(state, app);
 
     let session_id = Uuid::new_v4();
+    let language = kiku_core::effective_recognition_language(settings.caption_mode, &settings.recognition_language);
+    let target = kiku_core::ui_target_language(&settings.ui_language).to_string();
     let mut session = MeetingSession {
         id: session_id,
         started_at: now_local(),
         ended_at: None,
-        recognition_language: settings.recognition_language.clone(),
+        recognition_language: language.clone(),
         output_directory: String::new(),
         recording_path: None,
         translation_enabled: Some(caps.translation_enabled),
-        translation_source: Some(settings.recognition_language.clone()),
-        translation_target: Some(settings.translation_target_language.clone()),
+        translation_source: Some(language.clone()),
+        translation_target: Some(target),
         translation_model: Some(state.api.read().unwrap_or_else(|p| p.into_inner()).model.clone()),
     };
     let root = state.storage_options.resolve_output_root();
@@ -127,10 +130,10 @@ pub async fn start(state: &AppState, app: &AppHandle, options: Option<StartOptio
     if let Err(e) = state.storage.start_session(&session, |_| {}) {
         state.machine.try_transition(kiku_core::SessionState::Faulted);
         state.machine.try_transition(kiku_core::SessionState::Idle);
+        publish_session(state, app);
         return Err(e.to_string());
     }
 
-    let language = settings.recognition_language.clone();
     let brought_up = bring_up(state, app, caps, &language, session_id, recording_path.clone()).await;
     match brought_up {
         Ok(live) => {
@@ -138,13 +141,14 @@ pub async fn start(state: &AppState, app: &AppHandle, options: Option<StartOptio
             state.machine.try_transition(kiku_core::SessionState::Running);
             let stored = StoredSession { session, state: "Running".into(), segment_count: 0 };
             let _ = app.emit("meeting", MeetingView::from_stored(&stored, true));
-            let _ = app.emit("session", state.machine.state().as_str());
+            publish_session(state, app);
             Ok(report)
         }
         Err(error) => {
             state.storage.stop_session(now_local());
             state.machine.try_transition(kiku_core::SessionState::Faulted);
             state.machine.try_transition(kiku_core::SessionState::Idle);
+            publish_session(state, app);
             Err(error)
         }
     }
@@ -186,7 +190,7 @@ async fn bring_up(
         let (tx, rx) = mpsc::unbounded_channel();
         let session = engine.start(speech_rx, language, tx).await.map_err(|e| e.to_string())?;
         captions = Some(session);
-        events = Some(spawn_events(state, app.clone(), rx, session_id, language.to_string(), translate.clone()));
+        events = Some(spawn_events(state, app.clone(), rx, session_id, translate.clone()));
     } else if let Some(path) = recording_path.clone() {
         recorder = Some(start_recorder(&state.base, &settings, path, RecordingAudio::OwnLoopback).await?);
     }
@@ -198,7 +202,6 @@ async fn bring_up(
         events,
         session_id,
         translate,
-        auto_correct: caps.post_meeting_correction_enabled,
         _speech: speech_guard,
     })
 }
@@ -208,12 +211,12 @@ fn spawn_events(
     app: AppHandle,
     mut rx: mpsc::UnboundedReceiver<CaptionEvent>,
     session_id: Uuid,
-    language: String,
     translate: Arc<AtomicBool>,
 ) -> JoinHandle<()> {
-    let store_session = translation_options(state, &language, true);
     let storage = state.storage.clone();
     let queue = state.translation.clone();
+    let settings = Arc::clone(&state.settings);
+    let api = state.api.clone();
     tokio::spawn(async move {
         while let Some(event) = rx.recv().await {
             match event {
@@ -234,7 +237,8 @@ fn spawn_events(
                         },
                     );
                 }
-                CaptionEvent::Final { text, start, end, speaker, .. } => {
+                CaptionEvent::Final { text, start, end, speaker, language, .. } => {
+                    let language = if language.trim().is_empty() { "und".into() } else { language };
                     let segment = TranscriptSegment {
                         id: Uuid::new_v4(),
                         session_id,
@@ -266,11 +270,20 @@ fn spawn_events(
                             speaker,
                         },
                     );
-                    if saved.is_ok()
-                        && translate.load(Ordering::Relaxed)
+                    if saved.is_ok() && translate.load(Ordering::Relaxed)
                         && let Some(queue) = &queue
                     {
-                        queue.enqueue(&segment, &store_session);
+                        let ui = settings.lock().unwrap_or_else(|p| p.into_inner()).ui_language.clone();
+                        let target = kiku_core::ui_target_language(&ui);
+                        let model = api.read().unwrap_or_else(|p| p.into_inner()).model.clone();
+                        let options = SessionTranslationOptions {
+                            source_language: language.clone(),
+                            target_language: target.to_string(),
+                            enabled: true,
+                            model,
+                            prompt_version: kiku_ai::prompt_version_for(&language, target),
+                        };
+                        queue.enqueue(&segment, &options);
                     }
                 }
                 CaptionEvent::SegmentFailed { start, end, code, message } => {
@@ -293,17 +306,6 @@ fn spawn_events(
     })
 }
 
-fn translation_options(state: &AppState, language: &str, enabled: bool) -> SessionTranslationOptions {
-    let api = state.api.read().unwrap_or_else(|p| p.into_inner());
-    SessionTranslationOptions {
-        source_language: language.into(),
-        target_language: api.target_language.clone(),
-        enabled,
-        model: api.model.clone(),
-        prompt_version: kiku_ai::prompt_version_for(language, &api.target_language),
-    }
-}
-
 async fn start_recorder(base: &std::path::Path, settings: &kiku_config::UserSettings, path: PathBuf, audio: RecordingAudio) -> Result<ScreenRecorder, String> {
     let ffmpeg = kiku_recording::resolve(settings.ffmpeg_path.as_deref(), base).ffmpeg.ok_or_else(|| "未找到 FFmpeg。".to_string())?;
     let capture_type = if settings.capture_type.eq_ignore_ascii_case("window") { CaptureTargetType::Window } else { CaptureTargetType::Screen };
@@ -316,8 +318,12 @@ async fn start_recorder(base: &std::path::Path, settings: &kiku_config::UserSett
 
 pub async fn stop(state: &AppState, app: &AppHandle) -> Result<(), String> {
     if !state.machine.request_stop() && state.live.lock().unwrap_or_else(|p| p.into_inner()).is_none() {
+        publish_session(state, app);
         return Ok(());
     }
+    // Tell the UI and the tray immediately. The teardown below can take a moment (final captions,
+    // the mixer thread, the recorder) and must not leave the stop button looking idle.
+    publish_session(state, app);
     let live = state.live.lock().unwrap_or_else(|p| p.into_inner()).take();
     if let Some(mut live) = live {
         if let Some(captions) = live.captions.take() {
@@ -327,34 +333,31 @@ pub async fn stop(state: &AppState, app: &AppHandle) -> Result<(), String> {
             let _ = events.await;
         }
         if let Some(mixer) = live.mixer.take() {
-            mixer.stop();
+            // Joining the mix thread is blocking; keep it off the async worker and the UI thread.
+            let _ = tokio::task::spawn_blocking(move || mixer.stop()).await;
         }
         if let Some(recorder) = live.recorder.take() {
             let _ = tokio::task::spawn_blocking(move || recorder.stop()).await;
         }
         state.storage.stop_session(now_local());
-        let mut correcting = false;
         if let Ok(Some(stored)) = state.store.get_session(live.session_id) {
             let _ = app.emit("meeting", MeetingView::from_stored(&stored, false));
-            let has_recording = stored.session.recording_path.as_deref().is_some_and(|p| std::path::Path::new(p).is_file());
-            correcting = live.auto_correct && has_recording;
-            if correcting {
-                crate::correction::spawn(app, live.session_id);
-            }
         }
         drop(live);
-        // Correction is about to load the same model. Warm it again when that task ends.
-        if !correcting {
-            state.schedule_prewarm();
-        }
+        state.schedule_prewarm();
     } else {
         state.storage.stop_session(now_local());
         state.schedule_prewarm();
     }
     state.machine.try_transition(kiku_core::SessionState::Completed);
     state.machine.try_transition(kiku_core::SessionState::Idle);
-    let _ = app.emit("session", state.machine.state().as_str());
+    publish_session(state, app);
     Ok(())
+}
+
+fn publish_session(state: &AppState, app: &AppHandle) {
+    let _ = app.emit("session", state.machine.state().as_str());
+    crate::tray::sync(app);
 }
 
 pub fn preflight(state: &AppState, settings: &kiku_config::UserSettings) -> PreflightReport {

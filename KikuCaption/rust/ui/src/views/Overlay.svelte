@@ -1,5 +1,8 @@
 <script lang="ts">
   // Floating subtitle window: transparent, frameless, optionally click-through.
+  import { getCurrentWindow } from "@tauri-apps/api/window";
+
+  type ResizeDirection = "East" | "North" | "NorthEast" | "NorthWest" | "South" | "SouthEast" | "SouthWest" | "West";
   import { onMount } from "svelte";
   import { api, on, type Settings } from "../api";
   import SpeakerBadge from "../components/SpeakerBadge.svelte";
@@ -63,9 +66,20 @@
     return () => stops.forEach((stop) => stop());
   });
 
+  // Must run in the mousedown handler itself. A Tauri command round-trip drops the Windows
+  // drag gesture, so the window never moves.
   function drag(e: MouseEvent) {
-    if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
-    api.overlayDrag().catch(() => {});
+    if (e.button !== 0 || (e.target as HTMLElement).closest("button, .resize")) return;
+    getCurrentWindow().startDragging().catch(() => {});
+  }
+
+  function resize(direction: ResizeDirection) {
+    return (e: MouseEvent) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      getCurrentWindow().startResizeDragging(direction).catch(() => {});
+    };
   }
 </script>
 
@@ -88,6 +102,15 @@
     onmouseenter={() => (hovering = true)}
     onmouseleave={() => (hovering = false)}
   >
+    <!-- Frameless windows have no native resize border; these edges call startResizeDragging. -->
+    <div class="resize n" onmousedown={resize("North")}></div>
+    <div class="resize s" onmousedown={resize("South")}></div>
+    <div class="resize e" onmousedown={resize("East")}></div>
+    <div class="resize w" onmousedown={resize("West")}></div>
+    <div class="resize ne" onmousedown={resize("NorthEast")}></div>
+    <div class="resize nw" onmousedown={resize("NorthWest")}></div>
+    <div class="resize se" onmousedown={resize("SouthEast")}></div>
+    <div class="resize sw" onmousedown={resize("SouthWest")}></div>
     <div class="bar">
       <span class="grip" title={t("Overlay.Drag")}>⋮⋮</span>
       <button class="close" title={t("Overlay.Close")} onclick={() => api.hideOverlay()}>✕</button>
@@ -129,6 +152,18 @@
     user-select: none;
     cursor: move;
   }
+  .resize {
+    position: absolute;
+    z-index: 3;
+  }
+  .n { top: 0; left: 10px; right: 10px; height: 6px; cursor: ns-resize; }
+  .s { bottom: 0; left: 10px; right: 10px; height: 6px; cursor: ns-resize; }
+  .e { top: 10px; right: 0; bottom: 10px; width: 6px; cursor: ew-resize; }
+  .w { top: 10px; left: 0; bottom: 10px; width: 6px; cursor: ew-resize; }
+  .ne { top: 0; right: 0; width: 12px; height: 12px; cursor: nesw-resize; }
+  .nw { top: 0; left: 0; width: 12px; height: 12px; cursor: nwse-resize; }
+  .se { bottom: 0; right: 0; width: 12px; height: 12px; cursor: nwse-resize; }
+  .sw { bottom: 0; left: 0; width: 12px; height: 12px; cursor: nesw-resize; }
   .bar {
     position: absolute;
     top: 4px;

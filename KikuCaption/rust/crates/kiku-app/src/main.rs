@@ -2,19 +2,17 @@
 
 mod audio_tools;
 mod commands;
-mod correction;
 mod host;
 mod i18n;
 mod logging;
 #[cfg(test)]
 mod smoke;
 mod state;
+mod tray;
 mod views;
 
 use state::AppState;
-use tauri::menu::{Menu, MenuItem};
-use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{Manager, RunEvent, WindowEvent};
+use tauri::{Emitter, Manager, RunEvent, WindowEvent};
 
 #[derive(Debug)]
 struct StartupError(String);
@@ -35,15 +33,24 @@ fn main() {
             // The translation queue spawns tokio tasks, so state must be built inside Tauri's runtime
             // (setup itself runs on the main thread outside any runtime context).
             let state = tauri::async_runtime::block_on(async { AppState::open(&base) }).map_err(|e| -> Box<dyn std::error::Error> { StartupError(e).into() })?;
-            let lang = state.settings().ui_language.clone();
             let _ = state.app.set(app.handle().clone());
             app.manage(state);
-            build_tray(app.handle(), &lang)?;
+            tray::install(app.handle())?;
             let handle = app.handle().clone();
             tauri::async_runtime::spawn_blocking(move || handle.state::<AppState>().recover_on_startup());
             Ok(())
         })
         .on_window_event(|window, event| {
+            if window.label() == commands::OVERLAY {
+                // The ✕ button closes the window. Emit even if that close did not go through
+                // `hide_overlay`, so the home-page toggle does not stay on "隐藏浮窗".
+                if let WindowEvent::Destroyed = event {
+                    let app = window.app_handle();
+                    let _ = app.emit("overlay-visible", false);
+                    tray::sync(app);
+                }
+                return;
+            }
             if window.label() != "main" {
                 return;
             }
@@ -105,16 +112,12 @@ fn main() {
             commands::delete_meeting,
             commands::open_path,
             commands::overlay_visible,
-            commands::overlay_drag,
             commands::show_overlay,
             commands::hide_overlay,
             commands::set_click_through,
             commands::open_playback,
             commands::summary_stats,
             commands::summary_generate,
-            commands::correct_meeting,
-            commands::correction_running,
-            commands::cancel_correction,
             commands::wav_capture_start,
             commands::wav_capture_status,
             commands::wav_capture_stop,
@@ -125,7 +128,6 @@ fn main() {
         .run(|app, event| {
             if let RunEvent::ExitRequested { api, .. } = event {
                 let state = app.state::<AppState>();
-                correction::cancel(&state);
                 if host::live_session_id(&state).is_some() {
                     // Finish the meeting (recording, exports) before the process ends.
                     api.prevent_exit();
@@ -138,62 +140,4 @@ fn main() {
                 }
             }
         });
-}
-
-fn build_tray(app: &tauri::AppHandle, lang: &str) -> tauri::Result<()> {
-    let show = MenuItem::with_id(app, "show", i18n::tray(lang, "Tray.Show"), true, None::<&str>)?;
-    let overlay = MenuItem::with_id(app, "overlay", i18n::tray(lang, "Tray.Overlay"), true, None::<&str>)?;
-    let start = MenuItem::with_id(app, "start", i18n::tray(lang, "Tray.Start"), true, None::<&str>)?;
-    let stop = MenuItem::with_id(app, "stop", i18n::tray(lang, "Tray.Stop"), true, None::<&str>)?;
-    let exit = MenuItem::with_id(app, "exit", i18n::tray(lang, "Tray.Exit"), true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show, &overlay, &start, &stop, &exit])?;
-    let mut tray = TrayIconBuilder::with_id("main").menu(&menu).tooltip("KikuCaption").on_menu_event(|app, event| {
-        match event.id.as_ref() {
-            "show" => {
-                if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.show();
-                    let _ = window.unminimize();
-                    let _ = window.set_focus();
-                }
-            }
-            "overlay" => {
-                if app.get_webview_window("overlay").is_some() {
-                    let _ = commands::hide_overlay(app.clone());
-                } else {
-                    let _ = commands::show_overlay(app.clone(), app.state::<AppState>());
-                }
-            }
-            "start" => {
-                let app = app.clone();
-                tauri::async_runtime::spawn(async move {
-                    let state = app.state::<AppState>();
-                    let _ = host::start(&state, &app, None).await;
-                });
-            }
-            "stop" => {
-                let app = app.clone();
-                tauri::async_runtime::spawn(async move {
-                    let state = app.state::<AppState>();
-                    let _ = host::stop(&state, &app).await;
-                });
-            }
-            "exit" => app.exit(0),
-            _ => {}
-        }
-    });
-    if let Some(icon) = app.default_window_icon() {
-        tray = tray.icon(icon.clone());
-    }
-    tray.on_tray_icon_event(|tray, event| {
-        if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
-            let app = tray.app_handle();
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.show();
-                let _ = window.unminimize();
-                let _ = window.set_focus();
-            }
-        }
-    })
-    .build(app)?;
-    Ok(())
 }

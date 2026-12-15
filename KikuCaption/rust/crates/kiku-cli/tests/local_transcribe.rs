@@ -1,7 +1,7 @@
 //! Real local transcription of the first 30 s of the Japanese bench clip.
 //! Skipped unless `KIKU_SHERPA_REAL=1`. Needs `tools/sherpa-onnx` and the asr-bench assets.
 
-use kiku_speech::correction::write_test_wav;
+use kiku_speech::write_test_wav;
 use kiku_speech::read_pcm16_mono;
 use std::path::{Path, PathBuf};
 use std::process::Command;

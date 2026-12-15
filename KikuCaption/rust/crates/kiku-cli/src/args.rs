@@ -84,7 +84,8 @@ pub enum Command {
         /// `local`：本机 CTC。`api`：按 VAD 切段调用 ASR API。
         #[arg(long, value_enum)]
         mode: TranscribeMode,
-        /// 识别语言。默认 ja；`--use-app-settings` 时默认用设置里的识别语言。
+        /// 识别语言：`ja`、`zh`、`en` 或 `auto`。本地模式只支持日语，`auto` 按 ja 处理。
+        /// API 模式的 `auto` 不指定语言。默认 ja；`--use-app-settings` 时默认用设置里的识别语言。
         #[arg(long)]
         language: Option<String>,
         /// 标说话人（S1、S2…）。与 `--no-speakers` 互斥，后出现的为准。
@@ -125,7 +126,7 @@ pub enum Command {
     },
     /// 向 ASR API 发送 1 秒测试音，打印延迟与识别字数。不发送会议音频，不打印密钥。
     TestApi {
-        /// 测试用的语言提示。默认 ja。
+        /// 测试用的语言提示：`ja`、`zh`、`en` 或 `auto`。默认 ja。
         #[arg(long)]
         language: Option<String>,
     },
@@ -134,10 +135,10 @@ pub enum Command {
         /// 要翻译的文本。
         #[arg(allow_hyphen_values = true)]
         text: String,
-        /// 来源语言。默认 ja；`--use-app-settings` 且未指定时用设置里的识别语言。
+        /// 来源语言。默认 ja；`--use-app-settings` 且未指定时用设置里的识别语言（`auto` 仍回落到 ja）。
         #[arg(long)]
         from: Option<String>,
-        /// 目标语言。默认 zh；`--use-app-settings` 且未指定时用设置里的翻译目标语言。
+        /// 目标语言。默认 zh；`--use-app-settings` 且未指定时跟随界面语言。
         #[arg(long)]
         to: Option<String>,
     },

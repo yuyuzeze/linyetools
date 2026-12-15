@@ -27,7 +27,6 @@ export interface Settings {
   CloseToTray: boolean;
   EnableSpeechRecognition: boolean;
   SummaryOutputLanguage: string | null;
-  AutoCorrectAfterMeeting: boolean;
   TranslationEnabled: boolean;
   TranslationTargetLanguage: string;
   SubtitleFontSize: number;
@@ -240,16 +239,12 @@ export const api = {
   showOverlay: () => invoke<void>("show_overlay"),
   hideOverlay: () => invoke<void>("hide_overlay"),
   overlayVisible: () => invoke<boolean>("overlay_visible"),
-  overlayDrag: () => invoke<void>("overlay_drag"),
   setClickThrough: (enabled: boolean) => invoke<void>("set_click_through", { enabled }),
   openPlayback: (sessionId: string) => invoke<void>("open_playback", { sessionId }),
 
   summaryStats: (sessionId: string) => invoke<SummaryStats>("summary_stats", { sessionId }),
   summaryGenerate: (sessionId: string, meetingType: string, language: string, versioned: boolean) =>
     invoke<string>("summary_generate", { sessionId, meetingType, language, versioned }),
-  correct: (sessionId: string) => invoke<string>("correct_meeting", { sessionId }),
-  correctionRunning: () => invoke<string | null>("correction_running"),
-  cancelCorrection: () => invoke<void>("cancel_correction"),
   wavStart: () => invoke<WavStatus>("wav_capture_start"),
   wavStatus: () => invoke<WavStatus>("wav_capture_status"),
   wavStop: () => invoke<WavStatus>("wav_capture_stop"),
@@ -298,7 +293,6 @@ export interface Events {
   "overlay-visible": boolean;
   "model-progress": { which: string; progress: InstallProgress };
   "summary-progress": string;
-  correction: { sessionId: string; state: "running" | "done" | "failed" | "cancelled"; error: string };
   "playback-open": string;
 }
 

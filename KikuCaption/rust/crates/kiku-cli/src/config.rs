@@ -93,7 +93,7 @@ pub(crate) struct AppSnapshot {
     pub first_launch: bool,
     pub recognition_language: String,
     pub speaker_labels: bool,
-    pub translation_target_language: String,
+    pub ui_language: String,
     pub asr: AppApi,
     pub translation: AppApi,
 }
@@ -369,7 +369,7 @@ pub(crate) fn load_app_snapshot_from(
         first_launch: loaded.first_launch,
         recognition_language: settings.recognition_language,
         speaker_labels: settings.speaker_labels,
-        translation_target_language: settings.translation_target_language,
+        ui_language: settings.ui_language,
         asr,
         translation,
     })
@@ -557,7 +557,7 @@ mod tests {
         assert!(!snap.first_launch);
         assert_eq!(snap.recognition_language, "zh");
         assert!(!snap.speaker_labels);
-        assert_eq!(snap.translation_target_language, "en");
+        assert_eq!(snap.ui_language, "zh-CN");
         assert_eq!(snap.asr.model, "asr-model");
         assert_eq!(snap.asr.endpoint, "https://asr.example/v1");
         assert_eq!(snap.asr.api_key.expose(), "asr-super-secret");

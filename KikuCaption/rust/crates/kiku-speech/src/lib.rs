@@ -4,14 +4,12 @@
 //!   partials of the segment that is still open).
 //! * LLM API ([`SegmentedApiPipeline`]: the same VAD cuts, one request each, finals in order).
 //!
-//! [`CaptionEngine`] starts either one. [`transcribe_file_pcm`] transcribes whole files (WAV
-//! recognition, post-meeting correction). Speaker labels come from [`SpeakerClusterer`]. The
-//! models themselves live behind the traits in [`engines`] (implemented in `kiku-sherpa` and
-//! `kiku-ai`).
+//! [`CaptionEngine`] starts either one. [`transcribe_file_pcm`] transcribes whole files (the audio
+//! page and the CLI). Speaker labels come from [`SpeakerClusterer`]. The models themselves live
+//! behind the traits in [`engines`] (implemented in `kiku-sherpa` and `kiku-ai`).
 
 pub mod api;
 pub mod captions;
-pub mod correction;
 pub mod engines;
 pub mod file;
 pub mod local;
@@ -19,13 +17,10 @@ pub mod options;
 pub mod pipeline;
 pub mod prewarm;
 pub mod speaker;
+pub mod wav;
 
 pub use api::{ApiCaptionSession, ApiPipelineOptions, SegmentedApiPipeline};
 pub use captions::{CaptionEngine, RunningCaptions};
-pub use correction::{
-    read_pcm16_mono, CorrectionEngine, CorrectionError, CorrectionRequest, CorrectionResult, FfmpegMeetingAudioExtractor,
-    MeetingAudioExtractor, PostMeetingCorrection,
-};
 pub use engines::{
     f32_to_i16, i16_to_f32, OfflineTranscriber, SegmentTranscriber, SpeakerEmbedder, SpeechSegment, TranscribeContext,
     VadFactory, VoiceActivityDetector,
@@ -38,6 +33,7 @@ pub use pipeline::{
 };
 pub use prewarm::SpeechRecognizerPrewarmer;
 pub use speaker::{SpeakerClusterer, SpeakerConfig, MIN_SPEAKER_SEGMENT};
+pub use wav::{read_pcm16_mono, write_test_wav};
 
 /// Sample rate of every buffer handed to a recognizer (mono, signed 16-bit).
 pub const SAMPLE_RATE: u32 = 16_000;

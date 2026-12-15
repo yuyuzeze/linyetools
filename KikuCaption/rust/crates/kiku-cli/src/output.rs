@@ -68,10 +68,15 @@ fn render_json(captions: &[FileCaption], language: &str) -> String {
         .iter()
         .filter(|c| !c.text.trim().is_empty())
         .map(|caption| {
+            let detected = if kiku_core::is_auto_language(language) {
+                kiku_core::detect_language(&caption.text).unwrap_or("und")
+            } else {
+                language
+            };
             let mut item = serde_json::json!({
                 "start": num(seconds_3(caption.start)),
                 "end": num(seconds_3(caption.end.max(caption.start))),
-                "language": language,
+                "language": detected,
                 "text": caption.text.trim(),
             });
             if let (Some(speaker), Some(map)) = (label(caption), item.as_object_mut()) {
@@ -142,6 +147,10 @@ mod tests {
         assert!(json.contains("\"end\": 3.5"), "{json}");
         assert!(json.contains("\"speaker\": \"S1\""), "{json}");
         assert!(json.contains("\"language\": \"ja\""), "{json}");
+        let mixed = render(&[cap(0, 1000, "Hello", None), cap(1000, 2000, "今天", None)], OutputFormat::Json, "auto");
+        let value: serde_json::Value = serde_json::from_str(&mixed).unwrap();
+        assert_eq!(value[0]["language"], "en");
+        assert_eq!(value[1]["language"], "zh");
         let value: serde_json::Value = serde_json::from_str(&json).unwrap();
         assert!(value[1].get("speaker").is_none(), "{json}");
         assert_eq!(value[1]["text"], "い");

@@ -41,7 +41,6 @@ pub struct UserSettings {
     pub close_to_tray: bool,
     pub enable_speech_recognition: bool,
     pub summary_output_language: Option<String>,
-    pub auto_correct_after_meeting: bool,
     pub translation_enabled: bool,
     pub translation_model: String,
     pub translation_api_version: String,
@@ -85,7 +84,9 @@ impl Default for UserSettings {
     fn default() -> Self {
         Self {
             output_directory: None,
-            recognition_language: "ja".into(),
+            // New installs. Local caption mode still recognizes Japanese; API mode treats this as
+            // "no language hint". A file that already stores RecognitionLanguage keeps that value.
+            recognition_language: "auto".into(),
             caption_mode: CaptionMode::LocalCtc,
             local_asr_model: DEFAULT_LOCAL_ASR_MODEL.into(),
             speaker_labels: true,
@@ -101,7 +102,6 @@ impl Default for UserSettings {
             close_to_tray: false,
             enable_speech_recognition: true,
             summary_output_language: None,
-            auto_correct_after_meeting: true,
             translation_enabled: false,
             translation_model: String::new(),
             translation_api_version: String::new(),
@@ -289,10 +289,34 @@ mod tests {
         assert_eq!(l.settings.recognition_language, "zh");
         assert_eq!(l.settings.ffmpeg_path.as_deref(), Some("C:\\ff.exe"));
         assert_eq!(l.settings.ui_language, "ja-JP");
-        assert!(l.settings.auto_correct_after_meeting); // missing → default
+        assert_eq!(l.settings.recognition_language, "zh");
+        assert!(!l.settings.click_through);
         store.save(&l.settings).unwrap();
         let text = std::fs::read_to_string(store.path()).unwrap();
         assert!(text.contains("\"RecognitionLanguage\": \"zh\"") && text.contains("\"FFmpegPath\""), "{text}");
+    }
+
+    #[test]
+    fn removed_correction_field_and_an_old_target_still_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = UserSettingsStore::new(dir.path(), dir.path()).unwrap();
+        std::fs::write(
+            store.path(),
+            r#"{"RecognitionLanguage":"ja","AutoCorrectAfterMeeting":true,"TranslationTargetLanguage":"en","ClickThrough":false}"#,
+        )
+        .unwrap();
+        let loaded = store.load();
+        assert!(!loaded.was_reset);
+        assert_eq!(loaded.settings.recognition_language, "ja");
+        assert_eq!(loaded.settings.translation_target_language, "en");
+        assert!(!loaded.settings.click_through);
+    }
+
+    #[test]
+    fn new_settings_default_to_auto_recognition_and_click_through_off() {
+        let fresh = UserSettings::default();
+        assert_eq!(fresh.recognition_language, "auto");
+        assert!(!fresh.click_through);
     }
 
     #[test]

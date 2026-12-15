@@ -145,7 +145,14 @@
     }
   }
 
-  const sameLanguage = $derived(!!tr && draft.RecognitionLanguage.toLowerCase() === tr.targetLanguage.toLowerCase());
+  function uiTarget(ui: string) {
+    if (ui === "en-US") return "en";
+    if (ui === "ja-JP") return "ja";
+    return "zh";
+  }
+  const targetLang = $derived(uiTarget(draft.UiLanguage));
+  const sourceLang = $derived(draft.CaptionMode === "LlmApi" ? draft.RecognitionLanguage : "ja");
+  const sameLanguage = $derived(sourceLang.toLowerCase() !== "auto" && sourceLang.toLowerCase() === targetLang);
   const previewBackground = $derived(`rgba(20, 22, 20, ${draft.SubtitleOpacity})`);
 
   async function saveAsr() {
@@ -229,10 +236,12 @@
       </label>
       <label class="field">
         <span>{t("General.DefaultRecognitionLanguage")}</span>
-        <select bind:value={draft.RecognitionLanguage}>
+        <select bind:value={draft.RecognitionLanguage} disabled={draft.CaptionMode !== "LlmApi"}>
+          <option value="auto">{langName("auto")}</option>
           <option value="ja">{langName("ja")}</option>
           <option value="zh">{langName("zh")}</option>
         </select>
+        {#if draft.CaptionMode !== "LlmApi"}<span>{t("General.LocalLanguageHint")}</span>{/if}
       </label>
       <div class="field">
         <label class="check"><input type="checkbox" bind:checked={draft.EnableSpeechRecognition} /> {t("General.EnableSpeechRecognition")}</label>
@@ -260,10 +269,6 @@
       <div class="field">
         <label class="check"><input type="checkbox" bind:checked={draft.SpeakerLabels} /> {t("Caption.SpeakerLabels")}</label>
         <span>{t("Caption.SpeakerLabelsHint")}</span>
-      </div>
-      <div class="field">
-        <label class="check"><input type="checkbox" bind:checked={draft.AutoCorrectAfterMeeting} /> {t("General.AutoCorrectAfterMeeting")}</label>
-        <span>{t("General.AutoCorrectHint")}</span>
       </div>
       <label class="check"><input type="checkbox" bind:checked={draft.TranslationEnabled} /> {t("General.DefaultTranslationEnabled")}</label>
       <label class="field">
@@ -320,6 +325,7 @@
           <label class="check"><input type="checkbox" bind:checked={draft.SubtitleTopmost} /> {t("Subtitle.Topmost")}</label>
           <label class="check"><input type="checkbox" bind:checked={draft.ClickThrough} /> {t("Subtitle.ClickThrough")}</label>
         </div>
+        <span class="small muted">{t("Subtitle.ClickThroughHint")}</span>
         <div class="row">
           <label class="check"><input type="checkbox" bind:checked={draft.SubtitleShowOriginal} /> {t("Subtitle.ShowOriginal")}</label>
           <input type="color" bind:value={draft.SubtitleOriginalColor} title={t("Subtitle.OriginalColor")} />
@@ -364,19 +370,15 @@
           </label>
           <label class="field"><span>{t("Tr.HeaderName")}</span><input bind:value={tr.headerName} disabled={tr.authMode === "None"} /></label>
           <label class="field"><span>{t("Tr.Proxy")}</span><input bind:value={tr.proxy} /></label>
-          <label class="field">
+          <div class="field">
             <span>{t("Tr.TargetLanguage")}</span>
-            <select bind:value={tr.targetLanguage}>
-              <option value="zh">{langName("zh")}</option>
-              <option value="ja">{langName("ja")}</option>
-              <option value="en">{langName("en")}</option>
-            </select>
-          </label>
+            <span>{langName(targetLang)} · {t("Tr.TargetFollowsUi")}</span>
+          </div>
           <label class="field"><span>{t("Tr.Timeout")}</span><input type="number" min="5" max="300" bind:value={tr.timeoutSeconds} /></label>
           <label class="field"><span>{t("Tr.MaxRetries")}</span><input type="number" min="0" max="10" bind:value={tr.maxRetries} /></label>
         </div>
         <p class="small">
-          {t("Tr.CurrentDirection")}: {langName(draft.RecognitionLanguage)} → {langName(tr.targetLanguage)}
+          {t("Tr.CurrentDirection")}: {langName(sourceLang)} → {langName(targetLang)}
           {#if sameLanguage}<span class="chip warn">{t("Tr.SameLanguageNote")}</span>{/if}
         </p>
 

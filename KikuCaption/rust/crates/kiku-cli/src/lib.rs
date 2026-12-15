@@ -18,7 +18,7 @@ pub use args::Cli;
 pub use error::CliError;
 
 use args::Command;
-use commands::{TranscribeJob, run_test_api, run_transcribe, run_translate};
+use commands::{TranscribeJob, resolve_transcribe_language, run_test_api, run_transcribe, run_translate};
 use config::{
     ASR_DEFAULTS, ProcessEnv, TRANSLATION_DEFAULTS, language_or, load_app_snapshot, resolve_api,
     resolve_layout, speakers_enabled,
@@ -71,10 +71,13 @@ pub async fn execute(cli: Cli) -> Result<(), CliError> {
             run_transcribe(TranscribeJob {
                 wav,
                 mode,
-                language: language_or(
-                    language.as_deref(),
-                    app.as_ref().map(|s| s.recognition_language.as_str()),
-                    "ja",
+                language: resolve_transcribe_language(
+                    mode,
+                    language_or(
+                        language.as_deref(),
+                        app.as_ref().map(|s| s.recognition_language.as_str()),
+                        "ja",
+                    ),
                 ),
                 speakers: speakers_enabled(
                     speakers,
@@ -139,16 +142,10 @@ pub async fn execute(cli: Cli) -> Result<(), CliError> {
                 TRANSLATION_DEFAULTS,
             )
             .map_err(CliError::new)?;
-            let from = language_or(
-                from.as_deref(),
-                app.as_ref().map(|s| s.recognition_language.as_str()),
-                "ja",
-            );
-            let to = language_or(
-                to.as_deref(),
-                app.as_ref().map(|s| s.translation_target_language.as_str()),
-                "zh",
-            );
+            let app_from = app.as_ref().map(|s| s.recognition_language.as_str()).filter(|s| !kiku_core::is_auto_language(s));
+            let from = language_or(from.as_deref(), app_from, "ja");
+            let app_to = app.as_ref().map(|s| kiku_core::ui_target_language(&s.ui_language).to_string());
+            let to = language_or(to.as_deref(), app_to.as_deref(), "zh");
             run_translate(&api, &text, &from, &to).await
         }
     }
