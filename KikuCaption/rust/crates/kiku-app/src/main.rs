@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod api_settings;
 mod audio_tools;
 mod commands;
 mod host;
@@ -84,17 +85,13 @@ fn main() {
             commands::delete_dictionary,
             commands::active_dictionary,
             commands::restore_dictionaries,
-            commands::translation_config,
-            commands::save_translation_config,
-            commands::test_translation,
-            commands::key_status,
-            commands::save_api_key,
-            commands::clear_api_key,
-            commands::asr_api_config,
-            commands::save_asr_api_config,
-            commands::test_asr_api,
-            commands::save_asr_api_key,
-            commands::clear_asr_api_key,
+            api_settings::api_config,
+            api_settings::save_api_provider,
+            api_settings::delete_api_provider,
+            api_settings::clear_api_provider_key,
+            api_settings::save_api_features,
+            api_settings::test_api_provider,
+            api_settings::test_api_feature,
             commands::environment,
             commands::model_status,
             commands::download_model,

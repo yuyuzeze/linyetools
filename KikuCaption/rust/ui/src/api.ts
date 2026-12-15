@@ -191,30 +191,86 @@ export interface Dictionary {
   updatedAt?: string;
 }
 
-export interface TranslationConfig {
-  endpoint: string;
-  model: string;
-  apiVersion: string;
-  authMode: string;
-  headerName: string;
-  proxy: string;
-  timeoutSeconds: number;
-  maxRetries: number;
-  targetLanguage: string;
-  keySet: boolean;
+/** A provider profile (`settings.json` → `ApiProviders`). Base URL and key are DPAPI secrets. */
+export interface ApiProvider {
+  Id: string;
+  /** bailian | openai | deepseek | custom */
+  Preset: string;
+  Name: string;
+  Region: string;
+  WorkspaceId: string;
+  AuthMode: string;
+  HeaderName: string;
+  Proxy: string;
+  ApiVersion: string;
+  TimeoutSeconds: number;
+  MaxRetries: number;
+  ExactChatUrl: boolean;
 }
 
-/** Multimodal ASR API (`asr_api_config`). Separate from translation; endpoint and key are secrets. */
-export interface AsrApiConfig {
-  endpoint: string;
+export interface FeatureSettings {
+  /** Empty = the primary provider. */
+  ProviderId: string;
+  Model: string;
+  /** ASR / TTS protocol id; empty = the provider preset's default. */
+  Protocol: string;
+  Voice: string;
+  MaxConcurrency: number;
+}
+
+export type FeatureKey = "asr" | "translation" | "summary" | "tts";
+export const FEATURES: FeatureKey[] = ["asr", "translation", "summary", "tts"];
+
+export interface ApiFeatures {
+  Asr: FeatureSettings;
+  Translation: FeatureSettings;
+  Summary: FeatureSettings;
+  Tts: FeatureSettings;
+}
+
+export const FEATURE_FIELD: Record<FeatureKey, keyof ApiFeatures> = { asr: "Asr", translation: "Translation", summary: "Summary", tts: "Tts" };
+
+export const ASR_PROTOCOLS = ["chat-audio", "qwen-asr", "openai-transcriptions", "deepseek-asr"];
+export const TTS_PROTOCOLS = ["openai-speech", "deepseek-tts", "dashscope-tts"];
+
+export interface FeaturePresetView {
+  protocol: string;
   model: string;
-  authMode: string;
-  headerName: string;
-  proxy: string;
-  timeoutSeconds: number;
-  maxRetries: number;
-  maxConcurrency: number;
+  models: string[];
+  voice: string;
+  voices: string[];
+}
+
+export interface PresetView {
+  id: string;
+  name: string;
+  regions: { id: string; baseUrl: string }[];
+  asr: FeaturePresetView | null;
+  translation: FeaturePresetView | null;
+  summary: FeaturePresetView | null;
+  tts: FeaturePresetView | null;
+  docs: string[];
+}
+
+export interface ProviderView {
+  provider: ApiProvider;
+  baseUrl: string;
   hasKey: boolean;
+}
+
+export interface ApiConfigView {
+  providers: ProviderView[];
+  primaryProviderId: string;
+  features: ApiFeatures;
+  status: { feature: FeatureKey; providerId: string; ready: boolean }[];
+  presets: PresetView[];
+}
+
+export interface FeatureTestResult {
+  message: string;
+  /** TTS: base64 audio. */
+  audio: string | null;
+  mime: string | null;
 }
 
 export interface SummaryStats {
@@ -292,17 +348,17 @@ export const api = {
   deleteDictionary: (id: string) => invoke<void>("delete_dictionary", { id }),
   restoreDictionaries: () => invoke<void>("restore_dictionaries"),
 
-  translationConfig: () => invoke<TranslationConfig>("translation_config"),
-  saveTranslationConfig: (config: TranslationConfig) => invoke<void>("save_translation_config", { config }),
-  testTranslation: () => invoke<string>("test_translation"),
-  saveApiKey: (key: string) => invoke<void>("save_api_key", { key }),
-  clearApiKey: () => invoke<void>("clear_api_key"),
+  apiConfig: () => invoke<ApiConfigView>("api_config"),
+  /** `key`: null keeps the stored key. */
+  saveApiProvider: (provider: ApiProvider, baseUrl: string, key: string | null) =>
+    invoke<ApiProvider>("save_api_provider", { provider, baseUrl, key }),
+  deleteApiProvider: (id: string) => invoke<void>("delete_api_provider", { id }),
+  clearApiProviderKey: (id: string) => invoke<void>("clear_api_provider_key", { id }),
+  saveApiFeatures: (primaryProviderId: string, features: ApiFeatures) =>
+    invoke<void>("save_api_features", { primaryProviderId, features }),
+  testApiProvider: (id: string) => invoke<string>("test_api_provider", { id }),
+  testApiFeature: (feature: FeatureKey) => invoke<FeatureTestResult>("test_api_feature", { feature }),
 
-  asrApiConfig: () => invoke<AsrApiConfig>("asr_api_config"),
-  saveAsrApiConfig: (config: AsrApiConfig) => invoke<void>("save_asr_api_config", { config }),
-  testAsrApi: () => invoke<string>("test_asr_api"),
-  saveAsrApiKey: (key: string) => invoke<void>("save_asr_api_key", { key }),
-  clearAsrApiKey: () => invoke<void>("clear_asr_api_key"),
 };
 
 export interface Events {

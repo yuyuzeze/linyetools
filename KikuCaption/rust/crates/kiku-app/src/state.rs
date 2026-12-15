@@ -1,9 +1,8 @@
 //! Composition root: the long-lived services shared by the Tauri commands.
 
 use kiku_ai::translation::QueueTiming;
-use kiku_ai::{
-    ApiSegmentTranscriber, ApiSettings, AuthMode, ChatClient, FnKeySource, KeySource, SharedSettings, TranslationQueue,
-};
+use kiku_ai::{ApiSegmentTranscriber, ApiSettings, ChatClient, KeySource, SharedSettings, TranslationQueue};
+use kiku_config::api::{resolve_feature, Feature, LegacyDefaults, ResolvedFeature};
 use kiku_components::{
     model_directory, probe_sherpa_runtime, sherpa_runtime_dir, LocalModelType, ModelCatalog, ModelDownloadCoordinator,
     ModelDownloadOptions, ModelLease, ModelUsageRegistry, ReqwestTransport, SecureDownloader, SILERO_VAD, SPEAKER_CAMPPLUS,
@@ -110,10 +109,16 @@ pub struct AppState {
     pub storage: Arc<SessionRecorder>,
     pub store: Arc<TranscriptStore>,
     pub translation: Option<Arc<TranslationQueue>>,
+    /// Live settings of the translation feature (its provider's URL, model, auth, ...).
     pub api: SharedSettings,
-    /// ASR API settings (separate endpoint, key and model from translation).
+    /// Live settings of the speech-recognition feature (LLM API caption mode).
     pub asr: SharedSettings,
-    asr_keys: Arc<dyn KeySource>,
+    /// Live settings of the meeting-summary feature.
+    pub summary: SharedSettings,
+    /// Live settings of the TTS feature.
+    pub tts: SharedSettings,
+    /// `Translation.MaxConcurrency` / `SourceLanguage` from appsettings.json.
+    translation_defaults: (usize, String),
     pub live: Mutex<Option<Live>>,
     pub download_cancel: Mutex<CancellationToken>,
     pub meter: kiku_audio::meter::LevelMeter,
@@ -149,8 +154,24 @@ impl AppState {
         };
         let data = user_data_dir();
         let settings_store = UserSettingsStore::new(&data, base).map_err(|e| e.to_string())?;
-        let settings = settings_store.load().settings;
+        let mut settings = settings_store.load().settings;
         let secrets = Arc::new(SecretStore::new(&SecretStore::default_dir()).map_err(|e| e.to_string())?);
+        let legacy = LegacyDefaults {
+            translation_endpoint: config.translation.endpoint.clone(),
+            translation_model: config.translation.model.clone(),
+            translation_api_version: config.translation.api_version.clone(),
+        };
+        match kiku_config::api::migrate_legacy(&settings_store, &mut settings, &secrets, &legacy) {
+            Ok(r) if r.migrated => tracing::info!(
+                providers = r.providers,
+                backup = r.backup.as_ref().map(|p| p.display().to_string()).unwrap_or_default(),
+                unreadable = ?r.unreadable,
+                "API settings migrated to provider profiles"
+            ),
+            Ok(_) => {}
+            // The legacy settings stay as they are; the next start tries again.
+            Err(e) => tracing::error!(error = %e, "API settings migration failed"),
+        }
 
         let mut seeds = BTreeMap::new();
         for (lang, ctx) in &config.speech.contexts {
@@ -181,34 +202,17 @@ impl AppState {
         let exporter = Arc::new(Exporter::new(env!("CARGO_PKG_VERSION")));
         let storage = Arc::new(SessionRecorder::new(store.clone(), exporter.clone(), storage_options.clone()));
 
-        let endpoint = secrets.read_endpoint().ok().flatten().filter(|s| !s.is_empty()).unwrap_or_else(|| config.translation.endpoint.clone());
-        let mut api_settings = ApiSettings {
-            enabled: settings.translation_enabled || config.translation.enabled,
-            endpoint,
-            model: if settings.translation_model.is_empty() { config.translation.model.clone() } else { settings.translation_model.clone() },
-            api_version: config.translation.api_version.clone(),
-            auth_mode: AuthMode::parse(&settings.translation_auth_mode),
-            header_name: settings.translation_header_name.clone(),
-            proxy: settings.translation_proxy.clone(),
-            timeout_seconds: settings.translation_timeout_seconds,
-            max_retries: settings.translation_max_retries,
-            source_language: config.translation.source_language.clone(),
-            target_language: settings.translation_target_language.clone(),
-            max_concurrency: config.translation.max_concurrency.max(1) as usize,
-            ..ApiSettings::default()
-        };
-        apply_user_settings(&mut api_settings, &settings, config.translation.enabled);
-        let api: SharedSettings = Arc::new(RwLock::new(api_settings));
-        let asr_endpoint = secrets.read_asr_endpoint().ok().flatten().unwrap_or_default();
-        let asr: SharedSettings = Arc::new(RwLock::new(asr_settings_from(&settings, &asr_endpoint)));
-        let secrets_for_keys = secrets.clone();
-        let asr_keys: Arc<dyn KeySource> = Arc::new(FnKeySource::new(move || {
-            if !secrets_for_keys.has_asr_api_key() {
-                return Err("未配置语音识别 API Key。".into());
+        let translation_defaults = (config.translation.max_concurrency.max(1) as usize, config.translation.source_language.clone());
+        let shared = |feature| -> SharedSettings {
+            let mut live = live_feature_settings(&settings, &secrets, feature);
+            if feature == Feature::Translation {
+                apply_translation_settings(&mut live, &settings, config.translation.enabled, &translation_defaults);
             }
-            secrets_for_keys.read_asr_api_key().map_err(|_| "读取语音识别 API Key 失败（密文可能损坏）。".to_string())
-        }));
-        let keys: Arc<dyn KeySource> = secrets.clone();
+            Arc::new(RwLock::new(live))
+        };
+        let (api, asr, summary, tts) = (shared(Feature::Translation), shared(Feature::Asr), shared(Feature::Summary), shared(Feature::Tts));
+        let settings = Arc::new(Mutex::new(settings));
+        let keys: Arc<dyn KeySource> = Arc::new(FeatureKeys { feature: Feature::Translation, settings: settings.clone(), secrets: secrets.clone() });
         let app: AppSlot = Arc::new(OnceLock::new());
         let sink_app = app.clone();
         let translation = Some(Arc::new(TranslationQueue::start(
@@ -236,7 +240,7 @@ impl AppState {
         let state = Self {
             base: base.to_path_buf(),
             settings_store,
-            settings: Arc::new(Mutex::new(settings)),
+            settings,
             dictionaries,
             secrets,
             machine: SessionStateMachine::new(),
@@ -248,7 +252,9 @@ impl AppState {
             translation,
             api,
             asr,
-            asr_keys,
+            summary,
+            tts,
+            translation_defaults,
             live: Mutex::new(None),
             download_cancel: Mutex::new(CancellationToken::new()),
             meter: kiku_audio::meter::LevelMeter::default(),
@@ -290,12 +296,8 @@ impl AppState {
         // and the CLI still see a concrete language after the next save.
         settings.translation_target_language = kiku_core::ui_target_language(&settings.ui_language).into();
         self.settings_store.save(&settings).map_err(|e| e.to_string())?;
-        {
-            let mut api = self.api.write().unwrap_or_else(|p| p.into_inner());
-            apply_user_settings(&mut api, &settings, self.translation_enabled_by_config);
-        }
         *self.settings.lock().unwrap_or_else(|p| p.into_inner()) = settings.clone();
-        self.sync_asr_settings(&settings);
+        self.sync_api_settings(&settings);
         self.schedule_prewarm();
         if let Some(app) = self.app.get() {
             let _ = app.emit("settings-changed", &settings);
@@ -304,23 +306,41 @@ impl AppState {
         Ok(())
     }
 
-    /// Copies the saved ASR settings (and the DPAPI endpoint) into the live client settings.
-    pub(crate) fn sync_asr_settings(&self, settings: &UserSettings) {
-        let endpoint = self.asr_endpoint();
-        *self.asr.write().unwrap_or_else(|p| p.into_inner()) = asr_settings_from(settings, &endpoint);
+    /// Recomputes the live settings of every feature from the saved providers, feature choices and
+    /// the DPAPI base URLs. Requests already in flight keep the values they read.
+    pub(crate) fn sync_api_settings(&self, settings: &UserSettings) {
+        for feature in Feature::ALL {
+            let mut live = live_feature_settings(settings, &self.secrets, feature);
+            if feature == Feature::Translation {
+                apply_translation_settings(&mut live, settings, self.translation_enabled_by_config, &self.translation_defaults);
+            }
+            *self.feature_shared(feature).write().unwrap_or_else(|p| p.into_inner()) = live;
+        }
     }
 
-    pub(crate) fn asr_endpoint(&self) -> String {
-        self.secrets.read_asr_endpoint().ok().flatten().unwrap_or_default()
+    pub(crate) fn feature_shared(&self, feature: Feature) -> &SharedSettings {
+        match feature {
+            Feature::Asr => &self.asr,
+            Feature::Translation => &self.api,
+            Feature::Summary => &self.summary,
+            Feature::Tts => &self.tts,
+        }
     }
 
-    /// The stored ASR key decrypts. Auth mode `None` is handled by the caller.
-    pub(crate) fn asr_key_stored_readable(&self) -> bool {
-        self.secrets.has_asr_api_key() && self.secrets.read_asr_api_key().is_ok()
+    /// Reads the key of the provider `feature` uses at request time (so a provider change
+    /// applies to the next request).
+    pub(crate) fn feature_keys(&self, feature: Feature) -> Arc<dyn KeySource> {
+        Arc::new(FeatureKeys { feature, settings: self.settings.clone(), secrets: self.secrets.clone() })
     }
 
-    pub(crate) fn asr_keys(&self) -> Arc<dyn KeySource> {
-        Arc::clone(&self.asr_keys)
+    /// Provider, address, model and key are all usable for `feature`.
+    pub(crate) fn feature_status(&self, settings: &UserSettings, feature: Feature) -> FeatureStatus {
+        let Some(resolved) = resolve(settings, feature) else { return FeatureStatus::default() };
+        let live = live_feature_settings(settings, &self.secrets, feature);
+        let config_ok = live.config_error.is_none() && live.endpoint.starts_with("https://") && resolved.model_ok();
+        let key_ok = resolved.provider.auth_mode == "None"
+            || (self.secrets.has_provider_key(&resolved.provider.id) && self.secrets.read_provider_key(&resolved.provider.id).is_ok());
+        FeatureStatus { config_ok, key_ok }
     }
 
     pub(crate) fn runtime_present(&self) -> bool {
@@ -348,7 +368,7 @@ impl AppState {
     /// The engine for the current settings. Local mode keeps the prewarmer; API mode does not.
     pub(crate) async fn caption_engine(&self) -> Result<CaptionEngine, String> {
         let settings = self.settings();
-        self.sync_asr_settings(&settings);
+        self.sync_api_settings(&settings);
         self.ensure_runtime().await?;
         let speakers = self.speakers_for(&settings).await;
         let provider = self.provider_for(&settings);
@@ -387,7 +407,7 @@ impl AppState {
             settings.local_recognition_language = kiku_core::language_tag(language);
         }
         let language = kiku_core::effective_recognition_language(settings.caption_mode, language, &settings.local_recognition_language);
-        self.sync_asr_settings(&settings);
+        self.sync_api_settings(&settings);
         self.ensure_runtime().await?;
         let mut ids = vec![SILERO_VAD.to_string()];
         if settings.caption_mode == CaptionMode::LocalCtc {
@@ -413,11 +433,11 @@ impl AppState {
             }
             CaptionMode::LlmApi => {
                 let transcriber: Arc<dyn SegmentTranscriber> =
-                    Arc::new(ApiSegmentTranscriber::new(self.asr.clone(), Arc::clone(&self.asr_keys)));
+                    Arc::new(ApiSegmentTranscriber::new(self.asr.clone(), self.feature_keys(Feature::Asr)));
                 FileBackend::Api {
                     transcriber,
                     context: provider.transcribe_context(&language),
-                    concurrency: settings.asr_api_max_concurrency.max(1) as usize,
+                    concurrency: asr_concurrency(&settings),
                 }
             }
         };
@@ -491,9 +511,9 @@ impl AppState {
         speakers: Option<SpeakerConfig>,
         vad: VadFactory,
     ) -> SegmentedApiPipeline {
-        let transcriber: Arc<dyn SegmentTranscriber> = Arc::new(ApiSegmentTranscriber::new(self.asr.clone(), Arc::clone(&self.asr_keys)));
+        let transcriber: Arc<dyn SegmentTranscriber> = Arc::new(ApiSegmentTranscriber::new(self.asr.clone(), self.feature_keys(Feature::Asr)));
         let mut pipeline = SegmentedApiPipeline::new(transcriber, vad, provider).with_options(ApiPipelineOptions {
-            max_concurrency: settings.asr_api_max_concurrency.max(1) as usize,
+            max_concurrency: asr_concurrency(settings),
             stop_timeout: Duration::from_secs(15),
         });
         if let Some(speakers) = speakers {
@@ -542,46 +562,68 @@ impl AppState {
     }
 }
 
-fn apply_user_settings(api: &mut ApiSettings, s: &UserSettings, enabled_by_config: bool) {
+/// Whether a feature can run: address and model ([`FeatureStatus::config_ok`]) and key.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct FeatureStatus {
+    pub config_ok: bool,
+    pub key_ok: bool,
+}
+
+impl FeatureStatus {
+    pub fn ready(self) -> bool {
+        self.config_ok && self.key_ok
+    }
+}
+
+pub(crate) fn resolve(settings: &UserSettings, feature: Feature) -> Option<ResolvedFeature> {
+    resolve_feature(&settings.api_providers, &settings.primary_provider_id, &settings.api_features, feature)
+}
+
+/// The live settings of `feature` from the saved choices and the provider's DPAPI address.
+pub(crate) fn live_feature_settings(settings: &UserSettings, secrets: &SecretStore, feature: Feature) -> ApiSettings {
+    match resolve(settings, feature) {
+        Some(resolved) => {
+            let base = secrets.read_provider_url(&resolved.provider.id).ok().flatten().unwrap_or_default();
+            kiku_ai::settings_for(&resolved, &base)
+        }
+        None => ApiSettings { config_error: Some("未配置 API 服务商（设置 → API 设置）。".into()), ..ApiSettings::default() },
+    }
+}
+
+/// The translation queue's own fields: the user toggle (or the admin default), the target (the UI
+/// language), and source/concurrency from appsettings.json.
+fn apply_translation_settings(api: &mut ApiSettings, s: &UserSettings, enabled_by_config: bool, defaults: &(usize, String)) {
     api.enabled = s.translation_enabled || enabled_by_config;
-    if !s.translation_model.trim().is_empty() {
-        api.model = s.translation_model.trim().to_string();
-    }
-    if !s.translation_api_version.trim().is_empty() {
-        api.api_version = s.translation_api_version.trim().to_string();
-    }
-    api.auth_mode = AuthMode::parse(&s.translation_auth_mode);
-    api.header_name = s.translation_header_name.clone();
-    api.proxy = s.translation_proxy.clone();
-    api.timeout_seconds = s.translation_timeout_seconds;
-    api.max_retries = s.translation_max_retries;
     api.target_language = kiku_core::ui_target_language(&s.ui_language).into();
+    api.max_concurrency = defaults.0;
+    api.source_language = defaults.1.clone();
 }
 
-pub(crate) fn asr_settings_from(settings: &UserSettings, endpoint: &str) -> ApiSettings {
-    ApiSettings {
-        enabled: true,
-        endpoint: endpoint.trim().to_string(),
-        model: settings.asr_api_model.trim().to_string(),
-        api_version: String::new(),
-        auth_mode: AuthMode::parse(&settings.asr_api_auth_mode),
-        header_name: settings.asr_api_header_name.clone(),
-        proxy: settings.asr_api_proxy.clone(),
-        timeout_seconds: settings.asr_api_timeout_seconds,
-        max_retries: settings.asr_api_max_retries,
-        max_concurrency: settings.asr_api_max_concurrency.max(1) as usize,
-        ..ApiSettings::default()
+fn asr_concurrency(settings: &UserSettings) -> usize {
+    resolve(settings, Feature::Asr).map_or(2, |r| r.max_concurrency.max(1) as usize)
+}
+
+/// The API key of the provider a feature currently uses.
+struct FeatureKeys {
+    feature: Feature,
+    settings: Arc<Mutex<UserSettings>>,
+    secrets: Arc<SecretStore>,
+}
+
+impl KeySource for FeatureKeys {
+    fn api_key(&self) -> Result<String, String> {
+        let provider = {
+            let settings = self.settings.lock().unwrap_or_else(|p| p.into_inner());
+            resolve(&settings, self.feature).map(|r| r.provider)
+        };
+        let provider = provider.ok_or_else(|| "未配置 API 服务商。".to_string())?;
+        if !self.secrets.has_provider_key(&provider.id) {
+            return Err(format!("服务商「{}」未配置 API Key。", provider.display_name()));
+        }
+        self.secrets
+            .read_provider_key(&provider.id)
+            .map_err(|_| format!("读取服务商「{}」的 API Key 失败（密文可能损坏）。", provider.display_name()))
     }
-}
-
-/// Endpoint and model are set (`LlmApi` preflight).
-pub(crate) fn asr_config_ok(endpoint: &str, model: &str) -> bool {
-    endpoint.trim().starts_with("https://") && !model.trim().is_empty()
-}
-
-/// The key decrypts, or the auth mode does not use one.
-pub(crate) fn asr_key_ok(auth_mode: &str, stored_key_readable: bool) -> bool {
-    auth_mode == "None" || stored_key_readable
 }
 
 /// Catalog id of the local model for the settings' local recognition language.
@@ -732,68 +774,65 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kiku_config::api::{ApiProvider, FeatureSettings, PRESET_DEEPSEEK, PRESET_OPENAI};
 
-    #[test]
-    fn user_settings_reach_the_live_api_settings() {
-        let mut api = ApiSettings { model: "gpt-x".into(), target_language: "zh".into(), ..ApiSettings::default() };
-        let s = UserSettings {
-            translation_enabled: false,
-            translation_model: "  ".into(),
-            translation_api_version: "2025-01-01".into(),
-            translation_auth_mode: "ApiKeyHeader".into(),
-            translation_header_name: "api-key".into(),
-            translation_timeout_seconds: 42,
-            translation_max_retries: 1,
-            translation_target_language: "en".into(),
-            ui_language: "zh-CN".into(),
+    fn settings_with_providers() -> UserSettings {
+        let mut s = UserSettings {
+            api_providers: vec![
+                ApiProvider { id: "oa".into(), preset: PRESET_OPENAI.into(), ..ApiProvider::default() },
+                ApiProvider { id: "ds".into(), preset: PRESET_DEEPSEEK.into(), ..ApiProvider::default() },
+            ],
+            primary_provider_id: "oa".into(),
             ..UserSettings::default()
         };
-        apply_user_settings(&mut api, &s, false);
+        s.api_features.translation.model = "gpt-5.4-mini".into();
+        s.api_features.asr = FeatureSettings { provider_id: "ds".into(), max_concurrency: 4, ..FeatureSettings::default() };
+        s
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn features_read_their_provider_address_and_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let secrets = Arc::new(SecretStore::new(dir.path()).unwrap());
+        secrets.save_provider_url("oa", "https://api.openai.com/v1").unwrap();
+        secrets.save_provider_url("ds", "https://api.deepseek.com").unwrap();
+        secrets.save_provider_key("ds", "ds-key").unwrap();
+        let s = settings_with_providers();
+
+        let tr = live_feature_settings(&s, &secrets, Feature::Translation);
+        assert_eq!((tr.endpoint.as_str(), tr.model.as_str()), ("https://api.openai.com/v1/chat/completions", "gpt-5.4-mini"));
+        let asr = live_feature_settings(&s, &secrets, Feature::Asr);
+        assert_eq!(asr.endpoint, "https://api.deepseek.com/v1/tools/asr");
+        assert_eq!(asr_concurrency(&s), 4);
+
+        let shared = Arc::new(Mutex::new(s.clone()));
+        let asr_keys = FeatureKeys { feature: Feature::Asr, settings: shared.clone(), secrets: secrets.clone() };
+        assert_eq!(asr_keys.api_key().unwrap(), "ds-key");
+        let tr_keys = FeatureKeys { feature: Feature::Translation, settings: shared.clone(), secrets: secrets.clone() };
+        assert!(tr_keys.api_key().unwrap_err().contains("未配置"));
+        // Moving translation to the DeepSeek provider applies to the next request.
+        shared.lock().unwrap().api_features.translation.provider_id = "ds".into();
+        assert_eq!(tr_keys.api_key().unwrap(), "ds-key");
+    }
+
+    #[test]
+    fn no_provider_means_a_clear_config_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let secrets = SecretStore::new(dir.path()).unwrap();
+        let live = live_feature_settings(&UserSettings::default(), &secrets, Feature::Asr);
+        assert!(live.config_error.unwrap().contains("API 设置"));
+        assert_eq!(asr_concurrency(&UserSettings::default()), 2);
+    }
+
+    #[test]
+    fn translation_fields_follow_the_ui_and_admin_defaults() {
+        let mut api = ApiSettings::default();
+        let s = UserSettings { translation_enabled: false, ui_language: "en-US".into(), ..UserSettings::default() };
+        apply_translation_settings(&mut api, &s, false, &(3, "ja".into()));
         assert!(!api.enabled);
-        assert_eq!(api.model, "gpt-x", "a blank model keeps the configured one");
-        assert_eq!(api.api_version, "2025-01-01");
-        assert_eq!(api.auth_mode, AuthMode::ApiKeyHeader);
-        assert_eq!(api.header_name, "api-key");
-        assert_eq!((api.timeout_seconds, api.max_retries), (42, 1));
-        assert_eq!(api.target_language, "zh", "the target follows the UI language, not TranslationTargetLanguage");
-        let english_ui = UserSettings { ui_language: "en-US".into(), ..s };
-        apply_user_settings(&mut api, &english_ui, false);
-        assert_eq!(api.target_language, "en");
-
-        // appsettings.json can force translation on regardless of the user toggle.
-        apply_user_settings(&mut api, &english_ui, true);
-        assert!(api.enabled);
-    }
-
-    #[test]
-    fn asr_settings_follow_the_user_settings_and_endpoint() {
-        let s = UserSettings {
-            asr_api_model: " gpt-4o-audio ".into(),
-            asr_api_auth_mode: "ApiKeyHeader".into(),
-            asr_api_header_name: "api-key".into(),
-            asr_api_proxy: "http://127.0.0.1:9".into(),
-            asr_api_timeout_seconds: 90,
-            asr_api_max_retries: 4,
-            asr_api_max_concurrency: 3,
-            ..UserSettings::default()
-        };
-        let api = asr_settings_from(&s, " https://asr.example/v1/chat/completions ");
-        assert_eq!(api.endpoint, "https://asr.example/v1/chat/completions");
-        assert_eq!(api.model, "gpt-4o-audio");
-        assert_eq!(api.auth_mode, AuthMode::ApiKeyHeader);
-        assert_eq!(api.header_name, "api-key");
-        assert_eq!(api.proxy, "http://127.0.0.1:9");
-        assert_eq!((api.timeout_seconds, api.max_retries, api.max_concurrency), (90, 4, 3));
-        assert!(api.api_version.is_empty());
-    }
-
-    #[test]
-    fn asr_preflight_requires_https_model_and_a_readable_key() {
-        assert!(asr_config_ok("https://asr.example/v1", "m"));
-        assert!(!asr_config_ok("http://asr.example/v1", "m"));
-        assert!(!asr_config_ok("https://asr.example/v1", "  "));
-        assert!(asr_key_ok("None", false));
-        assert!(!asr_key_ok("Bearer", false));
-        assert!(asr_key_ok("ApiKeyHeader", true));
+        assert_eq!((api.target_language.as_str(), api.source_language.as_str(), api.max_concurrency), ("en", "ja", 3));
+        apply_translation_settings(&mut api, &s, true, &(3, "ja".into()));
+        assert!(api.enabled, "appsettings.json can force translation on");
     }
 }

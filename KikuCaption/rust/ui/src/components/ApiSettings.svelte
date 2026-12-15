@@ -1,0 +1,546 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import {
+    api,
+    ASR_PROTOCOLS,
+    errorText,
+    FEATURE_FIELD,
+    FEATURES,
+    TTS_PROTOCOLS,
+    type ApiConfigView,
+    type ApiFeatures,
+    type ApiProvider,
+    type FeatureKey,
+    type FeaturePresetView,
+    type FeatureSettings,
+    type PresetView,
+  } from "../api";
+  import { langName, t } from "../i18n.svelte";
+  import { app } from "../store.svelte";
+
+  type Status = { text: string; kind: "ok" | "warn" | "bad" | "" };
+  type Editor = { provider: ApiProvider; baseUrl: string; key: string; hasKey: boolean; isNew: boolean; advanced: boolean };
+
+  let cfg = $state<ApiConfigView | null>(null);
+  let loadError = $state("");
+  let editor = $state<Editor | null>(null);
+  let editorStatus = $state<Status | null>(null);
+  let providerStatus = $state<Record<string, Status>>({});
+  let primary = $state("");
+  let features = $state<ApiFeatures | null>(null);
+  let featureStatus = $state<Record<string, Status>>({});
+  let featuresStatus = $state<Status | null>(null);
+  let busy = $state(false);
+
+  onMount(load);
+
+  async function load() {
+    try {
+      const c = await api.apiConfig();
+      cfg = c;
+      primary = c.primaryProviderId;
+      features = structuredClone(c.features);
+      loadError = "";
+    } catch (e) {
+      loadError = errorText(e);
+    }
+  }
+
+  async function refreshSettings() {
+    app.settings = await api.settings();
+    app.keySet = cfg?.status.find((s) => s.feature === "translation")?.ready ?? false;
+  }
+
+  function preset(id: string): PresetView | undefined {
+    return cfg?.presets.find((p) => p.id === id);
+  }
+
+  function presetName(id: string) {
+    const key = `Api.Preset.${id}`;
+    const text = t(key);
+    return text === key ? (preset(id)?.name ?? id) : text;
+  }
+
+  function providerName(id: string) {
+    const p = cfg?.providers.find((v) => v.provider.Id === id)?.provider;
+    if (!p) return "—";
+    return p.Name.trim() || presetName(p.Preset);
+  }
+
+  /** The provider a feature resolves to: its own, else the primary, else the first. */
+  function resolvedProvider(fs: FeatureSettings): ApiProvider | undefined {
+    const list = cfg?.providers.map((v) => v.provider) ?? [];
+    return list.find((p) => fs.ProviderId && p.Id === fs.ProviderId) ?? list.find((p) => p.Id === primary) ?? list[0];
+  }
+
+  function featurePreset(f: FeatureKey, fs: FeatureSettings): FeaturePresetView | null {
+    const p = resolvedProvider(fs);
+    return p ? (preset(p.Preset)?.[f] ?? null) : null;
+  }
+
+  function protocolOf(f: FeatureKey, fs: FeatureSettings) {
+    return fs.Protocol || featurePreset(f, fs)?.protocol || (f === "asr" ? "chat-audio" : f === "tts" ? "openai-speech" : "");
+  }
+
+  function needsModel(f: FeatureKey, fs: FeatureSettings) {
+    const p = protocolOf(f, fs);
+    return p !== "deepseek-asr" && p !== "deepseek-tts";
+  }
+
+  // ----- base URL from preset ----------------------------------------------------------------
+
+  function presetBaseUrl(p: ApiProvider): string {
+    const pr = preset(p.Preset);
+    if (!pr || pr.regions.length === 0) return "";
+    const ws = p.WorkspaceId.trim();
+    if (p.Preset === "bailian" && ws && /^[A-Za-z0-9-]{1,64}$/.test(ws)) {
+      if (p.Region === "intl") return `https://${ws}.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1`;
+      if (p.Region !== "us") return `https://${ws}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1`;
+    }
+    return (pr.regions.find((r) => r.id === p.Region) ?? pr.regions[0]).baseUrl;
+  }
+
+  function newProvider(presetId: string): ApiProvider {
+    const pr = preset(presetId);
+    return {
+      Id: "",
+      Preset: presetId,
+      Name: presetName(presetId),
+      Region: pr?.regions[0]?.id ?? "",
+      WorkspaceId: "",
+      AuthMode: "Bearer",
+      HeaderName: "Authorization",
+      Proxy: "",
+      ApiVersion: "",
+      TimeoutSeconds: 60,
+      MaxRetries: 2,
+      ExactChatUrl: false,
+    };
+  }
+
+  function startAdd() {
+    const p = newProvider("bailian");
+    editor = { provider: p, baseUrl: presetBaseUrl(p), key: "", hasKey: false, isNew: true, advanced: false };
+    editorStatus = null;
+  }
+
+  function startEdit(id: string) {
+    const v = cfg?.providers.find((x) => x.provider.Id === id);
+    if (!v) return;
+    editor = { provider: { ...v.provider }, baseUrl: v.baseUrl, key: "", hasKey: v.hasKey, isNew: false, advanced: false };
+    editorStatus = null;
+  }
+
+  function onPresetChange() {
+    if (!editor) return;
+    const fresh = newProvider(editor.provider.Preset);
+    editor.provider = { ...fresh, Id: editor.provider.Id };
+    editor.baseUrl = presetBaseUrl(editor.provider);
+  }
+
+  function onRegionChange() {
+    if (editor) editor.baseUrl = presetBaseUrl(editor.provider);
+  }
+
+  async function saveProvider() {
+    if (!editor) return;
+    busy = true;
+    editorStatus = null;
+    try {
+      const key = editor.key.trim() ? editor.key.trim() : null;
+      await api.saveApiProvider(editor.provider, editor.baseUrl.trim(), key);
+      editor = null;
+      await load();
+      await refreshSettings();
+      featuresStatus = { text: t("Api.ProviderSaved"), kind: "ok" };
+    } catch (e) {
+      editorStatus = { text: `${t("Api.SaveFailed")} ${errorText(e)}`, kind: "bad" };
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function clearKey() {
+    if (!editor || editor.isNew) return;
+    try {
+      await api.clearApiProviderKey(editor.provider.Id);
+      editor.hasKey = false;
+      await load();
+      editorStatus = { text: t("Api.KeyMissing"), kind: "warn" };
+    } catch (e) {
+      editorStatus = { text: errorText(e), kind: "bad" };
+    }
+  }
+
+  async function deleteProvider(id: string) {
+    if (!confirm(t("Api.DeleteConfirm", providerName(id)))) return;
+    try {
+      await api.deleteApiProvider(id);
+      if (editor?.provider.Id === id) editor = null;
+      await load();
+      await refreshSettings();
+    } catch (e) {
+      providerStatus[id] = { text: errorText(e), kind: "bad" };
+    }
+  }
+
+  async function setPrimary(id: string) {
+    if (!features) return;
+    primary = id;
+    await saveFeatures(false);
+  }
+
+  function testMessage(code: string): string {
+    const keys: Record<string, string> = {
+      Auth: "Api.Test.Auth",
+      RateLimited: "Api.Test.RateLimited",
+      ServiceUnavailable: "Api.Test.Unavailable",
+      Timeout: "Api.Test.Timeout",
+      Network: "Api.Test.Network",
+      InvalidConfig: "Api.Test.InvalidConfig",
+      BadRequest: "Api.Test.BadRequest",
+      InvalidResponse: "Api.Test.BadResponse",
+    };
+    const head = code.split(":")[0].trim();
+    const detail = code.includes(":") ? code.slice(code.indexOf(":") + 1).trim() : "";
+    const text = t(keys[head] ?? "Api.Test.Failed");
+    return detail ? `${text} ${detail}` : keys[head] ? text : `${text} ${code}`;
+  }
+
+  async function testProvider(id: string) {
+    providerStatus[id] = { text: t("Api.Testing"), kind: "" };
+    try {
+      const status = await api.testApiProvider(id);
+      providerStatus[id] = { text: t("Api.Test.Reachable", status), kind: "ok" };
+    } catch (e) {
+      providerStatus[id] = { text: testMessage(errorText(e)), kind: "bad" };
+    }
+  }
+
+  // ----- features ------------------------------------------------------------------------------
+
+  function fs(f: FeatureKey): FeatureSettings {
+    return features![FEATURE_FIELD[f]];
+  }
+
+  /** A different provider kind: take that preset's model, protocol and voice. */
+  function onFeatureProviderChange(f: FeatureKey, previousPreset: string | undefined) {
+    const s = fs(f);
+    const p = resolvedProvider(s);
+    if (!p || p.Preset === previousPreset) return;
+    const fp = preset(p.Preset)?.[f] ?? null;
+    s.Model = fp?.model ?? "";
+    s.Protocol = fp?.protocol ?? "";
+    s.Voice = fp?.voice ?? "";
+  }
+
+  function applyPreset(f: FeatureKey) {
+    const s = fs(f);
+    const fp = featurePreset(f, s);
+    if (!fp) return;
+    s.Model = fp.model;
+    s.Protocol = fp.protocol;
+    s.Voice = fp.voice;
+  }
+
+  async function saveFeatures(showStatus = true) {
+    if (!features) return false;
+    busy = true;
+    try {
+      await api.saveApiFeatures(primary, $state.snapshot(features));
+      await load();
+      await refreshSettings();
+      if (showStatus) featuresStatus = { text: t("Api.FeaturesSaved"), kind: "ok" };
+      return true;
+    } catch (e) {
+      featuresStatus = { text: `${t("Api.SaveFailed")} ${errorText(e)}`, kind: "bad" };
+      return false;
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function testFeature(f: FeatureKey) {
+    featureStatus[f] = { text: t("Api.Testing"), kind: "" };
+    if (!(await saveFeatures(false))) {
+      featureStatus[f] = { text: featuresStatus?.text ?? t("Api.Test.Failed"), kind: "bad" };
+      return;
+    }
+    try {
+      const r = await api.testApiFeature(f);
+      if (f === "tts" && r.audio) {
+        const audio = new Audio(`data:${r.mime ?? "audio/wav"};base64,${r.audio}`);
+        await audio.play().catch(() => undefined);
+        featureStatus[f] = { text: `${t("Api.Test.Played")} ${r.message}`, kind: "ok" };
+      } else if (f === "asr" && !r.message.trim()) {
+        featureStatus[f] = { text: t("Api.Test.AsrEmpty"), kind: "warn" };
+      } else {
+        featureStatus[f] = { text: `${t("Api.Test.Success")} ${r.message}`, kind: "ok" };
+      }
+    } catch (e) {
+      featureStatus[f] = { text: testMessage(errorText(e)), kind: "bad" };
+    }
+  }
+
+  function uiTarget(ui: string) {
+    if (ui === "en-US") return "en";
+    if (ui === "ja-JP") return "ja";
+    return "zh";
+  }
+
+  function statusClass(s: Status | null | undefined) {
+    if (!s) return "";
+    return s.kind === "bad" ? "bad" : s.kind === "warn" ? "warnc" : s.kind === "ok" ? "okc" : "muted";
+  }
+</script>
+
+{#if loadError}
+  <p class="notice bad small">{loadError}</p>
+{:else if !cfg || !features}
+  <p class="muted">{t("Common.Loading")}</p>
+{:else}
+  <section class="card form">
+    <p class="small muted">{t("Api.Intro")}</p>
+
+    <div class="head">
+      <h2>{t("Api.Providers")}</h2>
+      <span class="spacer"></span>
+      <button onclick={startAdd} disabled={!!editor}>{t("Api.AddProvider")}</button>
+    </div>
+
+    {#if cfg.providers.length === 0 && !editor}
+      <p class="notice small">{t("Api.NoProviders")}</p>
+    {/if}
+
+    {#each cfg.providers as v (v.provider.Id)}
+      <div class="provider card">
+        <div class="row">
+          <strong>{providerName(v.provider.Id)}</strong>
+          <span class="chip">{presetName(v.provider.Preset)}</span>
+          {#if v.provider.Id === primary}<span class="chip ok">{t("Api.Primary")}</span>{/if}
+          <span class="chip {v.hasKey || v.provider.AuthMode === 'None' ? 'ok' : 'warn'}">
+            {t("Api.Key")}: {v.hasKey ? t("Api.KeySaved") : t("Api.KeyMissing")}
+          </span>
+          <span class="spacer"></span>
+          {#if v.provider.Id !== primary}<button onclick={() => setPrimary(v.provider.Id)}>{t("Api.SetPrimary")}</button>{/if}
+          <button onclick={() => testProvider(v.provider.Id)}>{t("Api.Test")}</button>
+          <button onclick={() => startEdit(v.provider.Id)} disabled={!!editor}>{t("Api.Edit")}</button>
+          <button class="danger" onclick={() => deleteProvider(v.provider.Id)}>{t("Api.Delete")}</button>
+        </div>
+        <span class="small muted url">{v.baseUrl || "—"}</span>
+        {#if providerStatus[v.provider.Id]}
+          <span class="small {statusClass(providerStatus[v.provider.Id])}">{providerStatus[v.provider.Id].text}</span>
+        {/if}
+      </div>
+    {/each}
+
+    {#if editor}
+      <div class="editor card">
+        <div class="grid2">
+          <label class="field">
+            <span>{t("Api.Preset")}</span>
+            <select bind:value={editor.provider.Preset} onchange={onPresetChange} disabled={!editor.isNew}>
+              {#each cfg.presets as p (p.id)}<option value={p.id}>{presetName(p.id)}</option>{/each}
+            </select>
+          </label>
+          <label class="field"><span>{t("Api.Name")}</span><input bind:value={editor.provider.Name} /></label>
+          {#if (preset(editor.provider.Preset)?.regions.length ?? 0) > 1}
+            <label class="field">
+              <span>{t("Api.Region")}</span>
+              <select bind:value={editor.provider.Region} onchange={onRegionChange}>
+                {#each preset(editor.provider.Preset)?.regions ?? [] as r (r.id)}<option value={r.id}>{t(`Api.Region.${r.id}`)}</option>{/each}
+              </select>
+            </label>
+          {/if}
+          {#if editor.provider.Preset === "bailian"}
+            <label class="field">
+              <span>{t("Api.Workspace")}</span>
+              <input bind:value={editor.provider.WorkspaceId} oninput={onRegionChange} />
+            </label>
+          {/if}
+        </div>
+        {#if editor.provider.Preset === "bailian"}<span class="small muted">{t("Api.WorkspaceHint")}</span>{/if}
+        <label class="field">
+          <span>{t("Api.BaseUrl")}</span>
+          <input bind:value={editor.baseUrl} placeholder="https://" />
+          <span class="small muted">{t("Api.BaseUrlHint")}</span>
+        </label>
+        <div class="field">
+          <span>{t("Api.Key")} · {editor.hasKey ? t("Api.KeySaved") : t("Api.KeyMissing")}</span>
+          <div class="row">
+            <input class="grow" type="password" autocomplete="off" bind:value={editor.key} placeholder={t("Api.KeyPlaceholder")} />
+            {#if !editor.isNew}<button class="danger" disabled={!editor.hasKey} onclick={clearKey}>{t("Api.ClearKey")}</button>{/if}
+          </div>
+        </div>
+        <label class="check"><input type="checkbox" bind:checked={editor.advanced} /> {t("Api.Advanced")}</label>
+        {#if editor.advanced}
+          <div class="grid2">
+            <label class="field">
+              <span>{t("Api.AuthMode")}</span>
+              <select bind:value={editor.provider.AuthMode}>
+                <option value="Bearer">{t("Auth.Bearer")}</option>
+                <option value="ApiKeyHeader">{t("Auth.ApiKeyHeader")}</option>
+                <option value="None">{t("Auth.None")}</option>
+              </select>
+            </label>
+            <label class="field"><span>{t("Api.HeaderName")}</span><input bind:value={editor.provider.HeaderName} disabled={editor.provider.AuthMode === "None"} /></label>
+            <label class="field"><span>{t("Api.Proxy")}</span><input bind:value={editor.provider.Proxy} placeholder="http://127.0.0.1:7890" /></label>
+            <label class="field"><span>{t("Api.ApiVersion")}</span><input bind:value={editor.provider.ApiVersion} /></label>
+            <label class="field"><span>{t("Api.Timeout")}</span><input type="number" min="5" max="600" bind:value={editor.provider.TimeoutSeconds} /></label>
+            <label class="field"><span>{t("Api.MaxRetries")}</span><input type="number" min="0" max="10" bind:value={editor.provider.MaxRetries} /></label>
+          </div>
+          <label class="check"><input type="checkbox" bind:checked={editor.provider.ExactChatUrl} /> {t("Api.ExactUrl")}</label>
+        {/if}
+        {#if (preset(editor.provider.Preset)?.docs.length ?? 0) > 0}
+          <span class="small muted">{t("Api.Docs")}: {preset(editor.provider.Preset)?.docs.join(" · ")}</span>
+        {/if}
+        <div class="row">
+          {#if editorStatus}<span class="small {statusClass(editorStatus)}">{editorStatus.text}</span>{/if}
+          <span class="spacer"></span>
+          <button onclick={() => (editor = null)}>{t("Api.Cancel")}</button>
+          <button class="primary" disabled={busy || !editor.baseUrl.trim()} onclick={saveProvider}>{t("Api.SaveProvider")}</button>
+        </div>
+      </div>
+    {/if}
+  </section>
+
+  {#if cfg.providers.length > 0}
+    <section class="card form">
+      <div class="head">
+        <h2>{t("Api.Features")}</h2>
+      </div>
+      <p class="small muted">{t("Api.FeaturesHint")}</p>
+      {#if app.settings?.CaptionMode !== "LlmApi"}<p class="notice small">{t("Api.AsrNotActive")}</p>{/if}
+
+      {#each FEATURES as f (f)}
+        {@const s = fs(f)}
+        {@const fp = featurePreset(f, s)}
+        {@const proto = protocolOf(f, s)}
+        {@const ready = cfg.status.find((x) => x.feature === f)?.ready}
+        <div class="feature card">
+          <div class="row">
+            <strong>{t(`Api.Feature.${f}`)}</strong>
+            <span class="chip {ready ? 'ok' : 'warn'}">{ready ? t("Api.Ready") : t("Api.NotReady")}</span>
+            <span class="spacer"></span>
+            <button onclick={() => applyPreset(f)} disabled={!fp}>{t("Api.UsePreset")}</button>
+            <button onclick={() => testFeature(f)} disabled={busy}>{t("Api.Test")}</button>
+          </div>
+          <div class="grid3">
+            <label class="field">
+              <span>{t("Api.Provider")}</span>
+              <select
+                value={s.ProviderId}
+                onchange={(e) => {
+                  const previous = resolvedProvider(s)?.Preset;
+                  s.ProviderId = (e.currentTarget as HTMLSelectElement).value;
+                  onFeatureProviderChange(f, previous);
+                }}
+              >
+                <option value="">{t("Api.UsePrimary", providerName(primary))}</option>
+                {#each cfg.providers as v (v.provider.Id)}<option value={v.provider.Id}>{providerName(v.provider.Id)}</option>{/each}
+              </select>
+            </label>
+            {#if f === "asr" || f === "tts"}
+              <label class="field">
+                <span>{t("Api.Protocol")}</span>
+                <select value={proto} onchange={(e) => (s.Protocol = (e.currentTarget as HTMLSelectElement).value)}>
+                  {#each f === "asr" ? ASR_PROTOCOLS : TTS_PROTOCOLS as p (p)}<option value={p}>{t(`Api.Protocol.${p}`)}</option>{/each}
+                </select>
+              </label>
+            {/if}
+            <label class="field">
+              <span>{t("Api.Model")}</span>
+              {#if needsModel(f, s)}
+                <input bind:value={s.Model} list={`models-${f}`} placeholder={fp?.model ?? ""} />
+                <datalist id={`models-${f}`}>
+                  {#each fp?.models ?? [] as m (m)}<option value={m}></option>{/each}
+                </datalist>
+              {:else}
+                <span class="small muted">{t("Api.NoModelNeeded")}</span>
+              {/if}
+            </label>
+            {#if f === "tts"}
+              <label class="field">
+                <span>{t("Api.Voice")}</span>
+                <input bind:value={s.Voice} list="voices-tts" placeholder={fp?.voice ?? ""} />
+                <datalist id="voices-tts">
+                  {#each fp?.voices ?? [] as v (v)}<option value={v}></option>{/each}
+                </datalist>
+              </label>
+            {/if}
+            {#if f === "asr"}
+              <label class="field"><span>{t("Api.MaxConcurrency")}</span><input type="number" min="1" max="8" bind:value={s.MaxConcurrency} /></label>
+            {/if}
+          </div>
+          {#if !fp}<span class="small warnc">{t("Api.Unsupported")}</span>{/if}
+          {#if f === "asr" && proto === "deepseek-asr"}<span class="small muted">{t("Api.HintsUnsupported")}</span>{/if}
+          {#if f === "translation"}<span class="small muted">{t("Api.TranslationTarget", langName(uiTarget(app.settings?.UiLanguage ?? "zh-CN")))}</span>{/if}
+          {#if featureStatus[f]}<span class="small {statusClass(featureStatus[f])}">{featureStatus[f].text}</span>{/if}
+        </div>
+      {/each}
+
+      <div class="row">
+        {#if featuresStatus}<span class="small {statusClass(featuresStatus)}">{featuresStatus.text}</span>{/if}
+        <span class="spacer"></span>
+        <button class="primary" disabled={busy} onclick={() => saveFeatures()}>{t("Api.SaveFeatures")}</button>
+      </div>
+    </section>
+  {/if}
+{/if}
+
+<style>
+  .form {
+    padding: 16px 18px;
+    display: grid;
+    gap: 12px;
+    max-width: 860px;
+    margin-bottom: 14px;
+  }
+  .head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .head h2 {
+    margin: 0;
+    font-size: 15px;
+  }
+  .provider,
+  .feature,
+  .editor {
+    padding: 10px 12px;
+    display: grid;
+    gap: 8px;
+    box-shadow: none;
+    background: var(--surface-2);
+  }
+  .row {
+    flex-wrap: wrap;
+  }
+  .url {
+    word-break: break-all;
+  }
+  .grid2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .grid3 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    gap: 10px;
+  }
+  .grow {
+    flex: 1;
+    min-width: 0;
+  }
+  .bad {
+    color: var(--danger);
+  }
+  .warnc {
+    color: var(--warn);
+  }
+  .okc {
+    color: var(--ok, var(--accent));
+  }
+</style>

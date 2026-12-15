@@ -18,6 +18,7 @@ kiku-ai = { path = "../kiku-ai" }
 kiku-audio = { path = "../kiku-audio" }
 kiku-components = { path = "../kiku-components" }
 kiku-config = { path = "../kiku-config" }
+base64.workspace = true
 kiku-core = { path = "../kiku-core" }
 kiku-recording = { path = "../kiku-recording" }
 kiku-sherpa = { path = "../kiku-sherpa" }

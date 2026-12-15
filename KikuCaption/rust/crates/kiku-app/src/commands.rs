@@ -4,14 +4,14 @@ use crate::host::{self, StartOptions};
 use crate::state::AppState;
 use crate::views::{timeline_segments, MeetingView, SegmentView};
 use kiku_ai::summary::{self, MeetingType, SummaryOptions};
-use kiku_ai::{can_generate, ApiSegmentTranscriber, SummaryContext, TranslationRequest, Translator};
+use kiku_ai::{can_generate, SummaryContext};
 use kiku_audio::devices::{capture_devices, default_output};
 use kiku_components::{check_environment, EnvironmentFacts, InstallProgress};
 use kiku_config::{DictionaryProfile, UserSettings};
 use kiku_core::diagnostics::overall_status;
 use kiku_core::{parse_id, SessionState};
 use kiku_recording::windows::enumerate_windows;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use tokio_util::sync::CancellationToken;
@@ -48,7 +48,7 @@ pub(crate) fn bootstrap(state: State<AppState>) -> Bootstrap {
         settings: state.settings(),
         session: state.machine.state().as_str().into(),
         live,
-        key_set: state.secrets.has_api_key(),
+        key_set: state.feature_status(&state.settings(), kiku_config::api::Feature::Translation).ready(),
         output_root: state.storage_options.resolve_output_root().display().to_string(),
         recovery: state.recovery.lock().unwrap_or_else(|p| p.into_inner()).clone(),
     }
@@ -69,9 +69,19 @@ pub(crate) fn get_settings(state: State<AppState>) -> UserSettings {
     state.settings()
 }
 
+/// Saves the general settings pages. The API settings (providers, feature choices) are owned by
+/// the API page's own commands, so a page holding an older copy cannot overwrite them.
 #[tauri::command]
 pub(crate) fn save_settings(state: State<AppState>, settings: UserSettings) -> Res<()> {
-    state.store_settings(settings)
+    state.store_settings(keep_api_settings(settings, &state.settings()))
+}
+
+fn keep_api_settings(mut incoming: UserSettings, current: &UserSettings) -> UserSettings {
+    incoming.api_providers = current.api_providers.clone();
+    incoming.primary_provider_id = current.primary_provider_id.clone();
+    incoming.api_features = current.api_features.clone();
+    incoming.api_settings_version = current.api_settings_version;
+    incoming
 }
 
 // ---- dictionaries ------------------------------------------------------------------------------
@@ -106,199 +116,6 @@ pub(crate) fn restore_dictionaries(state: State<AppState>) -> Res<()> {
     state.dictionaries.restore_built_in_defaults().map_err(|e| e.to_string())
 }
 
-// ---- translation configuration -----------------------------------------------------------------
-
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct TranslationConfig {
-    endpoint: String,
-    model: String,
-    api_version: String,
-    auth_mode: String,
-    header_name: String,
-    proxy: String,
-    timeout_seconds: i32,
-    max_retries: i32,
-    target_language: String,
-    #[serde(default)]
-    key_set: bool,
-}
-
-#[tauri::command]
-pub(crate) fn translation_config(state: State<AppState>) -> TranslationConfig {
-    let s = state.settings();
-    let api = state.api.read().unwrap_or_else(|p| p.into_inner());
-    TranslationConfig {
-        endpoint: api.endpoint.clone(),
-        model: api.model.clone(),
-        api_version: api.api_version.clone(),
-        auth_mode: s.translation_auth_mode.clone(),
-        header_name: s.translation_header_name.clone(),
-        proxy: s.translation_proxy.clone(),
-        timeout_seconds: s.translation_timeout_seconds,
-        max_retries: s.translation_max_retries,
-        target_language: api.target_language.clone(),
-        key_set: state.secrets.has_api_key(),
-    }
-}
-
-/// The endpoint is stored DPAPI-encrypted beside the key; the rest goes to settings.json.
-#[tauri::command]
-pub(crate) fn save_translation_config(state: State<AppState>, config: TranslationConfig) -> Res<()> {
-    let endpoint = config.endpoint.trim().to_string();
-    if endpoint.is_empty() {
-        state.secrets.delete_endpoint().map_err(|e| e.to_string())?;
-    } else {
-        if !endpoint.starts_with("https://") {
-            return Err("Endpoint 必须是 https:// 地址。".into());
-        }
-        state.secrets.save_endpoint(&endpoint).map_err(|e| e.to_string())?;
-    }
-    let mut s = state.settings();
-    s.translation_model = config.model.trim().to_string();
-    s.translation_api_version = config.api_version.trim().to_string();
-    s.translation_auth_mode = config.auth_mode;
-    s.translation_header_name = config.header_name.trim().to_string();
-    s.translation_proxy = config.proxy.trim().to_string();
-    s.translation_timeout_seconds = config.timeout_seconds.clamp(5, 300);
-    s.translation_max_retries = config.max_retries.clamp(0, 10);
-    // The target follows the UI language; `store_settings` writes that into the saved field.
-    let _ = config.target_language;
-    state.store_settings(s)?;
-    state.api.write().unwrap_or_else(|p| p.into_inner()).endpoint = endpoint;
-    Ok(())
-}
-
-/// Translates one sample sentence. The error is the stable code (`Auth`, `Timeout`, …) so the UI
-/// can show a localized message.
-#[tauri::command]
-pub(crate) async fn test_translation(state: State<'_, AppState>) -> Res<String> {
-    let s = state.settings();
-    let model = state.api.read().unwrap_or_else(|p| p.into_inner()).model.clone();
-    let target = kiku_core::ui_target_language(&s.ui_language).to_string();
-    // A connection test, not a meeting. Pick a source that is not the UI language.
-    let (source, text) = if target == "ja" {
-        ("zh", "今天的会议现在开始。")
-    } else {
-        ("ja", "本日の会議を始めます。")
-    };
-    let keys: std::sync::Arc<dyn kiku_ai::KeySource> = state.secrets.clone();
-    let client = kiku_ai::ChatClient::new(state.api.clone(), keys);
-    let request = TranslationRequest {
-        text: text.into(),
-        source_language: source.to_string(),
-        target_language: target.clone(),
-        model,
-        prompt_version: kiku_ai::prompt_version_for(source, &target),
-    };
-    client.translate(&request).await.map_err(|e| e.code.as_str().to_string())
-}
-
-#[tauri::command]
-pub(crate) fn key_status(state: State<AppState>) -> bool {
-    state.secrets.has_api_key()
-}
-
-#[tauri::command]
-pub(crate) fn save_api_key(state: State<AppState>, key: String) -> Res<()> {
-    if key.trim().is_empty() {
-        return Err("未输入 API Key。".into());
-    }
-    state.secrets.save_api_key(key.trim()).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub(crate) fn clear_api_key(state: State<AppState>) -> Res<()> {
-    state.secrets.delete_api_key().map_err(|e| e.to_string())
-}
-
-// ---- speech recognition API (separate secret and model from translation) ----------------------
-
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct AsrApiConfig {
-    endpoint: String,
-    model: String,
-    auth_mode: String,
-    header_name: String,
-    proxy: String,
-    timeout_seconds: i32,
-    max_retries: i32,
-    max_concurrency: i32,
-    #[serde(default)]
-    has_key: bool,
-}
-
-#[tauri::command]
-pub(crate) fn asr_api_config(state: State<AppState>) -> AsrApiConfig {
-    let s = state.settings();
-    AsrApiConfig {
-        endpoint: state.asr_endpoint(),
-        model: s.asr_api_model.clone(),
-        auth_mode: s.asr_api_auth_mode.clone(),
-        header_name: s.asr_api_header_name.clone(),
-        proxy: s.asr_api_proxy.clone(),
-        timeout_seconds: s.asr_api_timeout_seconds,
-        max_retries: s.asr_api_max_retries,
-        max_concurrency: s.asr_api_max_concurrency,
-        has_key: state.secrets.has_asr_api_key(),
-    }
-}
-
-/// The endpoint is stored DPAPI-encrypted beside the key; the rest goes to settings.json.
-#[tauri::command]
-pub(crate) fn save_asr_api_config(state: State<AppState>, config: AsrApiConfig) -> Res<()> {
-    let endpoint = config.endpoint.trim().to_string();
-    if endpoint.is_empty() {
-        state.secrets.delete_asr_endpoint().map_err(|e| e.to_string())?;
-    } else {
-        if !endpoint.starts_with("https://") {
-            return Err("Endpoint 必须是 https:// 地址。".into());
-        }
-        state.secrets.save_asr_endpoint(&endpoint).map_err(|e| e.to_string())?;
-    }
-    let mut s = state.settings();
-    s.asr_api_model = config.model.trim().to_string();
-    s.asr_api_auth_mode = config.auth_mode;
-    s.asr_api_header_name = config.header_name.trim().to_string();
-    s.asr_api_proxy = config.proxy.trim().to_string();
-    s.asr_api_timeout_seconds = config.timeout_seconds.clamp(5, 600);
-    s.asr_api_max_retries = config.max_retries.clamp(0, 10);
-    s.asr_api_max_concurrency = config.max_concurrency.clamp(1, 8);
-    let problems = s.validate();
-    if !problems.is_empty() {
-        return Err(problems.join(" "));
-    }
-    state.store_settings(s)
-}
-
-/// Sends one second of a generated tone. Empty success is an empty string (the UI says the
-/// endpoint answered without text). Failures are the stable code (`Auth`, `Timeout`, …).
-#[tauri::command]
-pub(crate) async fn test_asr_api(state: State<'_, AppState>) -> Res<String> {
-    let settings = state.settings();
-    state.sync_asr_settings(&settings);
-    let transcriber = ApiSegmentTranscriber::new(state.asr.clone(), state.asr_keys());
-    match kiku_ai::test_asr_api(&transcriber, &settings.recognition_language).await {
-        Ok(report) if report.transcript_chars == 0 => Ok(String::new()),
-        Ok(report) => Ok(format!("{} 字，{} ms", report.transcript_chars, report.latency.as_millis())),
-        Err(e) => Err(e.code.as_str().to_string()),
-    }
-}
-
-#[tauri::command]
-pub(crate) fn save_asr_api_key(state: State<AppState>, key: String) -> Res<()> {
-    if key.trim().is_empty() {
-        return Err("未输入 API Key。".into());
-    }
-    state.secrets.save_asr_api_key(key.trim()).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub(crate) fn clear_asr_api_key(state: State<AppState>) -> Res<()> {
-    state.secrets.delete_asr_api_key().map_err(|e| e.to_string())
-}
-
 // ---- environment and models ------------------------------------------------------------------
 
 #[derive(Serialize)]
@@ -312,7 +129,8 @@ pub(crate) struct EnvironmentView {
 #[tauri::command]
 pub(crate) async fn environment(state: State<'_, AppState>) -> Res<EnvironmentView> {
     let settings = state.settings();
-    let endpoint = state.asr_endpoint();
+    let asr = state.feature_status(&settings, kiku_config::api::Feature::Asr);
+    let translation = state.feature_status(&settings, kiku_config::api::Feature::Translation);
     let facts = EnvironmentFacts {
         base_dir: state.base.clone(),
         ffmpeg_configured: settings.ffmpeg_path.clone(),
@@ -326,9 +144,8 @@ pub(crate) async fn environment(state: State<'_, AppState>) -> Res<EnvironmentVi
         speaker_labels: settings.speaker_labels,
         speech_required: settings.enable_speech_recognition,
         has_output_device: default_output().is_some(),
-        translation_ready: settings.translation_enabled && state.secrets.has_api_key(),
-        asr_api_ready: crate::state::asr_config_ok(&endpoint, &settings.asr_api_model)
-            && crate::state::asr_key_ok(&settings.asr_api_auth_mode, state.asr_key_stored_readable()),
+        translation_ready: settings.translation_enabled && translation.ready(),
+        asr_api_ready: asr.ready(),
     };
     tokio::task::spawn_blocking(move || {
         let checks = check_environment(&facts, true);
@@ -627,11 +444,12 @@ pub(crate) async fn summary_generate(
         final_count: count,
     };
     let kind = if meeting_type == "group" { MeetingType::GroupDiscussion } else { MeetingType::SinglePresenter };
-    let model = state.api.read().unwrap_or_else(|p| p.into_inner()).model.clone();
+    let settings = state.settings();
+    state.sync_api_settings(&settings);
+    let model = state.summary.read().unwrap_or_else(|p| p.into_inner()).model.clone();
     let request = kiku_ai::build_request(&context, kind, &language, &model, &stored).map_err(|e| e.to_string())?;
     let file = if versioned { summary::unique_versioned_file_name(&t.directory, &kiku_core::time::now_local()) } else { summary::DEFAULT_FILE_NAME.into() };
-    let keys: std::sync::Arc<dyn kiku_ai::KeySource> = state.secrets.clone();
-    let client = kiku_ai::ChatClient::new(state.api.clone(), keys);
+    let client = kiku_ai::ChatClient::new(state.summary.clone(), state.feature_keys(kiku_config::api::Feature::Summary));
     let progress = |phase| {
         let _ = app.emit("summary-progress", format!("{phase:?}"));
     };
@@ -663,4 +481,20 @@ pub(crate) async fn recognize_wav(
     language: String,
 ) -> Res<Vec<crate::audio_tools::RecognizedLine>> {
     crate::audio_tools::recognize(&state, &path, &language).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn general_saves_keep_the_api_settings() {
+        let mut current = UserSettings { primary_provider_id: "p1".into(), api_settings_version: 1, ..UserSettings::default() };
+        current.api_features.translation.model = "m".into();
+        let stale = UserSettings { ui_language: "ja-JP".into(), ..UserSettings::default() };
+        let merged = keep_api_settings(stale, &current);
+        assert_eq!(merged.ui_language, "ja-JP");
+        assert_eq!((merged.primary_provider_id.as_str(), merged.api_settings_version), ("p1", 1));
+        assert_eq!(merged.api_features.translation.model, "m");
+    }
 }

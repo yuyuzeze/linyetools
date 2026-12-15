@@ -2042,6 +2042,7 @@ dependencies = [
 name = "kiku-app"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "kiku-ai",
  "kiku-audio",
  "kiku-components",

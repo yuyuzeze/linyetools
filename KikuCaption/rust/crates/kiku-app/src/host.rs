@@ -376,17 +376,16 @@ pub fn preflight(state: &AppState, settings: &kiku_config::UserSettings) -> Pref
     let target_ok = !window || settings.capture_target.as_deref().is_some_and(kiku_recording::windows::window_exists);
     let sqlite_ok = state.store.initialize().is_ok();
     let writable = std::fs::create_dir_all(&root).is_ok();
-    let api = state.api.read().unwrap_or_else(|p| p.into_inner());
-    let key_ok = state.secrets.has_api_key();
-    let asr_endpoint = state.asr_endpoint();
+    let asr = state.feature_status(settings, kiku_config::api::Feature::Asr);
+    let translation = state.feature_status(settings, kiku_config::api::Feature::Translation);
     evaluate_preflight(&PreflightInputs {
         speech_recognition_requested: settings.enable_speech_recognition,
         caption_mode: settings.caption_mode,
         sherpa_runtime_ok: state.runtime_present(),
         local_model_ok: state.model_installed(&crate::state::local_model_id(settings)),
         vad_model_ok: state.model_installed(SILERO_VAD),
-        asr_api_config_ok: crate::state::asr_config_ok(&asr_endpoint, &settings.asr_api_model),
-        asr_api_key_readable: crate::state::asr_key_ok(&settings.asr_api_auth_mode, state.asr_key_stored_readable()),
+        asr_api_config_ok: asr.config_ok,
+        asr_api_key_readable: asr.key_ok,
         speaker_labels_requested: settings.speaker_labels,
         speaker_model_ok: state.model_installed(SPEAKER_CAMPPLUS),
         sqlite_ok,
@@ -400,8 +399,8 @@ pub fn preflight(state: &AppState, settings: &kiku_config::UserSettings) -> Pref
         encoder_ok: true,
         capture_target_ok: target_ok,
         translation_enabled: settings.translation_enabled,
-        translation_config_ok: api.endpoint.starts_with("https://") && !api.model.trim().is_empty(),
-        dpapi_key_readable: key_ok,
+        translation_config_ok: translation.config_ok,
+        dpapi_key_readable: translation.key_ok,
     })
 }
 
