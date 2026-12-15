@@ -27,6 +27,11 @@ pub fn f32_to_i16(samples: &[f32]) -> Vec<i16> {
 /// Implementations are CPU-bound and blocking: call them from `spawn_blocking`.
 pub trait OfflineTranscriber: Send + Sync {
     fn transcribe(&self, samples: &[f32]) -> Result<String, SpeechError>;
+
+    /// Replaces the hotword list of a model that biases decoding (local mode with a non-empty
+    /// dictionary). Called when a warm model is handed to a new session. Models without hotword
+    /// support ignore it.
+    fn set_hotwords(&self, _hotwords: &[String]) {}
 }
 
 /// Context for one API transcription request.

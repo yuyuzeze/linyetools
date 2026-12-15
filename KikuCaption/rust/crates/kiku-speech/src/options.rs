@@ -23,7 +23,8 @@ pub struct SpeechOptions {
     pub num_threads: usize,
     /// Domain hint from the active dictionary profile (API mode).
     pub initial_prompt: Option<String>,
-    /// Terms to spell exactly (API mode).
+    /// Terms to spell exactly: the API prompt context, and in local mode the hotword list that
+    /// biases CTC decoding (`term` or `term :score`).
     pub hotwords: Vec<String>,
 }
 
@@ -42,14 +43,23 @@ impl Default for SpeechOptions {
 }
 
 impl SpeechOptions {
-    /// Two option sets that would load the same local model identically. The dictionary context
-    /// is ignored: a CTC model does not use it, so a warm model stays reusable across edits.
+    /// Local mode with a non-empty dictionary: the recognizer must support hotword biasing
+    /// (ort + prefix beam search) instead of sherpa-onnx greedy decoding.
+    pub fn local_hotwords(&self) -> bool {
+        self.mode == CaptionMode::LocalCtc && self.hotwords.iter().any(|h| !h.trim().is_empty())
+    }
+
+    /// Two option sets that would load the same local model identically. Only whether local
+    /// hotwords are on matters (it picks the recognizer type); the terms themselves and the prompt
+    /// are ignored, so a warm model stays reusable across dictionary edits and gets the new terms
+    /// through [`crate::OfflineTranscriber::set_hotwords`].
     pub fn equivalent(&self, other: &Self) -> bool {
         self.mode == other.mode
             && self.language == other.language
             && self.local_model == other.local_model
             && self.model_dir == other.model_dir
             && self.num_threads == other.num_threads
+            && self.local_hotwords() == other.local_hotwords()
     }
 
     /// The API request context: language plus this language's prompt and hotwords.
@@ -131,9 +141,17 @@ mod tests {
     }
 
     #[test]
-    fn equivalence_ignores_dictionary_context() {
+    fn equivalence_ignores_dictionary_terms_but_not_hotword_mode() {
         let a = SpeechOptions { hotwords: vec!["x".into()], initial_prompt: Some("p".into()), ..Default::default() };
-        assert!(a.equivalent(&SpeechOptions::default()));
+        let b = SpeechOptions { hotwords: vec!["y".into()], ..Default::default() };
+        assert!(a.equivalent(&b));
+        assert!(SpeechOptions { initial_prompt: Some("p".into()), ..Default::default() }.equivalent(&SpeechOptions::default()));
+        // local mode: hotwords on/off picks a different recognizer
+        assert!(a.local_hotwords() && !SpeechOptions::default().local_hotwords());
+        assert!(!a.equivalent(&SpeechOptions::default()));
+        // API mode never uses local hotwords
+        let api = |h: Vec<String>| SpeechOptions { mode: CaptionMode::LlmApi, hotwords: h, ..Default::default() };
+        assert!(api(vec!["x".into()]).equivalent(&api(vec![])));
         assert!(!a.equivalent(&SpeechOptions { language: "zh".into(), ..Default::default() }));
         assert!(!a.equivalent(&SpeechOptions { num_threads: 2, ..Default::default() }));
     }

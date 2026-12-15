@@ -27,7 +27,13 @@ impl SpeechRecognizerPrewarmer {
 
     pub async fn prewarm(&self, options: &SpeechOptions) -> Result<(), SpeechError> {
         let mut cached = self.cached.lock().await;
-        if cached.as_ref().is_some_and(|(_, o)| o.equivalent(options)) {
+        if let Some((model, cached_options)) = cached.as_mut()
+            && cached_options.equivalent(options)
+        {
+            if cached_options.hotwords != options.hotwords {
+                model.set_hotwords(&options.hotwords);
+                cached_options.hotwords = options.hotwords.clone();
+            }
             return Ok(());
         }
         // Drop the previous model before loading, so two copies are not resident together.
@@ -38,12 +44,17 @@ impl SpeechRecognizerPrewarmer {
         Ok(())
     }
 
-    /// The warm model when its options match, otherwise a freshly loaded one.
+    /// The warm model when its options match, otherwise a freshly loaded one. A warm model gets
+    /// the current hotword list (the dictionary may have changed since it was warmed); the list is
+    /// a snapshot for the session that acquires it.
     pub async fn acquire(&self, options: &SpeechOptions) -> Result<Arc<dyn OfflineTranscriber>, SpeechError> {
         let mut cached = self.cached.lock().await;
         if let Some((model, cached_options)) = cached.take()
             && cached_options.equivalent(options)
         {
+            if cached_options.hotwords != options.hotwords {
+                model.set_hotwords(&options.hotwords);
+            }
             return Ok(model);
         }
         drop(cached);
@@ -115,5 +126,41 @@ mod tests {
         drop(held);
         drop(held_zh);
         assert_eq!(shut.load(Ordering::SeqCst), 3);
+    }
+
+    struct Biased {
+        terms: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl OfflineTranscriber for Biased {
+        fn transcribe(&self, _: &[f32]) -> Result<String, SpeechError> {
+            Ok(self.terms.lock().unwrap().join(","))
+        }
+        fn set_hotwords(&self, hotwords: &[String]) {
+            *self.terms.lock().unwrap() = hotwords.to_vec();
+        }
+    }
+
+    #[tokio::test]
+    async fn warm_model_gets_the_current_hotwords_and_mode_switch_reloads() {
+        let created = Arc::new(AtomicUsize::new(0));
+        let c = created.clone();
+        let loader: TranscriberLoader = Arc::new(move |o| {
+            c.fetch_add(1, Ordering::SeqCst);
+            Ok(Arc::new(Biased { terms: std::sync::Mutex::new(o.hotwords.clone()) }) as Arc<dyn OfflineTranscriber>)
+        });
+        let p = SpeechRecognizerPrewarmer::new(loader);
+        let a = SpeechOptions { hotwords: vec!["a".into()], ..SpeechOptions::default() };
+        let b = SpeechOptions { hotwords: vec!["b".into(), "c".into()], ..SpeechOptions::default() };
+        p.prewarm(&a).await.unwrap();
+        let held = p.acquire(&b).await.unwrap();
+        assert_eq!(created.load(Ordering::SeqCst), 1);
+        assert_eq!(held.transcribe(&[]).unwrap(), "b,c");
+        drop(held);
+        // empty dictionary: a different recognizer type, loaded fresh
+        p.prewarm(&a).await.unwrap();
+        let plain = p.acquire(&SpeechOptions::default()).await.unwrap();
+        assert_eq!(created.load(Ordering::SeqCst), 3);
+        assert_eq!(plain.transcribe(&[]).unwrap(), "");
     }
 }

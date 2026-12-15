@@ -28,6 +28,7 @@ pub struct SherpaRuntime {
     _onnxruntime: Option<Library>,
     version: String,
     onnxruntime_version: String,
+    onnxruntime_path: Option<PathBuf>,
 }
 
 impl SherpaRuntime {
@@ -71,6 +72,7 @@ impl SherpaRuntime {
             _onnxruntime: onnxruntime,
             version,
             onnxruntime_version,
+            onnxruntime_path: find_onnxruntime(lib_dir),
         }))
     }
 
@@ -82,6 +84,13 @@ impl SherpaRuntime {
     /// The onnxruntime version sherpa-onnx was built against.
     pub fn onnxruntime_version(&self) -> &str {
         &self.onnxruntime_version
+    }
+
+    /// Full path of the onnxruntime library next to the C API library, when present. Other users of
+    /// onnxruntime in this process (the `kiku-ctc` hotword path) must open exactly this file so the
+    /// process keeps a single onnxruntime.
+    pub fn onnxruntime_path(&self) -> Option<&Path> {
+        self.onnxruntime_path.as_deref()
     }
 }
 
@@ -110,6 +119,36 @@ unsafe fn read_version(lib: &Library) -> Result<String, String> {
     }
     .map_err(|e| format!("SherpaOnnxGetVersionStr: {e}"))?;
     Ok(unsafe { c_string(get()) })
+}
+
+/// The onnxruntime library in `lib_dir` (`onnxruntime.dll`; `libonnxruntime*.dylib` /
+/// `libonnxruntime.so*`, preferring the names the prebuilt C API library links against).
+pub(crate) fn find_onnxruntime(lib_dir: &Path) -> Option<PathBuf> {
+    let preferred: &[&str] = if cfg!(windows) {
+        &["onnxruntime.dll"]
+    } else if cfg!(target_os = "macos") {
+        &["libonnxruntime.dylib"]
+    } else {
+        &["libonnxruntime.so.1", "libonnxruntime.so"]
+    };
+    if let Some(p) = preferred.iter().map(|n| lib_dir.join(n)).find(|p| p.is_file()) {
+        return Some(p);
+    }
+    if cfg!(windows) {
+        return None;
+    }
+    let suffix = if cfg!(target_os = "macos") { ".dylib" } else { ".so" };
+    let mut found: Vec<PathBuf> = std::fs::read_dir(lib_dir)
+        .ok()?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("libonnxruntime") && n.contains(suffix))
+        })
+        .collect();
+    found.sort();
+    found.into_iter().next()
 }
 
 /// Copies a C string owned by the library (NULL gives "").
@@ -184,6 +223,21 @@ mod tests {
     fn default_dir_is_under_tools() {
         let dir = SherpaRuntime::default_dir(Path::new("app"));
         assert_eq!(dir, Path::new("app").join("tools").join("sherpa-onnx"));
+    }
+
+    #[test]
+    fn finds_onnxruntime_next_to_the_c_api() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(find_onnxruntime(dir.path()), None);
+        let name = if cfg!(windows) {
+            "onnxruntime.dll"
+        } else if cfg!(target_os = "macos") {
+            "libonnxruntime.1.28.2.dylib"
+        } else {
+            "libonnxruntime.so.1.28.2"
+        };
+        std::fs::write(dir.path().join(name), b"x").unwrap();
+        assert_eq!(find_onnxruntime(dir.path()), Some(dir.path().join(name)));
     }
 
     #[test]
