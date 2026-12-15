@@ -169,3 +169,17 @@ final 的 p50 约 1.0 s，其中包含 VAD 要等的约 500 ms 静音；管线�
 | kiku-ctc 热词 | 14.56% | 1156 / 1756 / 2128 ms | 998 ms | 3.6 | 3 | 1002 MB |
 
 丢弃样本均为 0。热词开启后 final 的 p90 多约 0.5 s；单次运行，存在 CPU 争用波动。
+
+## 2026-12-15 词典「热词 + 替换」
+
+词典条目增加可选的替换（`ジェミニ` → `Gemini`）。本地模式的 partial/final 和 API 模式的结果都按词典替换；API 提示词改为发送显示形式，不再带 ` :分数`。旧的 `dictionaries.json` 照常读入。
+
+| 命令 | 结果 |
+|---|---|
+| `scripts/cargo-ucrt.sh test --workspace` | 266 通过，0 失败（新增：kiku-core 替换引擎 6 项、条目解析/校验/显示形式 4 项；kiku-config 替换读写；kiku-speech API 上下文与预热会话 final 的替换；kiku-ai 提示词去掉分数；kiku-cli 热词文件格式） |
+| `scripts/cargo-ucrt.sh clippy --workspace --all-targets -- -D warnings` | 无告警 |
+| `cd rust/ui && npm run check` | 0 错误 0 警告 |
+| `kiku-cli transcribe --mode local --hotwords asr-bench/hotwords/hotwords_136.txt`（136_5min） | 与上一节逐字相同：CER 14.56%，召回 11/19 |
+| 同一词表，只把 `DNA`、`深掘りFM` 改成 `DNA = DNA`、`深掘りFM = 深掘りFM` | 解码不变，输出只差 `dna`→`DNA`、`深掘りfm`→`深掘りFM`（CER 14.56%，召回 11/19） |
+| `--hotwords asr-bench/hotwords/hotwords_136_display.txt`（另加 `ai`/`cto`/`vr` 和 ジェミニ、クロード、チャットGPT 等 AI 名称及替换） | 输出出现 AI ×2、CTO ×1、DNA ×3、VR ×5、深掘りFM ×1，没有残留的小写形式；Gemini/Claude/ChatGPT 未误插入。热词变多，解码也随之变化：CER 14.80%，召回 9/19 |
+| `scripts/publish-rust.ps1 -Edition Full -OutputRoot publish/run-20261215d` | 成功，53.5 MB，zip 20.77 MB，SHA-256 `5F0A5FA71A352C1B7D3A097D9D148D4FF5B5B6DBD4DB80DACC1FBAF1C7535862`；随后复制 `testdata\kiku-models\sherpa` 到 `models\sherpa`（652.8 MB），未启动程序。词典页的两列表格需在程序里手工确认 |

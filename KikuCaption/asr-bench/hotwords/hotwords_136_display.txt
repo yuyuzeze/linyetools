@@ -1,0 +1,24 @@
+# hotwords_136.txt plus display forms: "hotword = replacement" (or hotword<TAB>replacement).
+# The hotword is what the Japanese CTC model writes (katakana, lowercase Latin); the replacement is
+# what the captions show. The AI names do not occur in 136_5min (false-insertion control).
+今井智章
+エグジット
+GitHub
+マックアドレス
+CVS
+ライト
+バリバリ
+ポインター
+ヘッダー
+dna = DNA
+深掘りfm = 深掘りFM
+コピーペースト
+ai = AI
+cto = CTO
+vr = VR
+ジェミニ = Gemini
+クロード = Claude
+クロードコード = Claude Code
+チャットGPT = ChatGPT
+チャットジーピーティー = ChatGPT
+chatgpt = ChatGPT

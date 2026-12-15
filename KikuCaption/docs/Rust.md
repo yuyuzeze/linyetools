@@ -110,7 +110,19 @@ final 字幕 ─► SQLite + 导出（防抖）─► 事件 caption ─► 前�
 
 会议结束：先把会话标成停止中（界面和托盘一起更新）→ 停止识别 → 在阻塞线程上停止混音 → 结束录屏 → 完成会话与导出。
 
-本地模式的热词（`kiku-ctc`）：开始会议（或文件转写）时，如果当前日语词典里有热词，本地识别改用 `kiku-ctc`，不再创建 sherpa 的 `CtcRecognizer`；词典为空时仍是 sherpa 贪心解码。词典在会话开始时取一次快照。`kiku-ctc` 用 `ort`（`load-dynamic`）打开**与 sherpa 同一个** `onnxruntime.dll`（`SherpaRuntime::onnxruntime_path()` 给出完整路径，必须在 sherpa 之后加载；一个进程只能初始化一次）。前端与 sherpa 一致（80 维 fbank、per-feature 归一化，与 knf 最大差 6e-5），解码只取前 `T/8` 帧。束搜索默认 beam 32、每帧候选 60、热词分 3.0（每个词可写 `词 :2.5` 单独设分）。未完成的热词前缀超过 3 个输出帧没有进展会退回奖励，另保留 8 条「退回后」排序的备用路径（同 sherpa-onnx PR #4193），避免半个热词吞掉后面的句子。LLM API 模式不受影响，词典仍只进提示词。
+本地模式的热词（`kiku-ctc`）：开始会议（或文件转写）时，如果当前日语词典里有热词，本地识别改用 `kiku-ctc`，不再创建 sherpa 的 `CtcRecognizer`；词典为空时仍是 sherpa 贪心解码。词典在会话开始时取一次快照。`kiku-ctc` 用 `ort`（`load-dynamic`）打开**与 sherpa 同一个** `onnxruntime.dll`（`SherpaRuntime::onnxruntime_path()` 给出完整路径，必须在 sherpa 之后加载；一个进程只能初始化一次）。前端与 sherpa 一致（80 维 fbank、per-feature 归一化，与 knf 最大差 6e-5），解码只取前 `T/8` 帧。束搜索默认 beam 32、每帧候选 60、热词分 3.0（每个词可写 `词 :2.5` 单独设分）。未完成的热词前缀超过 3 个输出帧没有进展会退回奖励，另保留 8 条「退回后」排序的备用路径（同 sherpa-onnx PR #4193），避免半个热词吞掉后面的句子。LLM API 模式不做热词解码，词典只进提示词。
+
+词典条目分「热词」和可选的「替换」两列（`dictionaries.json` 里 `hotwords` 仍是字符串数组，另加可选的 `replacements: [{hotword, replacement}]`，键是去掉 ` :分数` 的热词；旧文件照常读入，旧版本会忽略这个字段）。Parakeet-ja 的词表没有大写字母，也没有多字母的拉丁 token，所以 Gemini、ChatGPT 这类词只会被写成片假名或小写字母：热词按模型的写法填（`ジェミニ`、`chatgpt`），替换填要显示的写法（`Gemini`、`ChatGPT`），多个热词可以对应同一个替换。替换由 `kiku_core::replace::Replacer` 完成：从左到右、最长匹配优先、不重叠；拉丁字母和数字不分大小写和全半角，并且不能紧挨着其他拉丁字母或数字（`api` 不会命中 `rapid`）；假名和汉字要求完全一致。本地模式在会话开始时把它包在模型外面（`ReplacingTranscriber`），partial 和 final 在送出、入库、翻译和导出之前都已经替换；API 模式的提示词改为发送显示形式（有替换用替换，没有就用热词本身，去重，不带分数），返回的结果也做同样的替换。替换文本每条最多 40 字、只能一行，合计最多 1000 字，和热词分开计数。示例（界面的「批量粘贴」和 `kiku-cli --hotwords` 文件都用这个格式，也可以用 Tab 分隔）：
+
+```text
+ジェミニ = Gemini
+クロードコード = Claude Code
+クロード = Claude
+チャットGPT = ChatGPT
+チャットジーピーティー = ChatGPT
+chatgpt = ChatGPT
+施策 :2.5
+```
 
 本地模式的识别语言固定为日语。API 模式默认为 `auto`（不向模型指定语言，按实际说话的语言转写）；已保存的 `RecognitionLanguage` 保持原值。每条 API 字幕带检测到的语言（假名→日语，谚文→韩语，无假名的汉字→中文，拉丁字母→英语）。翻译的目标语言是当前界面语言；与该句语言相同时不翻译。界面语言改变后，新的字幕使用新的目标语言。
 
@@ -220,4 +232,4 @@ kiku-cli translate "本日の会議を始めます。" --from ja --to zh
 翻译的环境变量是 `KIKU_TRANSLATION_ENDPOINT`、`KIKU_TRANSLATION_MODEL`、`KIKU_TRANSLATION_API_KEY`。
 参数优先于环境变量，环境变量优先于 `--use-app-settings`。
 
-本地模式（`transcribe --mode local` 与 `realtime`）可加 `--hotwords <文件>`（每行一个词，`#` 开头为注释，可写 `词 :2.5`）和 `--hotword-score <分>`（默认 3.0）。给了热词文件就走 `kiku-ctc`，否则仍是 sherpa 贪心。
+本地模式（`transcribe --mode local` 与 `realtime`）可加 `--hotwords <文件>`（每行 `热词`、`热词<Tab>替换` 或 `热词 = 替换`，`#` 开头为注释，热词可带 ` :2.5`）和 `--hotword-score <分>`（默认 3.0）。给了热词文件就走 `kiku-ctc`，否则仍是 sherpa 贪心。
