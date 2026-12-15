@@ -4,12 +4,14 @@
 //! with either a sherpa-onnx CTC model or [`kiku_ai::ApiSegmentTranscriber`]. Speaker
 //! labels, when enabled, come from the local CAM++ embedder and are not stored or sent.
 //! Progress is written to stderr; the transcript goes to stdout or `--out`.
+//! `realtime` feeds audio on the wall clock into the same local caption pipeline as the app.
 
 mod args;
 mod commands;
 mod config;
 mod error;
 mod output;
+mod realtime;
 mod wav;
 
 pub use args::Cli;
@@ -104,6 +106,30 @@ pub async fn execute(cli: Cli) -> Result<(), CliError> {
                 "ja",
             );
             run_test_api(&api, &language).await
+        }
+        Command::Realtime {
+            input,
+            seconds,
+            reference,
+            ffmpeg,
+            out,
+            speakers,
+            no_speakers,
+        } => {
+            realtime::run(realtime::RealtimeJob {
+                input,
+                seconds,
+                reference,
+                ffmpeg,
+                out,
+                speakers: speakers || !no_speakers,
+                runtime_dir: layout.runtime_dir,
+                model: layout.model,
+                tokens: layout.tokens,
+                vad: layout.vad,
+                speaker_model: layout.speaker_model,
+            })
+            .await
         }
         Command::Translate { text, from, to } => {
             let api = resolve_api(

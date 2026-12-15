@@ -100,6 +100,29 @@ pub enum Command {
         #[arg(long)]
         out: Option<PathBuf>,
     },
+    /// 按真实墙钟把音频送进桌面版同一条本地字幕管线，测量 final / partial 延迟。
+    Realtime {
+        /// 16 kHz 单声道 WAV，或其他可由 ffmpeg 解码的音频。
+        input: PathBuf,
+        /// 只使用开头的这么多秒。默认 300（5 分钟）。
+        #[arg(long, default_value_t = 300.0)]
+        seconds: f64,
+        /// 对照文本。给出时按与 asr-bench/common/score.py 相同的规范化计算 CER。
+        #[arg(long)]
+        reference: Option<PathBuf>,
+        /// 输入不是 16 kHz 单声道 WAV 时使用的 ffmpeg.exe。
+        #[arg(long)]
+        ffmpeg: Option<PathBuf>,
+        /// 测量结果 JSON。省略则写到临时目录并在标准错误打印路径。
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// 标说话人。默认开启（与桌面版默认一致）。
+        #[arg(long, action = clap::ArgAction::SetTrue, overrides_with = "no_speakers")]
+        speakers: bool,
+        /// 不标说话人。
+        #[arg(long, action = clap::ArgAction::SetTrue, overrides_with = "speakers")]
+        no_speakers: bool,
+    },
     /// 向 ASR API 发送 1 秒测试音，打印延迟与识别字数。不发送会议音频，不打印密钥。
     TestApi {
         /// 测试用的语言提示。默认 ja。
@@ -251,6 +274,20 @@ mod tests {
         assert_eq!(mode, TranscribeMode::Api);
         assert!(speakers && !no_speakers);
         assert_eq!(format, OutputFormat::Txt);
+    }
+
+    #[test]
+    fn parses_realtime_and_defaults_to_five_minutes() {
+        let cli = parse(&["kiku-cli", "--model-dir", "md", "realtime", "clip.mp3", "--reference", "ref.txt"]);
+        assert_eq!(cli.path_flags().model_dir.unwrap(), PathBuf::from("md"));
+        let Command::Realtime { input, seconds, reference, speakers, no_speakers, ffmpeg, out } = cli.command else {
+            panic!("realtime");
+        };
+        assert_eq!(input, PathBuf::from("clip.mp3"));
+        assert_eq!(seconds, 300.0);
+        assert_eq!(reference.unwrap(), PathBuf::from("ref.txt"));
+        assert!(!speakers && !no_speakers);
+        assert!(ffmpeg.is_none() && out.is_none());
     }
 
     #[test]

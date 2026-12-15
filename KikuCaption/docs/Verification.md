@@ -71,3 +71,55 @@ svelte-check 0 错误。
 | `scripts/cargo-ucrt.sh build --release -p kiku-app` | 成功（1 m 45 s） |
 
 各 crate 测试数：kiku-ai 34（库 27 + `queue` 7）、kiku-app 13、kiku-audio 6、kiku-cli 17、kiku-components 28、kiku-config 14、kiku-core 21、kiku-recording 11、kiku-sherpa 26（库 20 + `real` 6）、kiku-speech 32、kiku-storage 15。
+
+## 2026-12-15 发布体积与本地字幕实时延迟
+
+`scripts/publish-rust.ps1 -Edition Full`。默认的 `publish/` 里已有一份正在运行的 `KikuCaption.exe`，锁住了 `Meetings\kikucaption.db`，清理阶段失败。改用 `-OutputRoot publish/run-20261215` 后成功。模型目录不存在，脚本报 Models 0 MB。
+
+| 项 | 大小 |
+|---|---|
+| zip | **20.28 MB**（21,267,460 字节）。SHA-256 `B9797EAA07996054EA86A776299821F56728A6C78ED1C3ABD5398B8D7E682000` |
+| 解包 | **52.37 MB**（13 个文件） |
+| `KikuCaption.exe` | 10.99 MB |
+| `WebView2Loader.dll` | 0.15 MB |
+| `tools/sherpa-onnx/onnxruntime.dll` | 16.97 MB |
+| `tools/sherpa-onnx/sherpa-onnx-c-api.dll` | 5.01 MB |
+| sherpa-onnx 目录合计 | 21.99 MB |
+| `tools/ffmpeg/ffmpeg.exe` | 9.70 MB |
+| `tools/ffmpeg/ffprobe.exe` | 9.50 MB |
+| ffmpeg 目录合计 | 19.20 MB |
+| 文档与许可证 | 约 0.02 MB |
+
+运行时下载、不打进安装包的模型（`kiku-components` 目录里的字节数，与实际下载文件一致）：
+
+| catalog id | 字节 | MiB |
+|---|---|---|
+| `parakeet-tdt_ctc-0.6b-ja` | 655,571,161（`model.int8.onnx` 655,542,604 + `tokens.txt` 28,557） | 625.10 |
+| `silero-vad` | 643,854 | 0.61 |
+| `speaker-campplus` | 28,281,139 | 26.97 |
+
+本地字幕实时延迟：release 的 `kiku-cli realtime`。音频是 `testdata\136.mp3` 的前 5 分钟，用 MSYS2 UCRT64 的 ffmpeg 转成 16 kHz 单声道 WAV（`tools/ffmpeg` 是精简构建，没有 mp3 解码器）。模型在仓库外的 `testdata\kiku-models\sherpa`，按目录布局放置，SHA-256 与 catalog 一致。管线与桌面版相同：`CaptionEngine::Local`、Silero VAD（阈值 0.5、最短静音 500 ms、最短语音 250 ms、最长 15 s）、Parakeet-ja CTC、CAM++ 说话人，`num_threads = 4`，partial 间隔 1 s。送音频按 `SessionMixer`：20 ms 一帧、256 槽、满了丢块，墙钟对齐。结果 JSON：`testdata\kiku-models\rt-latency.json`。
+
+| 延迟 | n | p50 | p90 | max |
+|---|---|---|---|---|
+| final（VAD 段结束 → Final 事件） | 23 | **1007.7 ms** | **1422.5 ms** | **1461.8 ms** |
+| 首个 partial（段起点 → 第一条 partial） | 23 | **665.8 ms** | **1194.6 ms** | **1473.8 ms** |
+| partial 间隔 | 258 | 1051.1 ms | 1183.3 ms | 1536.2 ms |
+
+| 项 | 实测 |
+|---|---|
+| CER | **15.58%**（S82 D188 I52，参考 2067 字，假设 1931 字）。与当天尽快灌入的验收测试错误数相同。规范化与 `asr-bench/common/score.py` 一致（NFKC、去标点/符号/空白）。本次进程在 MSYS PATH 里找不到 Python，JSON 里 `score` 为 null，CER 是事后用同一规则对这份 hypothesis 计算的 |
+| CER-kana | 未重算（系统 Python 没有 pykakasi，asr-bench 的 venv 已不在）。错误数与上一轮相同 |
+| RTF | 墙钟 300.8 s / 音频 300.0 s，收尾 0.8 s。进程 CPU 时间 1112.9 s，CPU RTF = 3.7（多核合计，不是“比实时慢 3.7 倍”）。配置线程 4，进程峰值 34 线程，逻辑 CPU 16。模型加载 4.94 s |
+| 丢弃 | 送入 4,800,000 样本，丢弃 0。队列最深 5 块（约 100 ms），送音频最多晚 43.7 ms。管线 `failed_segment_count` 0，`audio_discarded_seconds` 0，跳过的 partial tick 3。已定稿音频 289.4 s，其余是段外静音 |
+
+final 的 p50 约 1.0 s，其中包含 VAD 要等的约 500 ms 静音；管线自己记的 final 平均延迟（段已闭合、入队之后）是 686 ms。没有发现丢音频或队列落后。
+
+| 命令 | 结果 |
+|---|---|
+| `scripts/publish-rust.ps1 -OutputRoot publish/run-20261215` | 成功（上表） |
+| `scripts/cargo-ucrt.sh run --release -p kiku-cli -- realtime … --seconds 300` | 成功（上表） |
+| `scripts/cargo-ucrt.sh test --workspace` | 221 通过，0 失败。未设 `KIKU_SHERPA_REAL` / `KIKU_REAL_AUDIO` / `KIKU_REAL_FFMPEG`，真实设备与整文件测试跳过并仍计为通过 |
+| `scripts/cargo-ucrt.sh clippy --workspace --all-targets -- -D warnings` | 无告警 |
+
+各 crate 测试数：kiku-ai 34、kiku-app 13、kiku-audio 6、kiku-cli 21（库 20 + `local_transcribe` 1）、kiku-components 28、kiku-config 14、kiku-core 21、kiku-recording 11、kiku-sherpa 26、kiku-speech 32、kiku-storage 15。
