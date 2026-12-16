@@ -240,33 +240,6 @@ mod imp {
     }
 }
 
-/// Render endpoints that are active: `(id, friendly name)`.
-// TODO(integrate): devices.rs (grok) provides `render_devices()` / `find_vb_cable_input()`; switch
-// callers to those and remove this helper.
-pub fn active_render_endpoints() -> Vec<(String, String)> {
-    #[cfg(windows)]
-    {
-        let _ = wasapi::initialize_mta();
-        let Ok(en) = wasapi::DeviceEnumerator::new() else { return vec![] };
-        let Ok(coll) = en.get_device_collection(wasapi::Direction::Render) else { return vec![] };
-        let mut out = Vec::new();
-        for d in &coll {
-            let Ok(d) = d else { continue };
-            if !matches!(d.get_state(), Ok(wasapi::DeviceState::Active)) {
-                continue;
-            }
-            if let Ok(id) = d.get_id() {
-                out.push((id, d.get_friendlyname().unwrap_or_default()));
-            }
-        }
-        out
-    }
-    #[cfg(not(windows))]
-    {
-        vec![]
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

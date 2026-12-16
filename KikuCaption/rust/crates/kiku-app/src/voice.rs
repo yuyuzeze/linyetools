@@ -4,161 +4,96 @@
 //! Off by default and inert while off: no hotkeys, no microphone, no network. It runs only when
 //! the feature is installed (environment page) and switched on; it starts again at launch in that
 //! case and stops on exit. The hotkey callbacks only `try_send` to the session task.
+//!
+//! Settings are the `UserSettings.voice_*` fields, read through `AppState::settings()` and written
+//! through `AppState::store_settings()` like every other setting.
 
 use crate::state::AppState;
 use crate::views::{CaptionView, TranslationView};
 use kiku_ai::{ApiSegmentTranscriber, ChatClient, TtsClient};
-use kiku_config::api::Feature;
+use kiku_config::api::{ApiProvider, Feature, VoiceProtocol};
+use kiku_config::UserSettings;
 use kiku_core::{id_n, TranscriptSegment, TranscriptStatus};
 use kiku_voice::livetranslate::{LiveTranslate, LiveTranslateConfig};
 use kiku_voice::pipeline::Pipeline;
 use kiku_voice::{Command, Session, SessionHandle, VoiceEngine, VoiceEvent, VoiceOptions, VoiceState, VoiceStatus};
-use serde::Deserialize;
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use tokio::sync::mpsc;
 
-/// Default live-translation model / voice (the Bailian preset; see docs/PushToTalk.md).
-const DEFAULT_LIVE_MODEL: &str = "qwen3.5-livetranslate-flash-realtime";
-const DEFAULT_LIVE_VOICE: &str = "Tina";
+/// Stable speaker id of interpreted lines. Like "S1", it is stored as is and the UI localizes it
+/// (「我（同传）」 / "Me (interpreted)" / 「自分（通訳）」, ui/src/speaker.ts).
+pub(crate) const VOICE_SPEAKER_ID: &str = "voice-me";
 
-// ----- settings shim -------------------------------------------------------------------------------
-
-/// The voice settings of the contract (`UserSettings`, PascalCase JSON, all defaulted).
-// TODO(integrate): switch to UserSettings fields (voice_*) once kiku-config has them, and delete
-// this shim together with `read_voice_settings` / `write_voice_flag`.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "PascalCase", default)]
-pub(crate) struct VoiceSettings {
-    pub voice_installed: bool,
-    pub voice_enabled: bool,
-    pub voice_hotkey: String,
-    pub voice_cancel_hotkey: String,
-    pub voice_source_language: String,
-    pub voice_target_language: String,
-    pub voice_microphone_device_id: String,
-    pub voice_output_device_id: String,
-    pub voice_monitor_device_id: String,
-    pub voice_monitor_volume: f32,
-    pub voice_passthrough: bool,
-    pub voice_write_to_captions: bool,
-    pub voice_pre_roll_ms: u32,
-    pub voice_min_hold_ms: u32,
-    pub voice_max_hold_seconds: u32,
-}
-
-impl Default for VoiceSettings {
-    fn default() -> Self {
-        Self {
-            voice_installed: false,
-            voice_enabled: false,
-            voice_hotkey: "Ctrl+Alt+Space".into(),
-            voice_cancel_hotkey: "Ctrl+Alt+Backspace".into(),
-            voice_source_language: "auto".into(),
-            voice_target_language: "en".into(),
-            voice_microphone_device_id: String::new(),
-            voice_output_device_id: String::new(),
-            voice_monitor_device_id: String::new(),
-            voice_monitor_volume: 0.6,
-            voice_passthrough: true,
-            voice_write_to_captions: true,
-            voice_pre_roll_ms: 300,
-            voice_min_hold_ms: 300,
-            voice_max_hold_seconds: 60,
-        }
-    }
-}
-
-// TODO(integrate): `state.settings()` fields instead of re-reading settings.json.
-fn read_voice_settings(state: &AppState) -> VoiceSettings {
-    std::fs::read_to_string(state.settings_store.path())
-        .ok()
-        .and_then(|t| serde_json::from_str::<VoiceSettings>(&t).ok())
-        .unwrap_or_default()
-}
-
-// TODO(integrate): `settings.voice_enabled = on; state.store_settings(settings)`.
-fn write_voice_flag(state: &AppState, key: &str, on: bool) -> Result<(), String> {
-    let path = state.settings_store.path();
-    let mut v: serde_json::Value = std::fs::read_to_string(path)
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_else(|| serde_json::to_value(state.settings()).unwrap_or_default());
-    if let Some(o) = v.as_object_mut() {
-        o.insert(key.into(), serde_json::Value::Bool(on));
-    }
-    let text = serde_json::to_string_pretty(&v).map_err(|e| e.to_string())?;
-    std::fs::write(path, text).map_err(|e| format!("保存设置失败：{e}"))
-}
+// ----- settings -------------------------------------------------------------------------------------
 
 /// The session options from the settings (devices resolved).
-pub(crate) fn options_from_settings(vs: &VoiceSettings, settings: &kiku_config::UserSettings, captions_running: bool) -> Result<VoiceOptions, String> {
+pub(crate) fn options_from_settings(settings: &UserSettings, captions_running: bool) -> Result<VoiceOptions, String> {
     let some = |s: &str| Some(s.trim().to_string()).filter(|s| !s.is_empty());
-    let (output_id, output_name) = match some(&vs.voice_output_device_id) {
+    let (output_id, output_name) = match some(&settings.voice_output_device_id) {
         Some(id) => {
-            let name = render_endpoints().into_iter().find(|(i, _)| *i == id).map(|(_, n)| n);
+            let name = kiku_audio::render_devices().ok().and_then(|ds| ds.into_iter().find(|d| d.id == id)).map(|d| d.name);
             match name {
                 Some(n) => (id, n),
                 None => return Err("所选的同传输出设备不可用（已拔出或被禁用）。".into()),
             }
         }
-        None => find_cable_input().ok_or("未找到 VB-CABLE 的「CABLE Input」。请先在环境设置中安装 VB-CABLE。")?,
+        None => kiku_audio::find_vb_cable_input()
+            .map(|d| (d.id, d.name))
+            .ok_or("未找到 VB-CABLE 的「CABLE Input」。请先在环境设置中安装 VB-CABLE。")?,
     };
     Ok(VoiceOptions {
-        source_language: vs.voice_source_language.clone(),
-        target_language: vs.voice_target_language.clone(),
-        microphone_device_id: some(&vs.voice_microphone_device_id).or_else(|| settings.microphone_device_id.clone().filter(|s| !s.trim().is_empty())),
+        source_language: settings.voice_source_language.clone(),
+        target_language: settings.voice_target_language.clone(),
+        microphone_device_id: some(&settings.voice_microphone_device_id)
+            .or_else(|| settings.microphone_device_id.clone().filter(|s| !s.trim().is_empty())),
         output_device_id: Some(output_id),
         output_device_name: Some(output_name),
-        monitor_device_id: some(&vs.voice_monitor_device_id),
-        monitor_volume: vs.voice_monitor_volume,
+        monitor_device_id: some(&settings.voice_monitor_device_id),
+        monitor_volume: settings.voice_monitor_volume,
         monitor_muted: captions_running,
-        passthrough: vs.voice_passthrough,
-        pre_roll_ms: vs.voice_pre_roll_ms,
-        min_hold_ms: vs.voice_min_hold_ms,
-        max_hold_seconds: vs.voice_max_hold_seconds,
+        passthrough: settings.voice_passthrough,
+        pre_roll_ms: settings.voice_pre_roll_ms,
+        min_hold_ms: settings.voice_min_hold_ms,
+        max_hold_seconds: settings.voice_max_hold_seconds,
         max_in_flight: 2,
     }
     .normalized())
 }
 
-// TODO(integrate): use kiku_audio::devices::render_devices() / find_vb_cable_input() (grok).
-fn render_endpoints() -> Vec<(String, String)> {
-    kiku_audio::render::active_render_endpoints()
-}
-
-// TODO(integrate): kiku_audio::devices::find_vb_cable_input().map(|d| (d.id, d.name)).
-fn find_cable_input() -> Option<(String, String)> {
-    render_endpoints().into_iter().find(|(_, name)| name.to_ascii_lowercase().contains("cable input"))
-}
-
 // ----- engine ---------------------------------------------------------------------------------------
 
-/// Which engine the speech-translation feature uses, from its provider.
+/// Which engine the speech-translation feature uses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum EngineChoice {
     Live { model: String, voice: String },
     Pipeline,
 }
 
-// TODO(integrate): resolve Feature::SpeechTranslation (provider, model, protocol
-// "qwen-livetranslate" | "pipeline", voice) instead of the translation provider + preset guess.
-fn engine_choice(settings: &kiku_config::UserSettings) -> Result<(EngineChoice, kiku_config::api::ApiProvider), String> {
-    let resolved = crate::state::resolve(settings, Feature::Translation).ok_or("未配置 API 服务商（设置 → API 设置）。")?;
-    let provider = resolved.provider;
-    let choice = if provider.preset == kiku_config::api::PRESET_BAILIAN {
-        EngineChoice::Live { model: DEFAULT_LIVE_MODEL.into(), voice: DEFAULT_LIVE_VOICE.into() }
-    } else {
-        EngineChoice::Pipeline
+/// Resolves `Feature::SpeechTranslation` (its provider, or the primary one when it names none;
+/// protocol, model and voice with the preset fallbacks of `resolve_feature`).
+fn engine_choice(settings: &UserSettings) -> Result<(EngineChoice, ApiProvider), String> {
+    let resolved = crate::state::resolve(settings, Feature::SpeechTranslation).ok_or("未配置 API 服务商（设置 → API 设置）。")?;
+    let choice = match resolved.voice_protocol {
+        VoiceProtocol::QwenLiveTranslate => {
+            if resolved.model.is_empty() {
+                return Err("语音同传的 Model 未配置（设置 → API 设置 → 语音同传）。".into());
+            }
+            EngineChoice::Live { model: resolved.model, voice: resolved.voice }
+        }
+        VoiceProtocol::Pipeline => EngineChoice::Pipeline,
     };
-    Ok((choice, provider))
+    Ok((choice, resolved.provider))
 }
 
-fn build_engine(state: &AppState, settings: &kiku_config::UserSettings, opts: &VoiceOptions) -> Result<Arc<dyn VoiceEngine>, String> {
+fn build_engine(state: &AppState, settings: &UserSettings, opts: &VoiceOptions) -> Result<Arc<dyn VoiceEngine>, String> {
     let (choice, provider) = engine_choice(settings)?;
     match choice {
         EngineChoice::Live { model, voice } => {
+            if !state.feature_status(settings, Feature::SpeechTranslation).key_ok {
+                return Err(format!("服务商「{}」未配置 API Key（设置 → API 设置）。", provider.display_name()));
+            }
             let base = state.secrets.read_provider_url(&provider.id).ok().flatten().unwrap_or_default();
             let url = kiku_ai::realtime_url(&base, provider.exact_chat_url, &model)?;
             let engine = LiveTranslate::new(LiveTranslateConfig {
@@ -167,8 +102,7 @@ fn build_engine(state: &AppState, settings: &kiku_config::UserSettings, opts: &V
                 voice,
                 source_language: opts.source_language.clone(),
                 target_language: opts.target_language.clone(),
-                // TODO(integrate): Feature::SpeechTranslation.
-                keys: state.feature_keys(Feature::Translation),
+                keys: state.feature_keys(Feature::SpeechTranslation),
             })
             .map_err(|e| e.to_string())?;
             Ok(Arc::new(engine))
@@ -219,7 +153,6 @@ pub struct VoiceRuntime {
 #[derive(Debug, Clone, Default)]
 struct CaptionTarget {
     enabled: bool,
-    ui_language: String,
 }
 
 impl VoiceRuntime {
@@ -265,7 +198,7 @@ pub(crate) fn parse_hotkey(s: &str) -> Result<Shortcut, String> {
 }
 
 /// Registers the press and cancel hotkeys; returns those that were registered.
-fn register_hotkeys(app: &AppHandle, vs: &VoiceSettings, tx: &mpsc::Sender<Command>) -> (Vec<Shortcut>, HotkeyState) {
+fn register_hotkeys(app: &AppHandle, vs: &UserSettings, tx: &mpsc::Sender<Command>) -> (Vec<Shortcut>, HotkeyState) {
     let mut registered = Vec::new();
     let mut errors = Vec::new();
     let gs = app.global_shortcut();
@@ -315,18 +248,17 @@ async fn start(app: &AppHandle) -> Result<VoiceStatus, String> {
     let mut active = rt.active.lock().await;
     stop_locked(app, &mut active).await;
     let state = app.state::<AppState>();
-    let vs = read_voice_settings(&state);
-    if !(vs.voice_installed && vs.voice_enabled) {
+    let settings = state.settings();
+    if !(settings.voice_installed && settings.voice_enabled) {
         publish(app, disabled_status(None));
         return Ok(rt.current());
     }
-    let settings = state.settings();
     let captions_running = state.machine.is_busy();
     let result = async {
-        let opts = options_from_settings(&vs, &settings, captions_running)?;
+        let opts = options_from_settings(&settings, captions_running)?;
         let engine = build_engine(&state, &settings, &opts)?;
         *rt.captions.lock().unwrap_or_else(|p| p.into_inner()) =
-            CaptionTarget { enabled: vs.voice_write_to_captions, ui_language: settings.ui_language.clone() };
+            CaptionTarget { enabled: settings.voice_write_to_captions };
         let events_app = app.clone();
         let sink: kiku_voice::EventSink = Arc::new(move |ev| on_event(&events_app, ev));
         // Opening devices blocks briefly (thread start-up handshakes).
@@ -346,7 +278,7 @@ async fn start(app: &AppHandle) -> Result<VoiceStatus, String> {
         }
     };
     let tx = session.sender();
-    let (shortcuts, hk) = register_hotkeys(app, &vs, &tx);
+    let (shortcuts, hk) = register_hotkeys(app, &settings, &tx);
     if hk.error.is_some() {
         tracing::warn!(registered = shortcuts.len(), "voice hotkey registration incomplete");
     }
@@ -392,8 +324,8 @@ pub fn shutdown(app: &AppHandle) {
 
 /// At launch: start when installed and enabled.
 pub async fn auto_start(app: &AppHandle) {
-    let vs = read_voice_settings(&app.state::<AppState>());
-    if vs.voice_installed && vs.voice_enabled {
+    let settings = app.state::<AppState>().settings();
+    if settings.voice_installed && settings.voice_enabled {
         if let Err(e) = start(app).await {
             tracing::warn!(error = %e, "voice auto-start failed");
         }
@@ -415,24 +347,15 @@ fn on_event(app: &AppHandle, ev: VoiceEvent) {
         VoiceEvent::Utterance(u) => {
             let target = app.state::<VoiceRuntime>().captions.lock().unwrap_or_else(|p| p.into_inner()).clone();
             if target.enabled {
-                write_caption(app, &u, &target.ui_language);
+                write_caption(app, &u);
             }
         }
     }
 }
 
-/// The speaker label of interpreted lines, in the UI language.
-pub(crate) fn speaker_label(ui_language: &str) -> &'static str {
-    match ui_language {
-        "en-US" => "Me (interpreted)",
-        "ja-JP" => "自分（通訳）",
-        _ => "我（同传）",
-    }
-}
-
 /// Appends an utterance to the running meeting as a final, already translated caption line
 /// (stored, shown in the overlay and transcript, exported). Nothing happens without a meeting.
-fn write_caption(app: &AppHandle, u: &kiku_voice::Utterance, ui_language: &str) {
+fn write_caption(app: &AppHandle, u: &kiku_voice::Utterance) {
     if u.source_text.trim().is_empty() && u.translated_text.trim().is_empty() {
         return;
     }
@@ -446,7 +369,7 @@ fn write_caption(app: &AppHandle, u: &kiku_voice::Utterance, ui_language: &str) 
     } else {
         (u.source_text.clone(), Some(u.translated_text.clone()).filter(|t| !t.trim().is_empty()))
     };
-    let speaker = Some(speaker_label(ui_language).to_string());
+    let speaker = Some(VOICE_SPEAKER_ID.to_string());
     let segment = TranscriptSegment {
         id: uuid::Uuid::new_v4(),
         session_id,
@@ -491,23 +414,32 @@ fn write_caption(app: &AppHandle, u: &kiku_voice::Utterance, ui_language: &str) 
 #[tauri::command]
 pub async fn voice_enable(app: AppHandle) -> Result<VoiceStatus, String> {
     let state = app.state::<AppState>();
-    if !read_voice_settings(&state).voice_installed {
+    let mut settings = state.settings();
+    if !settings.voice_installed {
         return Err("请先在「环境」页面安装按键同传。".into());
     }
-    write_voice_flag(&state, "VoiceEnabled", true)?;
+    if !settings.voice_enabled {
+        settings.voice_enabled = true;
+        state.store_settings(settings)?;
+    }
     start(&app).await
 }
 
 #[tauri::command]
 pub async fn voice_disable(app: AppHandle) -> Result<VoiceStatus, String> {
-    write_voice_flag(&app.state::<AppState>(), "VoiceEnabled", false)?;
+    let state = app.state::<AppState>();
+    let mut settings = state.settings();
+    if settings.voice_enabled {
+        settings.voice_enabled = false;
+        state.store_settings(settings)?;
+    }
     Ok(stop(&app).await)
 }
 
 /// Re-applies saved settings (the UI saves them first).
 #[tauri::command]
 pub async fn voice_reload(app: AppHandle) -> Result<VoiceStatus, String> {
-    let vs = read_voice_settings(&app.state::<AppState>());
+    let vs = app.state::<AppState>().settings();
     if vs.voice_installed && vs.voice_enabled { start(&app).await } else { Ok(stop(&app).await) }
 }
 
@@ -526,7 +458,7 @@ pub fn voice_status(rt: State<'_, VoiceRuntime>) -> VoiceStatus {
 #[tauri::command]
 pub async fn voice_test(app: AppHandle, text: Option<String>) -> Result<(), String> {
     let state = app.state::<AppState>();
-    let vs = read_voice_settings(&state);
+    let vs = state.settings();
     let text = text.filter(|t| !t.trim().is_empty()).unwrap_or_else(|| test_phrase(&vs.voice_target_language).to_string());
     let tts = TtsClient::new(state.tts.clone(), state.feature_keys(Feature::Tts));
     let audio = tts.synthesize(&text).await.map_err(|e| e.message)?;
@@ -559,17 +491,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn settings_shim_reads_contract_names_and_defaults() {
-        let vs: VoiceSettings = serde_json::from_str(r#"{"VoiceInstalled":true,"VoiceEnabled":true,"VoiceTargetLanguage":"ja","Other":1}"#).unwrap();
-        assert!(vs.voice_installed && vs.voice_enabled);
-        assert_eq!(vs.voice_target_language, "ja");
-        assert_eq!(vs.voice_hotkey, "Ctrl+Alt+Space");
-        assert_eq!(vs.voice_cancel_hotkey, "Ctrl+Alt+Backspace");
-        assert_eq!((vs.voice_pre_roll_ms, vs.voice_min_hold_ms, vs.voice_max_hold_seconds), (300, 300, 60));
-        assert!(vs.voice_passthrough && vs.voice_write_to_captions);
-    }
-
-    #[test]
     fn hotkeys_need_a_modifier() {
         assert!(parse_hotkey("Ctrl+Alt+Space").is_ok());
         assert!(parse_hotkey("ctrl+shift+F9").is_ok());
@@ -579,23 +500,37 @@ mod tests {
     }
 
     #[test]
-    fn speaker_labels_follow_the_ui_language() {
-        assert_eq!(speaker_label("zh-CN"), "我（同传）");
-        assert_eq!(speaker_label("en-US"), "Me (interpreted)");
-        assert_eq!(speaker_label("ja-JP"), "自分（通訳）");
+    fn interpreted_lines_use_the_stable_speaker_id() {
+        // ui/src/speaker.ts localizes exactly this id.
+        assert_eq!(VOICE_SPEAKER_ID, "voice-me");
     }
 
     #[test]
-    fn bailian_uses_live_translation_and_others_the_pipeline() {
+    fn engine_follows_the_speech_translation_feature() {
         use kiku_config::api::{ApiProvider, PRESET_BAILIAN, PRESET_OPENAI};
-        let mut s = kiku_config::UserSettings {
+        let mut s = UserSettings {
             api_providers: vec![ApiProvider { id: "b".into(), preset: PRESET_BAILIAN.into(), ..ApiProvider::default() }],
             primary_provider_id: "b".into(),
             ..Default::default()
         };
-        assert_eq!(engine_choice(&s).unwrap().0, EngineChoice::Live { model: DEFAULT_LIVE_MODEL.into(), voice: "Tina".into() });
-        s.api_providers[0].preset = PRESET_OPENAI.into();
+        // Empty feature: the primary (Bailian) provider's live-translate preset, but a model is needed.
+        assert!(engine_choice(&s).unwrap_err().contains("Model"));
+        s.api_features.speech_translation.model = "qwen3.8-livetranslate-flash-realtime".into();
+        let (choice, provider) = engine_choice(&s).unwrap();
+        assert_eq!(provider.id, "b");
+        assert_eq!(choice, EngineChoice::Live { model: "qwen3.8-livetranslate-flash-realtime".into(), voice: "Tina".into() });
+        s.api_features.speech_translation.voice = "Cherry".into();
+        assert!(matches!(engine_choice(&s).unwrap().0, EngineChoice::Live { voice, .. } if voice == "Cherry"));
+        s.api_features.speech_translation.protocol = "pipeline".into();
         assert_eq!(engine_choice(&s).unwrap().0, EngineChoice::Pipeline);
+
+        // A feature-specific provider wins over the primary one.
+        s.api_providers.push(ApiProvider { id: "o".into(), preset: PRESET_OPENAI.into(), ..ApiProvider::default() });
+        s.api_features.speech_translation = Default::default();
+        s.api_features.speech_translation.provider_id = "o".into();
+        let (choice, provider) = engine_choice(&s).unwrap();
+        assert_eq!((choice, provider.id.as_str()), (EngineChoice::Pipeline, "o"));
+
         s.api_providers.clear();
         assert!(engine_choice(&s).is_err());
     }

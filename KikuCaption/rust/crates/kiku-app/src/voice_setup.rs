@@ -156,7 +156,7 @@ fn extract_zip(zip_path: &Path, dest: &Path) -> Res<()> {
     let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("无法解压安装包：{e}"))?;
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i).map_err(|e| format!("无法解压安装包：{e}"))?;
-        let Some(rel) = entry.enclosed_name().map(PathBuf::from) else {
+        let Some(rel) = entry.enclosed_name() else {
             return Err("安装包包含不安全的路径，已中止。".into());
         };
         let out = dest.join(&rel);

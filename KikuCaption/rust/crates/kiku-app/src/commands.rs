@@ -86,7 +86,12 @@ pub(crate) fn save_settings(state: State<AppState>, settings: UserSettings) -> R
     state.store_settings(keep_api_settings(settings, &state.settings()))
 }
 
+/// A general save never changes the API profiles or the push-to-talk installed/enabled flags:
+/// those have their own commands (API settings; `voice_set_installed` / `voice_enable` /
+/// `voice_disable`), so a page holding an older copy cannot undo them.
 fn keep_api_settings(mut incoming: UserSettings, current: &UserSettings) -> UserSettings {
+    incoming.voice_installed = current.voice_installed;
+    incoming.voice_enabled = current.voice_enabled;
     incoming.api_providers = current.api_providers.clone();
     incoming.primary_provider_id = current.primary_provider_id.clone();
     incoming.api_features = current.api_features.clone();
@@ -635,8 +640,11 @@ mod tests {
             ..UserSettings::default()
         };
         current.api_features.translation.model = "m".into();
+        current.voice_installed = true;
+        current.voice_enabled = true;
         let stale = UserSettings {
             ui_language: "ja-JP".into(),
+            voice_target_language: "ja".into(),
             ..UserSettings::default()
         };
         let merged = keep_api_settings(stale, &current);
@@ -649,5 +657,7 @@ mod tests {
             ("p1", 1)
         );
         assert_eq!(merged.api_features.translation.model, "m");
+        assert!(merged.voice_installed && merged.voice_enabled, "voice flags are owned by the voice commands");
+        assert_eq!(merged.voice_target_language, "ja", "other voice settings come from the page");
     }
 }
