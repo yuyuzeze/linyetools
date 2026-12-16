@@ -34,6 +34,11 @@ tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter"] }
 tokio = { workspace = true, features = ["rt", "sync", "macros", "time", "fs"] }
 tokio-util.workspace = true
 uuid.workspace = true
+reqwest.workspace = true
+zip = { version = "2.4", default-features = false, features = ["deflate"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 tempfile.workspace = true

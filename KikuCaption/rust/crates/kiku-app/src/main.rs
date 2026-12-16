@@ -11,6 +11,8 @@ mod smoke;
 mod state;
 mod tray;
 mod views;
+mod voice;
+mod voice_setup;
 
 use state::AppState;
 use tauri::{Emitter, Manager, RunEvent, WindowEvent};
@@ -130,6 +132,10 @@ fn main() {
             commands::wav_capture_status,
             commands::wav_capture_stop,
             commands::recognize_wav,
+            voice_setup::voice_setup_status,
+            voice_setup::voice_install_vbcable,
+            voice_setup::voice_set_installed,
+            voice_setup::render_devices,
         ])
         .build(tauri::generate_context!())
         .expect("failed to build KikuCaption")
