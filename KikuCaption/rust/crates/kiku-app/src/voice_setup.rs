@@ -50,7 +50,7 @@ pub(crate) fn voice_setup_status(state: State<AppState>) -> VoiceSetupStatus {
 }
 
 /// `provider_message` is a stable code the UI translates (`no-provider`, `no-key`, `no-model`,
-/// `bad-config`, `pipeline-asr`, `pipeline-translation`, `pipeline-tts`).
+/// `bad-config`, `azure-component`, `pipeline-asr`, `pipeline-translation`, `pipeline-tts`).
 fn provider_report(state: &AppState, settings: &kiku_config::UserSettings) -> (bool, Option<String>) {
     let Some(resolved) = resolve_feature(
         &settings.api_providers,
@@ -74,7 +74,19 @@ fn provider_report(state: &AppState, settings: &kiku_config::UserSettings) -> (b
             }
             (true, None)
         }
-        VoiceProtocol::AzureSpeechTranslation => (false, Some("bad-config".into())),
+        VoiceProtocol::AzureSpeechTranslation => {
+            let status = state.feature_status(settings, Feature::SpeechTranslation);
+            if !status.config_ok {
+                return (false, Some("bad-config".into()));
+            }
+            if !kiku_voice::azure::runtime_present(&crate::voice::azure_runtime_dir(state)) {
+                return (false, Some("azure-component".into()));
+            }
+            if !status.key_ok {
+                return (false, Some("no-key".into()));
+            }
+            (true, None)
+        }
         VoiceProtocol::Pipeline => {
             for (feature, code) in [
                 (Feature::Asr, "pipeline-asr"),

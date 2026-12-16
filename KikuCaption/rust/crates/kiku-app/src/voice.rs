@@ -14,6 +14,7 @@ use kiku_ai::{ApiSegmentTranscriber, ChatClient, TtsClient};
 use kiku_config::api::{ApiProvider, Feature, VoiceProtocol};
 use kiku_config::UserSettings;
 use kiku_core::{id_n, TranscriptSegment, TranscriptStatus};
+use kiku_voice::azure::{AzureSpeechRuntime, AzureTranslate, AzureTranslateConfig};
 use kiku_voice::livetranslate::{LiveTranslate, LiveTranslateConfig};
 use kiku_voice::pipeline::Pipeline;
 use kiku_voice::{Command, Session, SessionHandle, VoiceEngine, VoiceEvent, VoiceOptions, VoiceState, VoiceStatus};
@@ -69,6 +70,8 @@ pub(crate) fn options_from_settings(settings: &UserSettings, captions_running: b
 pub(crate) enum EngineChoice {
     Live { model: String, voice: String },
     Pipeline,
+    /// Azure AI Speech native speech translation (Speech SDK); never falls back to the pipeline.
+    Azure { voice: String },
 }
 
 /// Resolves `Feature::SpeechTranslation` (its provider, or the primary one when it names none;
@@ -83,7 +86,7 @@ fn engine_choice(settings: &UserSettings) -> Result<(EngineChoice, ApiProvider),
             EngineChoice::Live { model: resolved.model, voice: resolved.voice }
         }
         VoiceProtocol::Pipeline => EngineChoice::Pipeline,
-        VoiceProtocol::AzureSpeechTranslation => return Err("Azure 语音同传在这个版本里还不可用。".into()),
+        VoiceProtocol::AzureSpeechTranslation => EngineChoice::Azure { voice: resolved.voice },
     };
     Ok((choice, resolved.provider))
 }
@@ -108,6 +111,30 @@ fn build_engine(state: &AppState, settings: &UserSettings, opts: &VoiceOptions) 
             .map_err(|e| e.to_string())?;
             Ok(Arc::new(engine))
         }
+        EngineChoice::Azure { voice } => {
+            let status = state.feature_status(settings, Feature::SpeechTranslation);
+            if !status.config_ok {
+                let live = crate::state::live_feature_settings(settings, &state.secrets, Feature::SpeechTranslation);
+                return Err(live.config_error.unwrap_or_else(|| "Azure 服务商的区域或终结点未配置（设置 → API 设置）。".into()));
+            }
+            if !status.key_ok {
+                return Err(format!("服务商「{}」未配置 API Key（设置 → API 设置）。", provider.display_name()));
+            }
+            let runtime = azure_runtime(state)?;
+            let base = state.secrets.read_provider_url(&provider.id).ok().flatten().unwrap_or_default();
+            let endpoint = kiku_ai::azure::azure_url(&provider.region, &base, kiku_ai::azure::AzureEndpoint::Translation)?;
+            Ok(Arc::new(AzureTranslate::new(
+                runtime,
+                AzureTranslateConfig {
+                    endpoint,
+                    keys: state.feature_keys(Feature::SpeechTranslation),
+                    source_language: opts.source_language.clone(),
+                    target_language: opts.target_language.clone(),
+                    voice,
+                    proxy: provider.proxy.clone(),
+                },
+            )))
+        }
         EngineChoice::Pipeline => {
             for (feature, name) in [(Feature::Asr, "语音识别"), (Feature::Translation, "翻译"), (Feature::Tts, "语音合成")] {
                 if !state.feature_status(settings, feature).ready() {
@@ -124,6 +151,24 @@ fn build_engine(state: &AppState, settings: &UserSettings, opts: &VoiceOptions) 
             }))
         }
     }
+}
+
+/// The bundled Azure Speech SDK (`<exe dir>/tools/azure-speech`), loaded on first use and kept
+/// loaded. Failures are not cached, so installing the Visual C++ runtime and trying again works.
+pub(crate) fn azure_runtime(state: &AppState) -> Result<Arc<AzureSpeechRuntime>, String> {
+    static LOADED: Mutex<Option<Arc<AzureSpeechRuntime>>> = Mutex::new(None);
+    let mut slot = LOADED.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(rt) = slot.as_ref() {
+        return Ok(rt.clone());
+    }
+    let rt = AzureSpeechRuntime::load(&azure_runtime_dir(state))?;
+    tracing::info!(path = %rt.path().display(), "azure speech sdk loaded");
+    *slot = Some(rt.clone());
+    Ok(rt)
+}
+
+pub(crate) fn azure_runtime_dir(state: &AppState) -> std::path::PathBuf {
+    kiku_voice::azure::runtime_dir(&state.base)
 }
 
 // ----- runtime --------------------------------------------------------------------------------------
@@ -531,6 +576,20 @@ mod tests {
         s.api_features.speech_translation.provider_id = "o".into();
         let (choice, provider) = engine_choice(&s).unwrap();
         assert_eq!((choice, provider.id.as_str()), (EngineChoice::Pipeline, "o"));
+
+        // Azure: the native engine with the feature's voice (empty = per-target default).
+        s.api_providers.push(ApiProvider {
+            id: "az".into(),
+            preset: kiku_config::api::PRESET_AZURE.into(),
+            region: "japaneast".into(),
+            ..ApiProvider::default()
+        });
+        s.api_features.speech_translation = Default::default();
+        s.api_features.speech_translation.provider_id = "az".into();
+        let (choice, provider) = engine_choice(&s).unwrap();
+        assert_eq!((choice, provider.id.as_str()), (EngineChoice::Azure { voice: String::new() }, "az"));
+        s.api_features.speech_translation.voice = "ja-JP-KeitaNeural".into();
+        assert_eq!(engine_choice(&s).unwrap().0, EngineChoice::Azure { voice: "ja-JP-KeitaNeural".into() });
 
         s.api_providers.clear();
         assert!(engine_choice(&s).is_err());

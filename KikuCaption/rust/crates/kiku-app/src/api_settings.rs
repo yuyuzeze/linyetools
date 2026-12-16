@@ -389,6 +389,8 @@ async fn run_basic_feature(state: &AppState, feature: Feature) -> Res<FeatureTes
 
 /// Live translate: config, key, then the same reachability probe as the provider test.
 /// Pipeline: the existing ASR, translation and TTS tests, in that order.
+/// Azure: a sentence synthesized with the provider's Azure TTS goes through the Speech SDK engine
+/// (the real push-to-talk path); the result carries the translated speech.
 async fn test_speech_translation(state: &AppState) -> Res<FeatureTestResult> {
     use kiku_config::api::VoiceProtocol;
     let s = state.settings();
@@ -404,7 +406,7 @@ async fn test_speech_translation(state: &AppState) -> Res<FeatureTestResult> {
             let status = probe_provider(state, &resolved.provider.id).await?;
             Ok(text_result(format!("{} · {status}", resolved.model)))
         }
-        VoiceProtocol::AzureSpeechTranslation => Err("InvalidConfig".into()),
+        VoiceProtocol::AzureSpeechTranslation => test_azure_speech_translation(state, &s, &resolved).await,
         VoiceProtocol::Pipeline => {
             let asr = run_basic_feature(state, Feature::Asr).await.map_err(|e| format!("{e}:asr"))?;
             let translation = run_basic_feature(state, Feature::Translation).await.map_err(|e| format!("{e}:translation"))?;
@@ -418,10 +420,143 @@ async fn test_speech_translation(state: &AppState) -> Res<FeatureTestResult> {
     }
 }
 
+/// The language and sentence the Azure test speaks: the push-to-talk source language when it is
+/// one of the app's languages, otherwise Japanese (English when the target is Japanese).
+fn azure_test_phrase(source: &str, target: &str) -> (&'static str, &'static str) {
+    let target = kiku_core::language_tag(target);
+    let source = match kiku_core::language_tag(source).as_str() {
+        "ja" => "ja",
+        "en" => "en",
+        "zh" => "zh",
+        _ if target == "ja" => "en",
+        _ => "ja",
+    };
+    let source = if source == target { if source == "en" { "ja" } else { "en" } } else { source };
+    let phrase = match source {
+        "ja" => "こんにちは。今日の会議を始めましょう。",
+        "en" => "Hello. Let's start today's meeting.",
+        _ => "你好。我们开始今天的会议吧。",
+    };
+    (source, phrase)
+}
+
+/// A voice error as the test result code the UI translates.
+fn voice_error_code(e: kiku_voice::VoiceError) -> String {
+    use kiku_voice::VoiceError as E;
+    match e {
+        E::Auth(_) => "Auth".into(),
+        E::RateLimited => "RateLimited".into(),
+        E::Network(_) => "Network".into(),
+        E::Timeout => "Timeout".into(),
+        E::Unavailable(_) => "ServiceUnavailable".into(),
+        E::Config(m) | E::Unsupported(m) => format!("InvalidConfig: {m}"),
+        E::NoSpeech => "InvalidResponse".into(),
+        other => format!("Failed: {}", other.code()),
+    }
+}
+
+async fn test_azure_speech_translation(
+    state: &AppState,
+    s: &kiku_config::UserSettings,
+    resolved: &kiku_config::api::ResolvedFeature,
+) -> Res<FeatureTestResult> {
+    use kiku_voice::azure::{AzureTranslate, AzureTranslateConfig, RUNTIME_LOAD_FAILED, RUNTIME_MISSING};
+    use kiku_voice::{AudioIn, EngineEvent, VoiceEngine};
+    let provider = &resolved.provider;
+    let base = state.secrets.read_provider_url(&provider.id).ok().flatten().unwrap_or_default();
+    let live = kiku_ai::settings_for(resolved, &base);
+    if let Some(e) = &live.config_error {
+        return Err(format!("InvalidConfig: {e}"));
+    }
+    if provider.auth_mode != "None" && !state.secrets.has_provider_key(&provider.id) {
+        return Err("Auth".into());
+    }
+    let runtime = crate::voice::azure_runtime(state).map_err(|e| match e.as_str() {
+        RUNTIME_MISSING => "AzureComponent".to_string(),
+        RUNTIME_LOAD_FAILED => "AzureRuntime".to_string(),
+        _ => format!("AzureRuntime: {e}"),
+    })?;
+    let keys = state.feature_keys(Feature::SpeechTranslation);
+    let target = s.voice_target_language.clone();
+    let (source, phrase) = azure_test_phrase(&s.voice_source_language, &target);
+
+    // 1. The sentence, spoken by Azure TTS on the same resource.
+    let tts_settings = kiku_ai::ApiSettings {
+        endpoint: kiku_ai::azure::azure_url(&provider.region, &base, kiku_ai::azure::AzureEndpoint::Tts).map_err(|e| format!("InvalidConfig: {e}"))?,
+        model: String::new(),
+        tts_protocol: kiku_config::api::TtsProtocol::AzureTts,
+        voice: kiku_ai::azure::default_voice(source).to_string(),
+        config_error: None,
+        ..live.clone()
+    };
+    let tts = TtsClient::new(std::sync::Arc::new(std::sync::RwLock::new(tts_settings)), keys.clone());
+    let spoken = tts.synthesize(phrase).await.map_err(|e| format!("{}:tts", e.code.as_str()))?;
+    let (pcm, rate) = kiku_voice::wav::decode_wav(&spoken.bytes).map_err(voice_error_code)?;
+    let pcm = kiku_voice::wav::resample_linear(&pcm, rate, kiku_voice::MIC_RATE);
+
+    // 2. Through the push-to-talk engine.
+    let endpoint = kiku_ai::azure::azure_url(&provider.region, &base, kiku_ai::azure::AzureEndpoint::Translation).map_err(|e| format!("InvalidConfig: {e}"))?;
+    let engine = AzureTranslate::new(
+        runtime,
+        AzureTranslateConfig {
+            endpoint,
+            keys,
+            source_language: source.to_string(),
+            target_language: target,
+            voice: resolved.voice.clone(),
+            proxy: provider.proxy.clone(),
+        },
+    );
+    let (audio_tx, audio_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (out_tx, mut out_rx) = tokio::sync::mpsc::unbounded_channel();
+    for chunk in pcm.chunks(kiku_voice::MIC_RATE as usize / 10) {
+        let _ = audio_tx.send(AudioIn::Pcm(chunk.to_vec()));
+    }
+    let _ = audio_tx.send(AudioIn::End);
+    let started = std::time::Instant::now();
+    let outcome = engine.run(audio_rx, out_tx).await.map_err(voice_error_code)?;
+    let elapsed = started.elapsed();
+    let mut speech = Vec::new();
+    while let Ok(ev) = out_rx.try_recv() {
+        if let EngineEvent::Audio(a) = ev {
+            speech.extend_from_slice(&a);
+        }
+    }
+    let message = format!("{} → {} · {} ms", outcome.source_text.trim(), outcome.translated_text.trim(), elapsed.as_millis());
+    if speech.is_empty() {
+        return Ok(text_result(message));
+    }
+    Ok(FeatureTestResult {
+        message,
+        audio: Some(base64::engine::general_purpose::STANDARD.encode(kiku_voice::wav::encode_wav(&speech, kiku_voice::OUTPUT_RATE))),
+        mime: Some("audio/wav".into()),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use kiku_config::api::{FeatureSettings, PRESET_BAILIAN, PRESET_OPENAI};
+
+    #[test]
+    fn the_azure_test_speaks_a_language_other_than_the_target() {
+        assert_eq!(azure_test_phrase("ja", "en").0, "ja");
+        assert_eq!(azure_test_phrase("zh", "ja").0, "zh");
+        assert_eq!(azure_test_phrase("auto", "en").0, "ja");
+        assert_eq!(azure_test_phrase("auto", "ja").0, "en");
+        assert_eq!(azure_test_phrase("en", "en").0, "ja");
+        assert_eq!(azure_test_phrase("ja", "ja").0, "en");
+        assert!(azure_test_phrase("en", "zh").1.starts_with("Hello"));
+    }
+
+    #[test]
+    fn voice_errors_become_test_codes() {
+        use kiku_voice::VoiceError as E;
+        assert_eq!(voice_error_code(E::Auth(401)), "Auth");
+        assert_eq!(voice_error_code(E::Unavailable("x".into())), "ServiceUnavailable");
+        assert_eq!(voice_error_code(E::Config("bad".into())), "InvalidConfig: bad");
+        assert_eq!(voice_error_code(E::NoSpeech), "InvalidResponse");
+    }
 
     #[test]
     fn base_urls_must_be_https() {

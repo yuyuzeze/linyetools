@@ -2,17 +2,21 @@
 //!
 //! Hold a hotkey, speak, release: the microphone audio (with a short pre-roll) goes to a cloud
 //! engine that returns translated speech, which plays into a virtual microphone (VB-CABLE
-//! "CABLE Input") so a meeting app picks it up from "CABLE Output". Two engines:
+//! "CABLE Input") so a meeting app picks it up from "CABLE Output". Three engines:
 //!
 //! * [`livetranslate::LiveTranslate`]: DashScope `qwen3.5-livetranslate-flash-realtime` (manual
 //!   commit) or `qwen3.8-livetranslate-flash-realtime` (`session.finish`) over WebSocket.
 //! * [`pipeline::Pipeline`]: speech recognition → chat translation → TTS with the existing
 //!   kiku-ai clients, for providers without a live-translation model.
+//! * [`azure::AzureTranslate`]: Azure AI Speech native speech translation through the Speech
+//!   SDK's C API (bundled `tools/azure-speech`, loaded at run time). Azure has no pipeline
+//!   fallback: without the SDK the feature reports the component as missing.
 //!
 //! When the key is not held, optional passthrough sends the real microphone to the same output
 //! ([`passthrough`]). This crate knows nothing about the app's settings file: the app maps its
 //! settings into [`VoiceOptions`].
 
+pub mod azure;
 pub mod engine;
 pub mod livetranslate;
 pub mod passthrough;

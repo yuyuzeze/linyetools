@@ -23,6 +23,7 @@ rand.workspace = true
 tokio-tungstenite.workspace = true
 futures-util.workspace = true
 hound = "3"
+libloading = "0.8"
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util", "net"] }

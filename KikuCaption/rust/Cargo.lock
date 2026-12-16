@@ -2189,6 +2189,7 @@ dependencies = [
  "kiku-audio",
  "kiku-core",
  "kiku-speech",
+ "libloading 0.8.9",
  "rand 0.9.5",
  "serde",
  "serde_json",

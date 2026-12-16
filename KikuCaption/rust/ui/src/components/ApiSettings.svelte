@@ -245,6 +245,8 @@
       InvalidConfig: "Api.Test.InvalidConfig",
       BadRequest: "Api.Test.BadRequest",
       InvalidResponse: "Api.Test.BadResponse",
+      AzureComponent: "Api.Test.AzureComponent",
+      AzureRuntime: "Api.Test.AzureRuntime",
     };
     const head = code.split(":")[0].trim();
     const detail = code.includes(":") ? code.slice(code.indexOf(":") + 1).trim() : "";
