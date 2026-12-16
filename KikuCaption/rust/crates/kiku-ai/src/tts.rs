@@ -69,8 +69,24 @@ pub fn parse_dashscope_reply(body: &[u8]) -> Result<DashScopeAudio, ApiError> {
         .get("url")
         .and_then(|u| u.as_str())
         .filter(|u| !u.is_empty())
-        .map(|u| DashScopeAudio::Url(u.to_string()))
+        .map(|u| DashScopeAudio::Url(secure_result_url(u)))
         .ok_or_else(|| invalid("响应中没有音频。"))
+}
+
+/// DashScope hands out its OSS result links as `http://…aliyuncs.com/…`. The same signed link
+/// works over HTTPS (the signature does not cover the scheme), so Alibaba Cloud hosts are
+/// upgraded; any other plain-HTTP link is left as is and refused by the download.
+fn secure_result_url(url: &str) -> String {
+    match reqwest::Url::parse(url) {
+        Ok(mut u)
+            if u.scheme() == "http"
+                && u.host_str().is_some_and(|h| h == "aliyuncs.com" || h.ends_with(".aliyuncs.com")) =>
+        {
+            let _ = u.set_scheme("https");
+            u.to_string()
+        }
+        _ => url.to_string(),
+    }
 }
 
 /// A best guess of the audio type from the bytes, then the header.
@@ -200,6 +216,13 @@ mod tests {
     fn dashscope_replies() {
         let url = br#"{"output":{"finish_reason":"stop","audio":{"url":"https://oss.example/a.wav?Expires=1","data":"","id":"x","expires_at":1}},"request_id":"r"}"#;
         assert_eq!(parse_dashscope_reply(url).unwrap(), DashScopeAudio::Url("https://oss.example/a.wav?Expires=1".into()));
+        let http = br#"{"output":{"audio":{"url":"http://dashscope-result-bj.oss-cn-beijing.aliyuncs.com/a.wav?Expires=1&Signature=x%2B","data":""}}}"#;
+        assert!(matches!(
+            parse_dashscope_reply(http).unwrap(),
+            DashScopeAudio::Url(u) if u == "https://dashscope-result-bj.oss-cn-beijing.aliyuncs.com/a.wav?Expires=1&Signature=x%2B"
+        ));
+        let other = br#"{"output":{"audio":{"url":"http://evil-aliyuncs.com.example/a.wav","data":""}}}"#;
+        assert!(matches!(parse_dashscope_reply(other).unwrap(), DashScopeAudio::Url(u) if u.starts_with("http://")));
         let data = br#"{"output":{"audio":{"url":"","data":"UklGRg=="}}}"#;
         assert_eq!(parse_dashscope_reply(data).unwrap(), DashScopeAudio::Data(b"RIFF".to_vec()));
         assert!(parse_dashscope_reply(br#"{"output":{"audio":{}}}"#).is_err());
