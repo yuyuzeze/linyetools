@@ -1,0 +1,14 @@
+{"event_id": "event_1", "type": "session.created", "session": {"id": "sess_1", "object": "realtime.session", "model": "qwen3.5-livetranslate-flash-realtime", "modalities": ["text", "audio"], "voice": "Tina", "input_audio_format": "pcm16", "output_audio_format": "pcm16", "turn_detection": {"type": "server_vad", "threshold": 0.2, "silence_duration_ms": 1000}}}
+{"event_id": "event_2", "type": "session.updated", "session": {"id": "sess_1", "object": "realtime.session", "model": "qwen3.5-livetranslate-flash-realtime", "modalities": ["text", "audio"], "voice": "Tina", "turn_detection": null, "translation": {"language": "en"}}}
+{"event_id": "event_3", "type": "input_audio_buffer.committed", "previous_item_id": null, "item_id": "item_src"}
+{"event_id": "event_4", "type": "conversation.item.created", "previous_item_id": null, "item": {"id": "item_src", "type": "message", "object": "realtime.item", "status": "in_progress", "role": "user", "content": []}}
+{"event_id": "event_5", "type": "conversation.item.input_audio_transcription.text", "item_id": "item_src", "content_index": 0, "text": "今天的会议", "stash": "改到", "language": "zh", "emotion": "neutral"}
+{"event_id": "event_6", "type": "response.created", "response": {"id": "resp_1", "object": "realtime.response", "status": "in_progress", "modalities": ["text", "audio"], "voice": "Tina", "output_audio_format": "pcm16", "output": []}}
+{"event_id": "event_7", "type": "response.audio_transcript.text", "response_id": "resp_1", "item_id": "item_tr", "output_index": 0, "content_index": 0, "text": "Today's meeting", "stash": " has been"}
+{"event_id": "event_8", "type": "response.audio.delta", "response_id": "resp_1", "item_id": "item_tr", "output_index": 0, "content_index": 0, "delta": "UklGRiwAAABXQVZFZm10IBAAAAABAAEAwF0AAIC7AAACABAAZGF0YQgAAAABAAIAAwAEAA=="}
+{"event_id": "event_9", "type": "response.audio.delta", "response_id": "resp_1", "item_id": "item_tr", "output_index": 0, "content_index": 0, "delta": "BQAGAA=="}
+{"event_id": "event_10", "type": "conversation.item.input_audio_transcription.completed", "item_id": "item_src", "content_index": 0, "transcript": "今天的会议改到下午三点。", "language": "zh", "emotion": "neutral"}
+{"event_id": "event_11", "type": "response.audio_transcript.done", "response_id": "resp_1", "item_id": "item_tr", "output_index": 0, "content_index": 0, "transcript": "Today's meeting has been moved to 3 PM."}
+{"event_id": "event_12", "type": "response.audio.done", "response_id": "resp_1", "item_id": "item_tr", "output_index": 0, "content_index": 0}
+{"event_id": "event_13", "type": "response.done", "response": {"id": "resp_1", "object": "realtime.response", "status": "completed", "usage": {"total_tokens": 120, "input_tokens": 40, "output_tokens": 80}}}
+{"event_id": "event_14", "type": "session.finished"}

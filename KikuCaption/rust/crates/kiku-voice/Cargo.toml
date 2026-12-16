@@ -1,0 +1,28 @@
+[package]
+name = "kiku-voice"
+description = "Push-to-talk speech translation: hold a hotkey, speak, and the translated speech plays into a virtual microphone (VB-CABLE)."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+kiku-ai = { path = "../kiku-ai" }
+kiku-audio = { path = "../kiku-audio" }
+kiku-core = { path = "../kiku-core" }
+kiku-speech = { path = "../kiku-speech" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "time", "macros"] }
+tokio-util.workspace = true
+async-trait.workspace = true
+base64.workspace = true
+rand.workspace = true
+tokio-tungstenite.workspace = true
+futures-util.workspace = true
+hound = "3"
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util", "net"] }
