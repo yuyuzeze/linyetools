@@ -254,8 +254,9 @@ async fn a_dropped_connection_replays_the_unfinished_audio() {
     assert!(!r.events.iter().any(|e| matches!(e, CaptionEvent::SegmentFailed { .. })));
     let log = lock(&fake.script).log.clone();
     assert_eq!(log.len(), 2);
-    // The new connection starts with the audio after the emitted sentence (value 5 = う).
-    assert!(matches!(log[1][0], Seen::Audio(5, _)), "{:?}", log[1]);
+    // The whole unfinished item is sent again; its emitted sentence is not repeated.
+    assert!(matches!(log[1][0], Seen::Audio(1, _)), "{:?}", log[1]);
+    assert_eq!(t.iter().filter(|s| s.as_str() == "あいいあ。").count(), 1);
 }
 
 #[tokio::test(start_paused = true)]

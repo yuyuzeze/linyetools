@@ -127,7 +127,7 @@ impl Default for StreamOptions {
             commit_min_item: Duration::from_secs(6),
             max_item: Duration::from_secs(45),
             cut: CutLimits::default(),
-            replay_limit: Duration::from_secs(20),
+            replay_limit: Duration::from_secs(30),
             rotate_after: Duration::from_secs(25 * 60),
             rotate_force: Duration::from_secs(28 * 60),
             drain_timeout: Duration::from_secs(8),
@@ -217,6 +217,7 @@ impl StreamingApiPipeline {
             retry_at: None,
             permanent_error: false,
             last_final_end: 0,
+            carry: None,
         };
         let task = tokio::spawn(worker.run(audio, cancel.clone()));
         Ok(StreamCaptionSession { cancel, task, shared })
@@ -421,21 +422,16 @@ impl Conn {
         }
     }
 
-    /// The input audio sent from input sample `from` on, as runs `(orig, len)`.
-    fn sent_since(&self, from: u64) -> Vec<(u64, u64)> {
+    /// The input audio sent within input samples `[from, to)`, as runs `(orig, len)`.
+    fn sent_between(&self, from: u64, to: u64) -> Vec<(u64, u64)> {
         self.runs
             .iter()
-            .filter(|r| r.orig + r.len > from)
+            .filter(|r| r.orig + r.len > from && r.orig < to)
             .map(|r| {
                 let s = r.orig.max(from);
-                (s, r.orig + r.len - s)
+                (s, (r.orig + r.len).min(to) - s)
             })
             .collect()
-    }
-
-    /// Input sample after which nothing has been emitted (start of the replay).
-    fn unfinished_from(&self) -> Option<u64> {
-        self.items.front().map(|i| i.emitted_end.max(i.orig_start))
     }
 }
 
@@ -479,6 +475,9 @@ struct StreamWorker {
     retry_at: Option<Instant>,
     permanent_error: bool,
     last_final_end: u64,
+    /// Emitted text and its end of an item replayed after a lost connection: the first item of
+    /// the next connection continues after it.
+    carry: Option<(String, u64)>,
 }
 
 impl StreamWorker {
@@ -566,6 +565,12 @@ impl StreamWorker {
                         }
                         Outgoing::Commit => conn.commit(),
                     };
+                }
+                if let Some((emitted, end)) = self.carry.take()
+                    && let Some(item) = conn.items.front_mut()
+                {
+                    item.emitted = emitted;
+                    item.emitted_end = end.max(item.orig_start);
                 }
                 self.active = Slot::Ready(conn);
                 if !ok {
@@ -788,49 +793,51 @@ impl StreamWorker {
         Some(it.fold(first, |(s, _), (_, e)| (s, e)))
     }
 
-    /// The active connection failed. Its emitted captions stand; the audio after them is queued
-    /// again for a new connection (at most `replay_limit`; older audio is reported as lost).
+    /// The active connection failed. Its emitted captions stand. The unfinished items are sent
+    /// again to a new connection: from the start of the oldest one when it fits in
+    /// `replay_limit` (its emitted text is carried over, so the new transcript continues after
+    /// it), else from the end of the last caption (at most `replay_limit`; older audio is
+    /// reported as lost).
     async fn connection_lost(&mut self, e: SpeechError, replay: bool) {
         let Slot::Ready(conn) = std::mem::replace(&mut self.active, Slot::Idle) else { return };
         let permanent = is_permanent_stream_error(&e.code);
         tracing::warn!(code = %e.code, permanent, "streaming recognition connection lost");
         let mut queued = VecDeque::new();
-        if let Some(from) = conn.unfinished_from() {
-            let runs = conn.sent_since(from);
-            let total: u64 = runs.iter().map(|(_, n)| n).sum();
-            let limit = samples(self.opts.replay_limit);
-            let mut skip = total.saturating_sub(limit);
-            if !replay || permanent {
-                skip = total;
-            }
-            if skip > 0
-                && let Some(&(s, _)) = runs.first()
-            {
-                // Map the skipped amount to an input range for the report.
-                let mut left = skip;
-                let mut end = s;
-                for &(o, n) in &runs {
+        let limit = samples(self.opts.replay_limit);
+        if let Some(front) = conn.items.front() {
+            let whole: u64 = conn.sent_between(front.orig_start, u64::MAX).iter().map(|(_, n)| n).sum();
+            let from = if whole <= limit {
+                self.carry = Some((front.emitted.clone(), front.emitted_end));
+                front.orig_start
+            } else {
+                front.emitted_end.max(front.orig_start)
+            };
+            let after: u64 = conn.sent_between(from, u64::MAX).iter().map(|(_, n)| n).sum();
+            let skip = if !replay || permanent { after } else { after.saturating_sub(limit) };
+            // The first `skip` samples (in sending order) are given up.
+            let mut left = skip;
+            let mut lost: Option<(u64, u64)> = None;
+            for item in &conn.items {
+                let mut any = false;
+                for (o, n) in conn.sent_between(item.orig_start.max(from), item.orig_end) {
                     let take = left.min(n);
-                    end = o + take;
                     left -= take;
-                    if left == 0 {
-                        break;
+                    if take > 0 {
+                        lost = Some((lost.map_or(o, |(s, _)| s), o + take));
+                    }
+                    if take < n {
+                        let (orig, pcm) = self.ring.range(o + take, o + n);
+                        queued.push_back(Outgoing::Audio { orig, pcm });
+                        any = true;
                     }
                 }
-                self.lost(s, end, &e.code, &e.message);
-            }
-            let mut left = skip;
-            for (o, n) in runs {
-                let take = left.min(n);
-                left -= take;
-                if take < n {
-                    let (orig, pcm) = self.ring.range(o + take, o + n);
-                    queued.push_back(Outgoing::Audio { orig, pcm });
+                if item.committed && any {
+                    queued.push_back(Outgoing::Commit);
                 }
             }
-            // Committed items keep their boundaries; the open one stays open.
-            if conn.items.back().is_some_and(|i| i.committed) && !queued.is_empty() {
-                queued.push_back(Outgoing::Commit);
+            if let Some((a, b)) = lost {
+                self.carry = None;
+                self.lost(a, b, &e.code, &e.message);
             }
         }
         for o in self.outbox.drain(..) {
@@ -841,6 +848,7 @@ impl StreamWorker {
         if permanent {
             self.permanent_error = true;
             self.outbox.clear();
+            self.carry = None;
             self.retry_at = Some(Instant::now() + Duration::from_secs(30));
             return;
         }
