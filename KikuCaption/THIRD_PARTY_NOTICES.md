@@ -26,6 +26,7 @@ KikuCaption 使用以下第三方组件。各组件版权归其作者所有，�
 | tokio-tungstenite（实时同传 WebSocket，`native-tls`） | 0.30.0 | MIT |
 | tungstenite（tokio-tungstenite 的协议实现） | 0.30.0 | MIT OR Apache-2.0 |
 | futures-util（WebSocket 读写分离） | 0.3.34 | MIT OR Apache-2.0 |
+| libloading（运行时加载 sherpa-onnx 与 Azure 语音 SDK 的 DLL） | 0.8.9 | ISC |
 
 按键同传新增依赖的版本取自 `rust/Cargo.lock`，许可证取自各版本 `Cargo.toml` 的 `license` 字段（2026-12-16 核对）。
 
@@ -41,6 +42,19 @@ VB-CABLE（VB-Audio Virtual Cable）是 VB-Audio 的捐赠软件（donationware�
 | ONNX Runtime（`onnxruntime.dll`，随上述 sherpa-onnx 构建发布） | 随 sherpa-onnx 2.0.4 | MIT |
 
 来源与校验见 `scripts/fetch-sherpa-onnx.sh`。sherpa-onnx v2.0.4 的 `LICENSE` 为 Apache-2.0；ONNX Runtime 仓库许可证为 MIT。Windows 这一构建使用静态 CRT，不附带 Visual C++ 运行库。主程序仍可能带上 MSYS2 UCRT64 的 `libstdc++-6.dll`、`libgcc_s_seh-1.dll`（GPL v3 + GCC Runtime Library Exception）和 `libwinpthread-1.dll`（MIT / BSD-3-Clause），视 Tauri 构建而定。
+
+## Azure 语音 SDK 运行库（`tools/azure-speech`，随包发布，运行时加载，不静态链接）
+
+| 组件 | 版本 | 许可证 |
+|---|---|---|
+| Azure AI Speech SDK 原生库 `Microsoft.CognitiveServices.Speech.core.dll`（NuGet 包 `Microsoft.CognitiveServices.Speech` 的 `runtimes/win-x64/native`，未修改） | 1.53.1 | Microsoft Software License Terms（Microsoft Cognitive Services Speech SDK），专有许可，允许按 REDIST 清单再分发 |
+
+- 来源与校验：<https://www.nuget.org/packages/Microsoft.CognitiveServices.Speech/1.53.1>，`scripts/fetch-azure-speech.sh` 固定了包与 DLL 的 SHA-256。只带 core DLL：音频以 PCM 推流，不需要麦克风、编解码和关键词识别扩展。
+- 许可证全文：[`licenses/Microsoft-CognitiveServices-Speech-LICENSE.txt`](licenses/Microsoft-CognitiveServices-Speech-LICENSE.txt)；可再分发清单：[`licenses/Microsoft-CognitiveServices-Speech-REDIST.txt`](licenses/Microsoft-CognitiveServices-Speech-REDIST.txt)，其中列有 `Microsoft.CognitiveServices.Speech.core.dll`。发布包的 `tools/azure-speech/` 也附带这两份文件（2026-12-16 核对）。
+- 许可证第 2 节允许把 REDIST 清单里的目标代码随应用分发，条件是：(i) 应用为其增加重要的主要功能（这里是按键同传）；(ii) 要求分发者与最终用户同意至少同等保护该代码与 Microsoft 的条款；(iii) 就应用的分发与使用使 Microsoft 免责（仅基于未修改的可分发代码的索赔除外）。不得以暗示来自 Microsoft 或获其认可的方式使用 Microsoft 商标。**对外分发 KikuCaption 时，分发者须自行满足 (ii)、(iii)**：最终用户对该 DLL 的使用受上述 Microsoft 许可条款约束。
+- 许可证第 5 节：SDK 可能收集使用数据并发送给 Microsoft（见 <https://aka.ms/privacy>）。语音内容只在使用 Azure 语音同传时发往用户自己配置的 Azure 资源。
+- 该 DLL 由 MSVC 构建，依赖 Microsoft Visual C++ 2015–2022 x64 运行库（`VCRUNTIME140.dll`、`MSVCP140.dll`）。本程序不附带该运行库，缺少时会提示从 <https://aka.ms/vs/17/release/vc_redist.x64.exe> 安装。
+- 该 DLL 只由 `KikuCaption.exe` 在运行时加载，与 GPL 的 FFmpeg 没有链接关系（FFmpeg 是独立进程），不会因此受 GPL 约束；见文末「FFmpeg 与分发义务」。
 
 ## 录屏用 FFmpeg（独立可执行文件）
 

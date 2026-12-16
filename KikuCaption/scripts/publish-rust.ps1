@@ -95,6 +95,27 @@ if ($sherpaReady) {
   Write-Warning "tools/sherpa-onnx is incomplete — run scripts/fetch-sherpa-onnx.sh first."
 }
 
+$azure = Join-Path $repo "tools/azure-speech"
+$azureStage = Join-Path $stage "tools/azure-speech"
+$azureDll = "Microsoft.CognitiveServices.Speech.core.dll"
+if (Test-Path (Join-Path $azure $azureDll)) {
+  New-Item -ItemType Directory -Force -Path $azureStage | Out-Null
+  Copy-Item (Join-Path $azure $azureDll) $azureStage -Force
+  foreach ($f in @("LICENSE.txt", "REDIST.txt")) {
+    if (Test-Path (Join-Path $azure $f)) { Copy-Item (Join-Path $azure $f) $azureStage -Force }
+  }
+  @(
+    "Azure AI Speech SDK native runtime (Microsoft.CognitiveServices.Speech 1.53.1, win-x64), loaded at run time for Azure speech translation (push-to-talk).",
+    "Microsoft Software License Terms: see LICENSE.txt in this folder. The DLL is listed as distributable code in REDIST.txt.",
+    "Distributed unmodified as part of KikuCaption; use is subject to the license terms in LICENSE.txt. It needs the Microsoft Visual C++ 2015-2022 x64 runtime.",
+    "Source: https://www.nuget.org/packages/Microsoft.CognitiveServices.Speech/1.53.1 (see scripts/fetch-azure-speech.sh for the pinned SHA-256)."
+  ) | Set-Content -Path (Join-Path $azureStage "LICENSE-NOTES.txt") -Encoding utf8
+  $azureBytes = (Get-ChildItem $azureStage -File | Measure-Object Length -Sum).Sum
+  Write-Host ("Bundled Azure Speech SDK runtime ({0}, {1:N1} MB unpacked)." -f $azureDll, ($azureBytes / 1MB))
+} else {
+  Write-Warning "tools/azure-speech is missing — run scripts/fetch-azure-speech.sh first (Azure speech translation will report the component as missing)."
+}
+
 Copy-Item (Join-Path $repo "README.md") $stage -Force -ErrorAction SilentlyContinue
 Copy-Item (Join-Path $repo "THIRD_PARTY_NOTICES.md") $stage -Force -ErrorAction SilentlyContinue
 if (Test-Path (Join-Path $repo "docs")) {

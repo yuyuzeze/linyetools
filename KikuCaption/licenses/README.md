@@ -14,10 +14,12 @@
 | GPL v3 | **FFmpeg（精简静态构建）** | https://www.gnu.org/licenses/gpl-3.0.txt |
 | GPL v2+ | **libx264** | https://www.gnu.org/licenses/old-licenses/gpl-2.0.txt |
 | Public Domain | SQLite 本体 | https://www.sqlite.org/copyright.html |
+| Microsoft Software License Terms（专有，可按 REDIST 清单再分发） | Azure AI Speech SDK `Microsoft.CognitiveServices.Speech.core.dll` 1.53.1（`tools/azure-speech`） | 本目录 [`Microsoft-CognitiveServices-Speech-LICENSE.txt`](Microsoft-CognitiveServices-Speech-LICENSE.txt)、[`Microsoft-CognitiveServices-Speech-REDIST.txt`](Microsoft-CognitiveServices-Speech-REDIST.txt)（取自 NuGet 包，原文未改） |
 
 ## 分发前检查清单
 
 1. 若发布包**捆绑了 GPL 的 FFmpeg**：随附本目录 + 上述 GPL v3 / GPL v2 全文，并履行源码提供义务（见 THIRD_PARTY_NOTICES.md）。
 2. 附上 Rust 依赖锁定清单 [`rust/Cargo.lock`](../rust/Cargo.lock)。
 3. 附上 [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) 与本 README。
-4. 不在包中包含任何 API Key、DPAPI 密文、用户设置、会议文件或日志。
+4. 若发布包**带有 Azure 语音 SDK**（`tools/azure-speech`）：随附本目录的两份 Microsoft 许可文件，并满足许可证第 2 节的分发要求（见 THIRD_PARTY_NOTICES.md）。
+5. 不在包中包含任何 API Key、DPAPI 密文、用户设置、会议文件或日志。
