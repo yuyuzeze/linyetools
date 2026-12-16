@@ -117,8 +117,12 @@ pub(crate) struct AppSnapshot {
     pub local_recognition_language: String,
     pub speaker_labels: bool,
     pub ui_language: String,
-    /// Features with a provider (absent when the app has no provider for it).
+    /// Features with a provider (absent when the app has no provider for it). Speech
+    /// recognition here is always segmented (file transcription, `test-api`).
     pub features: BTreeMap<Feature, AppApi>,
+    /// Streaming speech recognition for `realtime --engine api`: the app's choice when it is
+    /// streaming, else the provider preset's streaming protocol (absent when it has none).
+    pub asr_stream: Option<AppApi>,
 }
 
 impl AppSnapshot {
@@ -467,8 +471,9 @@ pub(crate) fn load_app_snapshot_from(
         override_provider(&mut settings, &chosen);
     }
     let mut features = BTreeMap::new();
+    let mut asr_stream = None;
     for feature in Feature::ALL {
-        let Some(resolved) = kiku_config::api::resolve_feature(
+        let Some(mut resolved) = kiku_config::api::resolve_feature(
             &settings.api_providers,
             &settings.primary_provider_id,
             &settings.api_features,
@@ -484,16 +489,15 @@ pub(crate) fn load_app_snapshot_from(
                 read_key(secrets.read_provider_key(&id), "服务商 API Key")?.expose().to_string(),
             ),
         };
-        let live = kiku_ai::settings_for(&resolved, &base);
-        let p = &resolved.provider;
-        features.insert(
-            feature,
+        let app_api = |resolved: &kiku_config::api::ResolvedFeature| {
+            let live = kiku_ai::settings_for(resolved, &base);
+            let p = &resolved.provider;
             AppApi {
                 provider: p.display_name(),
                 endpoint: live.endpoint,
                 config_error: live.config_error,
                 model: resolved.model.clone(),
-                api_key: SecretString::new(key),
+                api_key: SecretString::new(key.clone()),
                 // Azure Speech always uses its key header (see `kiku_ai::provider_auth`).
                 auth_mode: live.auth_mode.as_str().to_string(),
                 header_name: live.header_name.clone(),
@@ -506,8 +510,15 @@ pub(crate) fn load_app_snapshot_from(
                 tts_protocol: resolved.tts_protocol,
                 dialect: p.dialect(),
                 voice: resolved.voice.clone(),
-            },
-        );
+            }
+        };
+        if feature == Feature::Asr {
+            if let Some(stream) = streaming_variant(&resolved) {
+                asr_stream = Some(app_api(&stream));
+            }
+            resolved = resolved.segmented_asr();
+        }
+        features.insert(feature, app_api(&resolved));
     }
     Ok(AppSnapshot {
         first_launch: loaded.first_launch,
@@ -516,6 +527,21 @@ pub(crate) fn load_app_snapshot_from(
         speaker_labels: settings.speaker_labels,
         ui_language: settings.ui_language,
         features,
+        asr_stream,
+    })
+}
+
+/// The streaming form of a speech-recognition choice: itself when streaming, else the provider
+/// preset's streaming protocol and model.
+fn streaming_variant(resolved: &kiku_config::api::ResolvedFeature) -> Option<kiku_config::api::ResolvedFeature> {
+    if resolved.asr_protocol.is_streaming() {
+        return Some(resolved.clone());
+    }
+    let fp = resolved.provider.preset().asr_streaming?;
+    Some(kiku_config::api::ResolvedFeature {
+        asr_protocol: AsrProtocol::parse(fp.protocol)?,
+        model: fp.model.to_string(),
+        ..resolved.clone()
     })
 }
 

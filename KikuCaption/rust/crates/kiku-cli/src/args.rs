@@ -135,12 +135,16 @@ pub enum Command {
         #[arg(long)]
         out: Option<PathBuf>,
     },
-    /// 按真实墙钟把音频送进桌面版同一条本地字幕管线，测量 final / partial 延迟。
+    /// 按真实墙钟把音频送进桌面版同一条字幕管线（本地，或云端流式识别），测量 final / partial 延迟。
     Realtime {
         /// 16 kHz 单声道 WAV，或其他可由 ffmpeg 解码的音频。
         input: PathBuf,
-        /// 识别语言：`ja`、`en` 或 `zh`，决定用哪个本地模型。默认 ja；`--use-app-settings`
-        /// 时默认用设置里的本地识别语言。
+        /// `local`（默认）：本机 CTC。`api`：云端流式识别（百炼 qwen3-asr-flash-realtime），
+        /// 需要 `--use-app-settings`；服务商没有选流式协议时用它预设的流式模型。会产生少量费用。
+        #[arg(long, value_enum, default_value = "local")]
+        engine: RealtimeEngine,
+        /// 识别语言：`ja`、`en` 或 `zh`。本地引擎按它选模型。默认 ja；`--use-app-settings`
+        /// 时默认用设置里的本地识别语言（`--engine api` 用识别语言）。
         #[arg(long)]
         language: Option<String>,
         /// 只使用开头的这么多秒。默认 300（5 分钟）。
@@ -197,6 +201,12 @@ pub enum Command {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum TranscribeMode {
+    Local,
+    Api,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum RealtimeEngine {
     Local,
     Api,
 }
@@ -361,15 +371,18 @@ mod tests {
     fn parses_realtime_and_defaults_to_five_minutes() {
         let cli = parse(&["kiku-cli", "--model-dir", "md", "realtime", "clip.mp3", "--reference", "ref.txt", "--language", "en"]);
         assert_eq!(cli.path_flags().model_dir.unwrap(), PathBuf::from("md"));
-        let Command::Realtime { input, language, seconds, reference, speakers, no_speakers, ffmpeg, out } = cli.command else {
+        let Command::Realtime { input, engine, language, seconds, reference, speakers, no_speakers, ffmpeg, out } = cli.command else {
             panic!("realtime");
         };
+        assert_eq!(engine, RealtimeEngine::Local);
         assert_eq!(input, PathBuf::from("clip.mp3"));
         assert_eq!(language.as_deref(), Some("en"));
         assert_eq!(seconds, 300.0);
         assert_eq!(reference.unwrap(), PathBuf::from("ref.txt"));
         assert!(!speakers && !no_speakers);
         assert!(ffmpeg.is_none() && out.is_none());
+        let cli = parse(&["kiku-cli", "--use-app-settings", "realtime", "clip.wav", "--engine", "api"]);
+        assert!(matches!(cli.command, Command::Realtime { engine: RealtimeEngine::Api, .. }));
     }
 
     #[test]

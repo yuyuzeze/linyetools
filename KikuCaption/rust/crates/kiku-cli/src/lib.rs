@@ -4,8 +4,11 @@
 //! with either a sherpa-onnx CTC model or [`kiku_ai::ApiSegmentTranscriber`]. Speaker
 //! labels, when enabled, come from the local CAM++ embedder and are not stored or sent.
 //! Progress is written to stderr; the transcript goes to stdout or `--out`.
-//! `realtime` feeds audio on the wall clock into the same local caption pipeline as the app.
+//! `realtime` feeds audio on the wall clock into the same caption pipeline as the app (local CTC,
+//! or with `--engine api` the streaming cloud recognizer).
 //! `tts` synthesizes a phrase with the TTS settings and writes the audio file.
+
+#![recursion_limit = "256"]
 
 mod args;
 mod commands;
@@ -19,7 +22,7 @@ mod wav;
 pub use args::Cli;
 pub use error::CliError;
 
-use args::{Command, TranscribeMode};
+use args::{Command, RealtimeEngine, TranscribeMode};
 use commands::{TranscribeJob, resolve_transcribe_language, run_test_api, run_transcribe, run_translate, run_tts};
 use config::{
     ASR_DEFAULTS, ProcessEnv, TRANSLATION_DEFAULTS, TTS_DEFAULTS, language_or, load_app_snapshot, resolve_api,
@@ -132,6 +135,7 @@ pub async fn execute(cli: Cli) -> Result<(), CliError> {
         }
         Command::Realtime {
             input,
+            engine,
             language,
             seconds,
             reference,
@@ -140,10 +144,31 @@ pub async fn execute(cli: Cli) -> Result<(), CliError> {
             speakers,
             no_speakers,
         } => {
-            let app_language = app.as_ref().map(|s| s.local_recognition_language.as_str());
+            let stream = match engine {
+                RealtimeEngine::Local => None,
+                RealtimeEngine::Api => {
+                    let snapshot = app.as_ref().ok_or_else(|| CliError::new("--engine api 需要 --use-app-settings。"))?;
+                    let app_stream = snapshot
+                        .asr_stream
+                        .as_ref()
+                        .ok_or_else(|| CliError::new("语音识别的服务商没有流式识别（目前只有阿里云百炼）。"))?;
+                    eprintln!("kiku-cli: 流式识别使用服务商「{}」，模型 {}", app_stream.provider, app_stream.model);
+                    let api = resolve_api(&asr_flags, &env.asr, Some(app_stream), ASR_DEFAULTS).map_err(CliError::new)?;
+                    Some(realtime::StreamApi { settings: api.to_shared("auto", "zh"), keys: api.key_source(), model: api.model.clone() })
+                }
+            };
+            let app_language = app.as_ref().map(|s| match engine {
+                RealtimeEngine::Local => s.local_recognition_language.as_str(),
+                RealtimeEngine::Api => s.recognition_language.as_str(),
+            });
+            let language = language_or(language.as_deref(), app_language, "ja");
             realtime::run(realtime::RealtimeJob {
                 input,
-                language: kiku_core::local_language(&language_or(language.as_deref(), app_language, "ja")).into(),
+                language: match engine {
+                    RealtimeEngine::Local => kiku_core::local_language(&language).into(),
+                    RealtimeEngine::Api => kiku_core::language_tag(&language),
+                },
+                stream,
                 seconds,
                 reference,
                 ffmpeg,
