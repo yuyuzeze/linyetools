@@ -1,10 +1,12 @@
 //! Streaming pipeline tests against a scripted recognizer: every 100 ms (1600 samples) of a
-//! non-zero value becomes one character (see [`ch`]); zeros are silence. The last two characters
-//! of an item are provisional (`stash`), the rest confirmed (`text`).
+//! non-zero value becomes one character (see [`ch`]); zeros are silence. Like the real service it
+//! shows a character only [`SERVER_LAG`] of audio after hearing it (all at commit / finish). The
+//! last two characters of an item are provisional (`stash`), the rest confirmed (`text`).
 
 use super::*;
 use crate::api::tests::ThresholdVad;
 use crate::options::SpeechOptions;
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const CHUNK: usize = 1600;
@@ -67,6 +69,9 @@ impl StreamingRecognizer for Fake {
         let script = self.script.clone();
         tokio::spawn(async move {
             let mut chars = String::new();
+            // Heard but not shown yet: (char, connection sample after which it is shown).
+            let mut heard: VecDeque<(char, u64)> = VecDeque::new();
+            let lag = samples(SERVER_LAG);
             let mut acc = 0usize;
             let mut total = 0u64;
             let mut audio_in_item = false;
@@ -81,16 +86,19 @@ impl StreamingRecognizer for Fake {
                     StreamCommand::Audio(pcm) => {
                         audio_in_item = true;
                         let before = chars.chars().count();
-                        for s in &pcm {
+                        for (i, s) in pcm.iter().enumerate() {
                             if *s != 0 {
                                 acc += 1;
                                 if acc == CHUNK {
-                                    chars.push(ch(*s));
+                                    heard.push_back((ch(*s), total + i as u64 + 1 + lag));
                                     acc = 0;
                                 }
                             }
                         }
                         total += pcm.len() as u64;
+                        while heard.front().is_some_and(|(_, at)| *at <= total) {
+                            chars.push(heard.pop_front().unwrap().0);
+                        }
                         if drop_after.is_some_and(|n| total >= n) {
                             let _ = ev_tx.send(Err(SpeechError::new("network", "dropped")));
                             return;
@@ -102,12 +110,14 @@ impl StreamingRecognizer for Fake {
                         }
                     }
                     StreamCommand::Commit => {
+                        chars.extend(heard.drain(..).map(|(c, _)| c));
                         tokio::time::sleep(delay).await;
                         let _ = ev_tx.send(Ok(StreamEvent::Completed { transcript: std::mem::take(&mut chars) }));
                         acc = 0;
                         audio_in_item = false;
                     }
                     StreamCommand::Finish => {
+                        chars.extend(heard.drain(..).map(|(c, _)| c));
                         if audio_in_item {
                             tokio::time::sleep(delay).await;
                             let _ = ev_tx.send(Ok(StreamEvent::Completed { transcript: std::mem::take(&mut chars) }));
@@ -206,6 +216,7 @@ async fn partials_and_punctuation_finals_before_the_item_ends() {
     // Times follow the audio: the first sentence is the first 5 chunks (0.5 s).
     let ends: Vec<Duration> = r.events.iter().filter_map(|e| if let CaptionEvent::Final { end, .. } = e { Some(*end) } else { None }).collect();
     assert_eq!(ends[0], Duration::from_millis(500));
+    assert_eq!((r.metrics.connection_count, r.metrics.streamed_audio_seconds), (1, 1.1));
 }
 
 #[tokio::test(start_paused = true)]
@@ -245,7 +256,7 @@ async fn a_pause_commits_the_item_and_silence_is_not_streamed() {
 #[tokio::test(start_paused = true)]
 async fn a_dropped_connection_replays_the_unfinished_audio() {
     let fake = Fake::default();
-    lock(&fake.script).drop_after = Some(9 * CHUNK as u64);
+    lock(&fake.script).drop_after = Some(11 * CHUNK as u64);
     // あいいあ。 is emitted on the first connection; the drop loses ういう (unconfirmed).
     let r = run(&fake, options(), vec![speech(&[1, 2, 2, 1, 3, 5, 2, 5, 1, 1, 2, 3])], &[], false).await;
     let t = texts(&r.events);
@@ -303,19 +314,21 @@ async fn stop_emits_known_text_when_the_server_does_not_answer() {
     }
     let opts = StreamOptions { stop_timeout: Duration::from_secs(2), ..options() };
     let started = Instant::now();
-    let r = run(&fake, opts, vec![speech(&[1, 1, 2, 2, 1])], &[], false).await;
+    let r = run(&fake, opts, vec![speech(&[1, 1, 2, 2, 1, 1, 1, 1, 1, 1])], &[], false).await;
     assert!(started.elapsed() < Duration::from_secs(4));
-    // confirmed + stash of the open item
-    assert_eq!(texts(&r.events), ["ああいいあ"]);
+    // confirmed + stash of the open item: what the server had shown (10 chunks less its lag)
+    assert_eq!(texts(&r.events), ["ああいいああ"]);
 }
 
 #[tokio::test(start_paused = true)]
 async fn captions_are_labelled_by_speaker() {
     let fake = Fake::default();
-    let mut a = vec![1i16; 11];
+    // 2 s sentences: long enough to be embedded (MIN_SPEAKER_SEGMENT) after the lag offset.
+    let mut a = vec![1i16; 19];
     a.push(3);
     let b: Vec<i16> = a.iter().map(|v| -v).collect();
-    let r = run(&fake, options(), vec![speech(&a), speech(&b), speech(&a)], &[], true).await;
+    let opts = StreamOptions { cut: CutLimits { min_units: 4, max_units: 40 }, ..options() };
+    let r = run(&fake, opts, vec![speech(&a), speech(&b), speech(&a)], &[], true).await;
     let labels: Vec<_> = r.events.iter().filter_map(|e| if let CaptionEvent::Final { speaker, .. } = e { speaker.clone() } else { None }).collect();
     assert_eq!(labels, ["S1", "S2", "S1"]);
 }

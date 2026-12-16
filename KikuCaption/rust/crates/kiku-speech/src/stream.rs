@@ -342,6 +342,9 @@ struct Item {
     emitted: String,
     /// Input sample where the last emitted caption of this item ended.
     emitted_end: u64,
+    /// Connection sample position at the moment the item's text + stash first reached `i + 1`
+    /// characters: where character `i` was heard (plus the server's lag).
+    appear: Vec<u64>,
 }
 
 enum Outgoing {
@@ -435,9 +438,13 @@ impl Conn {
     }
 }
 
+/// The server's typical delay between hearing audio and showing it as text (on top of the
+/// client's 100 ms batching); subtracted from character anchors.
+const SERVER_LAG: Duration = Duration::from_millis(400);
+
 enum Slot {
     Idle,
-    Connecting { task: JoinHandle<Result<StreamConnection, SpeechError>> },
+    Connecting { task: JoinHandle<Result<StreamConnection, SpeechError>>, since: Instant },
     Ready(Box<Conn>),
 }
 
@@ -536,7 +543,7 @@ impl StreamWorker {
         let act = async {
             match active {
                 Slot::Ready(c) if !draining => Signal::Active(c.events.recv().await),
-                Slot::Connecting { task } => Signal::Connected(match task.await {
+                Slot::Connecting { task, .. } => Signal::Connected(match task.await {
                     Ok(r) => r,
                     Err(e) => Err(SpeechError::new("internal", format!("connect task failed: {e}"))),
                 }),
@@ -553,6 +560,11 @@ impl StreamWorker {
     async fn on_signal(&mut self, signal: Signal) {
         match signal {
             Signal::Connected(Ok(conn)) => {
+                if let Slot::Connecting { since, .. } = &self.active {
+                    let mut m = lock(&self.shared.metrics);
+                    m.connection_count += 1;
+                    m.last_connect_ms = since.elapsed().as_millis() as u64;
+                }
                 self.failures = 0;
                 self.retry_at = None;
                 let mut conn = Box::new(Conn::new(conn));
@@ -761,7 +773,7 @@ impl StreamWorker {
         let recognizer = self.recognizer.clone();
         let context = self.context.clone();
         self.retry_at = None;
-        self.active = Slot::Connecting { task: tokio::spawn(async move { recognizer.connect(&context).await }) };
+        self.active = Slot::Connecting { task: tokio::spawn(async move { recognizer.connect(&context).await }), since: Instant::now() };
     }
 
     fn connect_failed(&mut self, e: SpeechError) {
@@ -896,7 +908,13 @@ impl StreamWorker {
     async fn apply(&mut self, conn: &mut Conn, ev: StreamEvent) {
         match ev {
             StreamEvent::Partial { text, stash } => {
+                let sent = conn.sent;
                 let Some(item) = conn.items.front_mut() else { return };
+                let heard = if item.committed { item.sent_end } else { sent };
+                let n = text.chars().count() + stash.chars().count();
+                while item.appear.len() < n {
+                    item.appear.push(heard);
+                }
                 item.text = text;
                 item.stash = stash;
                 lock(&self.shared.metrics).partial_count += 1;
@@ -981,10 +999,17 @@ impl StreamWorker {
         }
     }
 
-    /// Where the `chars_done`-th of `total` characters of `item` ends, in input samples.
+    /// Where the `chars_done`-th character of `item` ends, in input samples: the audio position
+    /// when it first appeared (less the server's lag), or its share of the item's audio when no
+    /// anchor exists (`total` characters over the audio up to `end_ref`).
     fn estimate_end(&self, conn: &Conn, item: &Item, chars_done: usize, total: usize, end_ref: u64) -> u64 {
-        let span = end_ref.saturating_sub(item.sent_start);
-        let sent = item.sent_start + (span as f64 * chars_done as f64 / total.max(1) as f64).round() as u64;
+        let sent = match chars_done.checked_sub(1).and_then(|i| item.appear.get(i)) {
+            Some(&heard) => heard.saturating_sub(samples(SERVER_LAG)).max(item.sent_start),
+            None => {
+                let span = end_ref.saturating_sub(item.sent_start);
+                item.sent_start + (span as f64 * chars_done as f64 / total.max(1) as f64).round() as u64
+            }
+        };
         let est = conn.to_orig(sent.min(end_ref));
         let lo = item.emitted_end.max(item.orig_start);
         let hi = item.orig_end.max(lo);
@@ -1115,7 +1140,7 @@ impl StreamWorker {
             self.outbox.clear();
             self.lost(from, to, "unavailable", "停止时语音识别连接不可用，最后这段语音没有识别。");
         }
-        if let Slot::Connecting { task } = std::mem::replace(&mut self.active, Slot::Idle) {
+        if let Slot::Connecting { task, .. } = std::mem::replace(&mut self.active, Slot::Idle) {
             task.abort();
         }
     }

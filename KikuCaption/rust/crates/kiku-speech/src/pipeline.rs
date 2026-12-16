@@ -96,6 +96,10 @@ pub struct CaptionMetrics {
     pub failed_segment_count: u64,
     /// Streaming API mode: audio sent to the server (billed per second), replays included.
     pub streamed_audio_seconds: f64,
+    /// Streaming API mode: connections opened (1 + reconnects and rotations).
+    pub connection_count: u64,
+    /// Streaming API mode: time to open the last connection (connect + session setup).
+    pub last_connect_ms: u64,
 }
 
 /// How often to re-decode the open segment, and how long stop waits for a final already running.
