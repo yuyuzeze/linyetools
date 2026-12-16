@@ -47,6 +47,22 @@ export interface Settings {
   SubtitleOriginalColor: string;
   SubtitleTranslationColor: string;
   SubtitlePartialOpacity: number;
+  /** The in-app install step is done. The VB-CABLE driver is detected separately. */
+  VoiceInstalled: boolean;
+  VoiceEnabled: boolean;
+  VoiceHotkey: string;
+  VoiceCancelHotkey: string;
+  VoiceSourceLanguage: string;
+  VoiceTargetLanguage: string;
+  VoiceMicrophoneDeviceId: string;
+  VoiceOutputDeviceId: string;
+  VoiceMonitorDeviceId: string;
+  VoiceMonitorVolume: number;
+  VoicePassthrough: boolean;
+  VoiceWriteToCaptions: boolean;
+  VoicePreRollMs: number;
+  VoiceMinHoldMs: number;
+  VoiceMaxHoldSeconds: number;
   [key: string]: unknown;
 }
 
@@ -173,6 +189,39 @@ export interface Devices {
   windows: Array<{ handle: number; title: string }>;
 }
 
+/** A playback endpoint from `render_devices`. */
+export interface RenderDevice {
+  id: string;
+  name: string;
+  isDefault: boolean;
+  isVbCable: boolean;
+}
+
+/** `voice_setup_status`. `providerMessage` is a stable code when the provider is not ready. */
+export interface VoiceSetupStatus {
+  installed: boolean;
+  enabled: boolean;
+  vbCableInstalled: boolean;
+  vbCableDeviceName: string | null;
+  cableOutputPresent: boolean;
+  providerReady: boolean;
+  providerMessage: string | null;
+}
+
+export type VoiceRunState = "disabled" | "idle" | "recording" | "translating" | "playing";
+
+/** Payload of the `voice` event and of `voice_status` / `voice_enable` / `voice_disable` / `voice_reload`. */
+export interface VoiceStatus {
+  state: VoiceRunState;
+  queueLen: number;
+  hotkeyOk: boolean;
+  hotkeyError?: string;
+  outputDevice?: string;
+  passthrough: boolean;
+  last?: { sourceText: string; translatedText: string; latencyMs: number };
+  error?: string;
+}
+
 /** A monitor or window the start dialog can show as a thumbnail. */
 export interface CapturePreview {
   kind: "screen" | "window";
@@ -232,20 +281,28 @@ export interface FeatureSettings {
   MaxConcurrency: number;
 }
 
-export type FeatureKey = "asr" | "translation" | "summary" | "tts";
-export const FEATURES: FeatureKey[] = ["asr", "translation", "summary", "tts"];
+export type FeatureKey = "asr" | "translation" | "summary" | "tts" | "speech-translation";
+export const FEATURES: FeatureKey[] = ["asr", "translation", "summary", "tts", "speech-translation"];
 
 export interface ApiFeatures {
   Asr: FeatureSettings;
   Translation: FeatureSettings;
   Summary: FeatureSettings;
   Tts: FeatureSettings;
+  SpeechTranslation: FeatureSettings;
 }
 
-export const FEATURE_FIELD: Record<FeatureKey, keyof ApiFeatures> = { asr: "Asr", translation: "Translation", summary: "Summary", tts: "Tts" };
+export const FEATURE_FIELD: Record<FeatureKey, keyof ApiFeatures> = {
+  asr: "Asr",
+  translation: "Translation",
+  summary: "Summary",
+  tts: "Tts",
+  "speech-translation": "SpeechTranslation",
+};
 
 export const ASR_PROTOCOLS = ["chat-audio", "qwen-asr", "openai-transcriptions", "deepseek-asr"];
 export const TTS_PROTOCOLS = ["openai-speech", "deepseek-tts", "dashscope-tts"];
+export const VOICE_PROTOCOLS = ["qwen-livetranslate", "pipeline"];
 
 export interface FeaturePresetView {
   protocol: string;
@@ -263,6 +320,7 @@ export interface PresetView {
   translation: FeaturePresetView | null;
   summary: FeaturePresetView | null;
   tts: FeaturePresetView | null;
+  speechTranslation: FeaturePresetView | null;
   docs: string[];
 }
 
@@ -374,6 +432,17 @@ export const api = {
   testApiProvider: (id: string) => invoke<string>("test_api_provider", { id }),
   testApiFeature: (feature: FeatureKey) => invoke<FeatureTestResult>("test_api_feature", { feature }),
 
+  voiceSetupStatus: () => invoke<VoiceSetupStatus>("voice_setup_status"),
+  voiceInstallVbcable: () => invoke<void>("voice_install_vbcable"),
+  voiceSetInstalled: (installed: boolean) => invoke<void>("voice_set_installed", { installed }),
+  renderDevices: () => invoke<RenderDevice[]>("render_devices"),
+  /** The session commands below are provided by the voice runtime. They reject until that module is linked. */
+  voiceEnable: () => invoke<VoiceStatus>("voice_enable"),
+  voiceDisable: () => invoke<VoiceStatus>("voice_disable"),
+  voiceReload: () => invoke<VoiceStatus>("voice_reload"),
+  voiceCancel: () => invoke<void>("voice_cancel"),
+  voiceStatus: () => invoke<VoiceStatus>("voice_status"),
+  voiceTest: (text?: string | null) => invoke<void>("voice_test", { text: text ?? null }),
 };
 
 export interface Events {
@@ -389,6 +458,7 @@ export interface Events {
   "model-progress": { which: string; progress: InstallProgress };
   "summary-progress": string;
   "playback-open": string;
+  voice: VoiceStatus;
 }
 
 /** Subscribes to an app event; returns a function that unsubscribes (safe to call before the

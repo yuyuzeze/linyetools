@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, bytes, errorText, on, type DependencyCheck, type InstallProgress, type ModelStatus } from "../api";
+  import { api, bytes, errorText, on, type DependencyCheck, type InstallProgress, type ModelStatus, type VoiceSetupStatus } from "../api";
   import { langName, t } from "../i18n.svelte";
   import { app } from "../store.svelte";
 
@@ -15,6 +15,9 @@
   let progress = $state<InstallProgress | null>(null);
   let downloadError = $state("");
   let copied = $state("");
+  let voice = $state<VoiceSetupStatus | null>(null);
+  let voiceBusy = $state(false);
+  let voiceNote = $state("");
 
   async function recheck() {
     checking = true;
@@ -30,6 +33,7 @@
     } finally {
       checking = false;
     }
+    await refreshVoice();
   }
 
   onMount(() => {
@@ -105,6 +109,84 @@
     return m.language ? t("Models.Role.RealtimeLang", langName(m.language)) : t("Models.Role.Realtime");
   }
 
+  async function refreshVoice() {
+    try {
+      voice = await api.voiceSetupStatus();
+    } catch (e) {
+      voice = null;
+      voiceNote = errorText(e);
+    }
+  }
+
+  function providerText(code: string | null): string {
+    if (!code) return t("Voice.Provider.Ready");
+    const key = `Voice.Provider.${code}`;
+    const text = t(key);
+    return text === key ? code : text;
+  }
+
+  async function installCable() {
+    voiceBusy = true;
+    voiceNote = "";
+    try {
+      await api.voiceInstallVbcable();
+      await api.voiceSetInstalled(true);
+      app.settings = await api.settings();
+      await refreshVoice();
+      voiceNote = t("Voice.InstallLaunched");
+    } catch (e) {
+      voiceNote = errorText(e);
+    } finally {
+      voiceBusy = false;
+    }
+  }
+
+  async function useExistingCable() {
+    voiceBusy = true;
+    voiceNote = "";
+    try {
+      await api.voiceSetInstalled(true);
+      app.settings = await api.settings();
+      await refreshVoice();
+    } catch (e) {
+      voiceNote = errorText(e);
+    } finally {
+      voiceBusy = false;
+    }
+  }
+
+  async function setVoiceEnabled(enabled: boolean) {
+    voiceBusy = true;
+    voiceNote = "";
+    try {
+      app.voice = enabled ? await api.voiceEnable() : await api.voiceDisable();
+      app.settings = await api.settings();
+      await refreshVoice();
+    } catch (e) {
+      voiceNote = errorText(e);
+      await refreshVoice();
+    } finally {
+      voiceBusy = false;
+    }
+  }
+
+  async function uninstallVoice() {
+    if (!confirm(t("Voice.UninstallConfirm"))) return;
+    voiceBusy = true;
+    voiceNote = "";
+    try {
+      await api.voiceSetInstalled(false);
+      app.voice = null;
+      app.settings = await api.settings();
+      await refreshVoice();
+      voiceNote = t("Voice.Uninstalled");
+    } catch (e) {
+      voiceNote = errorText(e);
+    } finally {
+      voiceBusy = false;
+    }
+  }
+
   function tipKey(nameKey: string): string {
     return `${nameKey}.Tip`;
   }
@@ -137,6 +219,53 @@
     {:else}
       <p class="muted pad">{checking ? t("Env.Msg.Checking") : t("Env.Msg.NotChecked")}</p>
     {/each}
+  </section>
+
+  <h2>{t("Voice.Title")}</h2>
+  <section class="card voice">
+    <p class="small muted">{t("Voice.EnvHint")}</p>
+    <p class="small muted">{t("Voice.Privacy")}</p>
+    {#if voice}
+      <div class="check-row">
+        <span class="chip {voice.vbCableInstalled ? 'ok' : 'warn'}">{voice.vbCableInstalled ? t("Env.Status.Ok") : t("Env.Status.Missing")}</span>
+        <div>
+          <strong>{t("Voice.VbCable")}</strong>
+          <p class="small">{voice.vbCableInstalled ? t("Voice.VbCable.Present", voice.vbCableDeviceName ?? "CABLE Input") : t("Voice.VbCable.Missing")}</p>
+        </div>
+      </div>
+      <div class="check-row">
+        <span class="chip {voice.cableOutputPresent ? 'ok' : 'warn'}">{voice.cableOutputPresent ? t("Env.Status.Ok") : t("Env.Status.Missing")}</span>
+        <div>
+          <strong>{t("Voice.CableOutput")}</strong>
+          <p class="small">{voice.cableOutputPresent ? t("Voice.CableOutput.Present") : t("Voice.CableOutput.Missing")}</p>
+        </div>
+      </div>
+      <div class="check-row">
+        <span class="chip {voice.providerReady ? 'ok' : 'warn'}">{voice.providerReady ? t("Env.Status.Ok") : t("Env.Status.Warning")}</span>
+        <div>
+          <strong>{t("Voice.Provider")}</strong>
+          <p class="small">{providerText(voice.providerMessage)}</p>
+        </div>
+      </div>
+      <div class="voice-actions">
+        {#if !voice.vbCableInstalled}
+          <button class="primary" disabled={voiceBusy} onclick={installCable}>{voiceBusy ? t("Voice.Installing") : t("Voice.Install")}</button>
+        {:else if !voice.installed}
+          <button class="primary" disabled={voiceBusy} onclick={useExistingCable}>{t("Voice.UseExisting")}</button>
+          <button disabled={voiceBusy} onclick={installCable}>{t("Voice.Install")}</button>
+        {/if}
+        <label class="check" title={voice.installed ? "" : t("Voice.NotInstalledToggle")}>
+          <input type="checkbox" checked={voice.enabled} disabled={!voice.installed || voiceBusy} onchange={(e) => setVoiceEnabled(e.currentTarget.checked)} />
+          {t("Voice.Enable")}
+        </label>
+        {#if !voice.installed}<span class="small muted">{t("Voice.NotInstalledToggle")}</span>{/if}
+        {#if voice.installed}<button class="danger" disabled={voiceBusy} onclick={uninstallVoice}>{t("Voice.Uninstall")}</button>{/if}
+        <button disabled={voiceBusy} onclick={refreshVoice}>{t("Voice.Refresh")}</button>
+      </div>
+    {:else}
+      <p class="small muted">{t("Common.Loading")}</p>
+    {/if}
+    {#if voiceNote}<p class="notice small">{voiceNote}</p>{/if}
   </section>
 
   <h2>{t("Models.Title")}</h2>
@@ -196,6 +325,18 @@
   }
   .check-row:last-child {
     border-bottom: 0;
+  }
+  .voice {
+    padding: 14px 16px;
+    display: grid;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .voice-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
   }
   .check-row .chip {
     justify-content: center;

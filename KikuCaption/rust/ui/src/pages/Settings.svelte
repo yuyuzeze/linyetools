@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, errorText, LOCAL_LANGUAGES, localLanguage, type ModelStatus, type Settings } from "../api";
+  import { api, errorText, LOCAL_LANGUAGES, localLanguage, type CaptureDevice, type ModelStatus, type RenderDevice, type Settings } from "../api";
   import ApiSettings from "../components/ApiSettings.svelte";
   import { langName, setLang, t } from "../i18n.svelte";
   import { app } from "../store.svelte";
@@ -20,6 +20,24 @@
       LocalAsrModel: model,
       LocalRecognitionLanguage: localLanguage(s.LocalRecognitionLanguage),
       SpeakerLabels: s.SpeakerLabels !== false,
+      VoiceInstalled: s.VoiceInstalled === true,
+      VoiceEnabled: s.VoiceEnabled === true,
+      VoiceHotkey: typeof s.VoiceHotkey === "string" && s.VoiceHotkey.trim() ? s.VoiceHotkey : "Ctrl+Alt+Space",
+      VoiceCancelHotkey: typeof s.VoiceCancelHotkey === "string" && s.VoiceCancelHotkey.trim() ? s.VoiceCancelHotkey : "Ctrl+Alt+Backspace",
+      VoiceSourceLanguage: typeof s.VoiceSourceLanguage === "string" && s.VoiceSourceLanguage ? s.VoiceSourceLanguage : "auto",
+      VoiceTargetLanguage: typeof s.VoiceTargetLanguage === "string" && s.VoiceTargetLanguage ? s.VoiceTargetLanguage : "en",
+      VoiceMicrophoneDeviceId: typeof s.VoiceMicrophoneDeviceId === "string" ? s.VoiceMicrophoneDeviceId : "",
+      VoiceOutputDeviceId: typeof s.VoiceOutputDeviceId === "string" ? s.VoiceOutputDeviceId : "",
+      VoiceMonitorDeviceId: typeof s.VoiceMonitorDeviceId === "string" ? s.VoiceMonitorDeviceId : "",
+      VoiceMonitorVolume: (() => {
+        const n = typeof s.VoiceMonitorVolume === "number" ? s.VoiceMonitorVolume : Number(s.VoiceMonitorVolume);
+        return Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 0.6;
+      })(),
+      VoicePassthrough: s.VoicePassthrough !== false,
+      VoiceWriteToCaptions: s.VoiceWriteToCaptions !== false,
+      VoicePreRollMs: typeof s.VoicePreRollMs === "number" ? s.VoicePreRollMs : 300,
+      VoiceMinHoldMs: typeof s.VoiceMinHoldMs === "number" ? s.VoiceMinHoldMs : 300,
+      VoiceMaxHoldSeconds: typeof s.VoiceMaxHoldSeconds === "number" ? s.VoiceMaxHoldSeconds : 60,
     };
   }
 
@@ -28,6 +46,9 @@
   let saving = $state(false);
   let status = $state<{ text: string; kind: "ok" | "bad" } | null>(null);
   let models = $state<ModelStatus[]>([]);
+  let inputs = $state<CaptureDevice[]>([]);
+  let outputs = $state<RenderDevice[]>([]);
+  let hotkeyWarn = $state("");
 
 
   const localModel = $derived(models.find((m) => m.kind === "LocalAsrModel" && m.language === draft.LocalRecognitionLanguage) ?? null);
@@ -55,7 +76,57 @@
     } catch {
       models = [];
     }
+    try {
+      inputs = (await api.devices()).inputs;
+    } catch {
+      inputs = [];
+    }
+    try {
+      outputs = await api.renderDevices();
+    } catch {
+      outputs = [];
+    }
   });
+
+  const MODIFIER_KEYS = new Set(["Control", "Alt", "Shift", "Meta"]);
+
+  function hotkeyName(key: string): string | null {
+    const named: Record<string, string> = {
+      " ": "Space",
+      Spacebar: "Space",
+      Backspace: "Backspace",
+      Escape: "Esc",
+      Enter: "Enter",
+      Tab: "Tab",
+      ArrowUp: "Up",
+      ArrowDown: "Down",
+      ArrowLeft: "Left",
+      ArrowRight: "Right",
+      Delete: "Delete",
+    };
+    if (named[key]) return named[key];
+    if (/^F\d{1,2}$/.test(key)) return key;
+    if (key.length === 1) return key.toUpperCase();
+    return null;
+  }
+
+  function captureHotkey(e: KeyboardEvent, field: "VoiceHotkey" | "VoiceCancelHotkey") {
+    e.preventDefault();
+    if (MODIFIER_KEYS.has(e.key)) return;
+    const parts: string[] = [];
+    if (e.ctrlKey) parts.push("Ctrl");
+    if (e.altKey) parts.push("Alt");
+    if (e.shiftKey) parts.push("Shift");
+    if (e.metaKey) parts.push("Super");
+    const key = hotkeyName(e.key);
+    if (!key || parts.length === 0) {
+      hotkeyWarn = t("Voice.HotkeyNeedModifier");
+      return;
+    }
+    parts.push(key);
+    draft[field] = parts.join("+");
+    hotkeyWarn = "";
+  }
 
   async function saveSettings() {
     saving = true;
@@ -66,7 +137,17 @@
       await api.saveSettings(next);
       app.settings = { ...next };
       setLang(draft.UiLanguage);
-      status = { text: t("Settings.Saved"), kind: "ok" };
+      if (next.VoiceInstalled) {
+        try {
+          app.voice = await api.voiceReload();
+          status = { text: t("Settings.Saved"), kind: "ok" };
+        } catch (reloadError) {
+          const text = errorText(reloadError);
+          status = { text: text.toLowerCase().includes("not found") ? t("Voice.ReloadSkipped") : `${t("Settings.Saved")} ${text}`, kind: "ok" };
+        }
+      } else {
+        status = { text: t("Settings.Saved"), kind: "ok" };
+      }
     } catch (e) {
       status = { text: `${t("Settings.SaveFailed")} ${errorText(e)}`, kind: "bad" };
     } finally {
@@ -167,6 +248,75 @@
         <button class="primary" disabled={saving} onclick={saveSettings}>{saving ? t("Settings.Saving") : t("Settings.Save")}</button>
       </div>
     </section>
+    {#if draft.VoiceInstalled}
+      <section class="card form">
+        <h2>{t("Voice.Title")}</h2>
+        <p class="small muted">{t("Voice.SettingsIntro")}</p>
+        <p class="small muted">{t("Voice.EnvHint")}</p>
+        <p class="small muted">{t("Voice.Privacy")}</p>
+        <label class="field">
+          <span>{t("Voice.Hotkey")}</span>
+          <input readonly value={draft.VoiceHotkey} placeholder={t("Voice.HotkeyHint")} onkeydown={(e) => captureHotkey(e, "VoiceHotkey")} />
+          <span>{t("Voice.HotkeyHint")}</span>
+        </label>
+        <label class="field">
+          <span>{t("Voice.CancelHotkey")}</span>
+          <input readonly value={draft.VoiceCancelHotkey} onkeydown={(e) => captureHotkey(e, "VoiceCancelHotkey")} />
+        </label>
+        {#if hotkeyWarn}<span class="small bad">{hotkeyWarn}</span>{/if}
+        <div class="row">
+          <label class="field">
+            <span>{t("Voice.SourceLanguage")}</span>
+            <select bind:value={draft.VoiceSourceLanguage}>
+              <option value="auto">{langName("auto")}</option>
+              <option value="ja">{langName("ja")}</option>
+              <option value="en">{langName("en")}</option>
+              <option value="zh">{langName("zh")}</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>{t("Voice.TargetLanguage")}</span>
+            <select bind:value={draft.VoiceTargetLanguage}>
+              <option value="en">{langName("en")}</option>
+              <option value="ja">{langName("ja")}</option>
+              <option value="zh">{langName("zh")}</option>
+            </select>
+          </label>
+        </div>
+        <label class="field">
+          <span>{t("Voice.Microphone")}</span>
+          <select bind:value={draft.VoiceMicrophoneDeviceId}>
+            <option value="">{t("Voice.MicFollow")}</option>
+            {#each inputs as d (d.id)}<option value={d.id}>{d.name}</option>{/each}
+          </select>
+        </label>
+        <label class="field">
+          <span>{t("Voice.Output")}</span>
+          <select bind:value={draft.VoiceOutputDeviceId}>
+            <option value="">{t("Voice.OutputAuto")}</option>
+            {#each outputs as d (d.id)}<option value={d.id}>{d.name}{d.isVbCable ? " · VB-CABLE" : ""}</option>{/each}
+          </select>
+        </label>
+        <label class="field">
+          <span>{t("Voice.Monitor")}</span>
+          <select bind:value={draft.VoiceMonitorDeviceId}>
+            <option value="">{t("Voice.MonitorOff")}</option>
+            {#each outputs as d (d.id)}<option value={d.id}>{d.name}</option>{/each}
+          </select>
+        </label>
+        <label class="field">
+          <span>{t("Voice.MonitorVolume")} · {Math.round(draft.VoiceMonitorVolume * 100)}%</span>
+          <input type="range" min="0" max="1" step="0.05" bind:value={draft.VoiceMonitorVolume} />
+        </label>
+        <label class="check"><input type="checkbox" bind:checked={draft.VoicePassthrough} /> {t("Voice.Passthrough")}</label>
+        <label class="check"><input type="checkbox" bind:checked={draft.VoiceWriteToCaptions} /> {t("Voice.WriteCaptions")}</label>
+        <div class="row">
+          {#if status}<span class="small {status.kind === 'bad' ? 'bad' : 'muted'}">{status.text}</span>{/if}
+          <span class="spacer"></span>
+          <button class="primary" disabled={saving} onclick={saveSettings}>{saving ? t("Settings.Saving") : t("Settings.Save")}</button>
+        </div>
+      </section>
+    {/if}
   {:else if tab === "subtitle"}
     <div class="subtitle">
       <section class="card form">

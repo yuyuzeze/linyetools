@@ -174,6 +174,31 @@
     {/if}
   </header>
 
+  {#if s.VoiceEnabled}
+    <section class="card voice">
+      <div class="row">
+        <strong>{t("Voice.Title")}</strong>
+        <span class="chip">{t(`Voice.State.${app.voice?.state ?? "disabled"}`)}</span>
+        {#if app.voice}<span class="small muted">{t("Voice.Queue", app.voice.queueLen)}</span>{/if}
+        {#if app.voice?.last}<span class="small muted">{t("Voice.Latency", app.voice.last.latencyMs)}</span>{/if}
+        <span class="spacer"></span>
+        <button onclick={() => api.voiceCancel().catch(app.fail.bind(app))}>{t("Voice.Cancel")}</button>
+      </div>
+      {#if app.voice?.hotkeyOk === false && app.voice.hotkeyError}
+        <p class="notice bad small">{t("Voice.HotkeyError", app.voice.hotkeyError)}</p>
+      {/if}
+      {#if app.voice?.outputDevice}<p class="small muted">{t("Voice.OutputDevice", app.voice.outputDevice)}</p>{/if}
+      {#if app.voice}<p class="small muted">{app.voice.passthrough ? t("Voice.PassthroughOn") : t("Voice.PassthroughOff")}</p>{/if}
+      {#if app.voice?.last}
+        <p><span class="small muted">{t("Voice.LastSource")}</span> {app.voice.last.sourceText}</p>
+        <p><span class="small muted">{t("Voice.LastTranslation")}</span> {app.voice.last.translatedText}</p>
+      {:else}
+        <p class="small muted">{t("Voice.NoUtterance")}</p>
+      {/if}
+      {#if app.voice?.error}<p class="notice bad small">{app.voice.error}</p>{/if}
+    </section>
+  {/if}
+
   {#if app.recovery}
     <div class="notice warn row">
       <span>{app.recovery}</span>
@@ -290,6 +315,12 @@
 {/if}
 
 <style>
+  .voice {
+    margin: 0 0 12px;
+    padding: 12px 16px;
+    display: grid;
+    gap: 6px;
+  }
   .home {
     height: 100vh;
     display: grid;

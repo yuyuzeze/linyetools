@@ -7,6 +7,7 @@
     FEATURE_FIELD,
     FEATURES,
     TTS_PROTOCOLS,
+    VOICE_PROTOCOLS,
     type ApiConfigView,
     type ApiFeatures,
     type ApiProvider,
@@ -74,17 +75,38 @@
   }
 
   function featurePreset(f: FeatureKey, fs: FeatureSettings): FeaturePresetView | null {
-    const p = resolvedProvider(fs);
-    return p ? (preset(p.Preset)?.[f] ?? null) : null;
+    const provider = resolvedProvider(fs);
+    const view = provider ? preset(provider.Preset) : undefined;
+    if (!view) return null;
+    switch (f) {
+      case "asr":
+        return view.asr;
+      case "translation":
+        return view.translation;
+      case "summary":
+        return view.summary;
+      case "tts":
+        return view.tts;
+      case "speech-translation":
+        return view.speechTranslation;
+    }
   }
 
   function protocolOf(f: FeatureKey, fs: FeatureSettings) {
-    return fs.Protocol || featurePreset(f, fs)?.protocol || (f === "asr" ? "chat-audio" : f === "tts" ? "openai-speech" : "");
+    return fs.Protocol || featurePreset(f, fs)?.protocol || (f === "asr" ? "chat-audio" : f === "tts" ? "openai-speech" : f === "speech-translation" ? "pipeline" : "");
   }
 
   function needsModel(f: FeatureKey, fs: FeatureSettings) {
     const p = protocolOf(f, fs);
+    if (f === "speech-translation") return p === "qwen-livetranslate";
     return p !== "deepseek-asr" && p !== "deepseek-tts";
+  }
+
+  function protocolsFor(f: FeatureKey): string[] {
+    if (f === "asr") return ASR_PROTOCOLS;
+    if (f === "tts") return TTS_PROTOCOLS;
+    if (f === "speech-translation") return VOICE_PROTOCOLS;
+    return [];
   }
 
   // ----- base URL from preset ----------------------------------------------------------------
@@ -228,7 +250,7 @@
     const s = fs(f);
     const p = resolvedProvider(s);
     if (!p || p.Preset === previousPreset) return;
-    const fp = preset(p.Preset)?.[f] ?? null;
+    const fp = featurePreset(f, s);
     s.Model = fp?.model ?? "";
     s.Protocol = fp?.protocol ?? "";
     s.Voice = fp?.voice ?? "";
@@ -268,7 +290,7 @@
     }
     try {
       const r = await api.testApiFeature(f);
-      if (f === "tts" && r.audio) {
+      if ((f === "tts" || f === "speech-translation") && r.audio) {
         const audio = new Audio(`data:${r.mime ?? "audio/wav"};base64,${r.audio}`);
         await audio.play().catch(() => undefined);
         featureStatus[f] = { text: `${t("Api.Test.Played")} ${r.message}`, kind: "ok" };
@@ -440,11 +462,11 @@
                 {#each cfg.providers as v (v.provider.Id)}<option value={v.provider.Id}>{providerName(v.provider.Id)}</option>{/each}
               </select>
             </label>
-            {#if f === "asr" || f === "tts"}
+            {#if f === "asr" || f === "tts" || f === "speech-translation"}
               <label class="field">
                 <span>{t("Api.Protocol")}</span>
                 <select value={proto} onchange={(e) => (s.Protocol = (e.currentTarget as HTMLSelectElement).value)}>
-                  {#each f === "asr" ? ASR_PROTOCOLS : TTS_PROTOCOLS as p (p)}<option value={p}>{t(`Api.Protocol.${p}`)}</option>{/each}
+                  {#each protocolsFor(f) as p (p)}<option value={p}>{t(`Api.Protocol.${p}`)}</option>{/each}
                 </select>
               </label>
             {/if}
@@ -459,11 +481,11 @@
                 <span class="small muted">{t("Api.NoModelNeeded")}</span>
               {/if}
             </label>
-            {#if f === "tts"}
+            {#if f === "tts" || (f === "speech-translation" && proto === "qwen-livetranslate")}
               <label class="field">
                 <span>{t("Api.Voice")}</span>
-                <input bind:value={s.Voice} list="voices-tts" placeholder={fp?.voice ?? ""} />
-                <datalist id="voices-tts">
+                <input bind:value={s.Voice} list={`voices-${f}`} placeholder={fp?.voice ?? ""} />
+                <datalist id={`voices-${f}`}>
                   {#each fp?.voices ?? [] as v (v)}<option value={v}></option>{/each}
                 </datalist>
               </label>
@@ -475,6 +497,8 @@
           {#if !fp}<span class="small warnc">{t("Api.Unsupported")}</span>{/if}
           {#if f === "asr" && proto === "deepseek-asr"}<span class="small muted">{t("Api.HintsUnsupported")}</span>{/if}
           {#if f === "translation"}<span class="small muted">{t("Api.TranslationTarget", langName(uiTarget(app.settings?.UiLanguage ?? "zh-CN")))}</span>{/if}
+          {#if f === "speech-translation" && proto === "pipeline"}<span class="small muted">{t("Api.VoicePipelineHint")}</span>{/if}
+          {#if f === "speech-translation" && proto === "qwen-livetranslate"}<span class="small muted">{t("Api.VoiceLiveHint")}</span>{/if}
           {#if featureStatus[f]}<span class="small {statusClass(featureStatus[f])}">{featureStatus[f].text}</span>{/if}
         </div>
       {/each}

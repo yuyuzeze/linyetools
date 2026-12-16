@@ -17,9 +17,13 @@ export function speakerColor(label: string | null | undefined): string {
   return COLORS[n == null ? 0 : (n - 1) % COLORS.length];
 }
 
-/** "S1" → 说话人1 / Speaker 1 / 話者1. Other labels are shown as stored. */
+/** Stable id the voice runtime may write. The three literals are already-localized fallbacks. */
+const VOICE_ME = new Set(["voice-me", "我（同传）", "自分（通訳）", "Me (interpreted)"]);
+
+/** "S1" → 说话人1 / Speaker 1 / 話者1. The interpreted-self label is localized. Other labels are shown as stored. */
 export function speakerLabel(label: string | null | undefined): string {
   if (!label) return "";
+  if (VOICE_ME.has(label.trim())) return t("Voice.SpeakerMe");
   const n = speakerNumber(label);
   return n == null ? label : t("Speaker.Label", n);
 }

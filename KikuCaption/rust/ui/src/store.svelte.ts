@@ -1,7 +1,7 @@
 // State shared by the main window's pages. It lives above the pages so the live timeline survives
 // switching tabs, and the caption/translation listeners are registered once.
 
-import { api, errorText, on, translationState, type Caption, type Meeting, type Segment, type Settings, type TranslationState } from "./api";
+import { api, errorText, on, translationState, type Caption, type Meeting, type Segment, type Settings, type TranslationState, type VoiceStatus } from "./api";
 import { setLang } from "./i18n.svelte";
 
 export interface Entry {
@@ -26,6 +26,8 @@ class AppStore {
   overlayVisible = $state(false);
   /** Shown in the main window's bottom bar; cleared after a while. */
   toast = $state<{ text: string; kind: "ok" | "warn" | "bad" } | null>(null);
+  /** Latest push-to-talk status. Null until a status call or a `voice` event succeeds. */
+  voice = $state<VoiceStatus | null>(null);
 
   get running() {
     return this.session !== "Idle" && this.session !== "Completed" && this.session !== "Faulted";
@@ -48,6 +50,20 @@ class AppStore {
       if (recent[0]) await timeline.load(recent[0].id);
     }
     await history.refresh();
+    await this.refreshVoice();
+  }
+
+  /** Reads the voice session when it is enabled. A missing command (runtime not linked yet) is ignored. */
+  async refreshVoice() {
+    if (!this.settings?.VoiceEnabled) {
+      this.voice = null;
+      return;
+    }
+    try {
+      this.voice = await api.voiceStatus();
+    } catch {
+      // voice_status arrives with the voice runtime.
+    }
   }
 
   /** Saves a changed copy of the settings (the backend broadcasts `settings-changed`). */
@@ -191,10 +207,14 @@ export function connect(): () => void {
     }),
     on("session-fault", (message) => app.notify(message, "bad")),
     on("settings-changed", (s) => {
+      const wasEnabled = app.settings?.VoiceEnabled;
       app.settings = s;
       setLang(s.UiLanguage);
+      if (s.VoiceEnabled && !wasEnabled) app.refreshVoice();
+      if (!s.VoiceEnabled) app.voice = null;
     }),
     on("overlay-visible", (v) => (app.overlayVisible = v)),
+    on("voice", (v) => (app.voice = v)),
   ];
   return () => stops.forEach((stop) => stop());
 }
