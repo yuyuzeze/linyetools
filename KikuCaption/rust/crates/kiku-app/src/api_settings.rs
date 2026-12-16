@@ -50,6 +50,8 @@ pub(crate) struct PresetView {
     /// The region is typed in and the base URL is optional (Azure Speech).
     free_region: bool,
     asr: Option<FeaturePresetView>,
+    /// Streaming speech recognition (captions), when the provider offers it.
+    asr_streaming: Option<FeaturePresetView>,
     translation: Option<FeaturePresetView>,
     summary: Option<FeaturePresetView>,
     tts: Option<FeaturePresetView>,
@@ -92,6 +94,7 @@ fn presets() -> Vec<PresetView> {
             regions: p.regions.iter().map(|(id, url)| RegionView { id, base_url: url }).collect(),
             free_region: p.free_region,
             asr: p.asr.as_ref().map(Into::into),
+            asr_streaming: p.asr_streaming.as_ref().map(Into::into),
             translation: p.translation.as_ref().map(Into::into),
             summary: p.summary.as_ref().map(Into::into),
             tts: p.tts.as_ref().map(Into::into),
@@ -313,6 +316,19 @@ pub(crate) struct FeatureTestResult {
     mime: Option<String>,
 }
 
+/// The test-result code the settings page knows for a streaming-recognition error code.
+fn stream_test_code(code: &str) -> &str {
+    match code {
+        c if c.starts_with("auth_") => "Auth",
+        "rate_limited" => "RateLimited",
+        c if c == "unavailable" || c.starts_with("server_") => "ServiceUnavailable",
+        "timeout" => "Timeout",
+        c if c == "network" || c.starts_with("close_") => "Network",
+        c if c == "config" || c.starts_with("http_") => "InvalidConfig",
+        c => c,
+    }
+}
+
 fn text_result(message: String) -> FeatureTestResult {
     FeatureTestResult { message, audio: None, mime: None }
 }
@@ -345,6 +361,23 @@ async fn run_basic_feature(state: &AppState, feature: Feature) -> Res<FeatureTes
         e.code.as_str().to_string()
     };
     match feature {
+        Feature::Asr if crate::state::asr_streaming(&s) => {
+            let asr = kiku_ai::RealtimeAsr::new(shared, keys);
+            let report = kiku_ai::test_realtime_asr(&asr, &s.recognition_language).await.map_err(|e| {
+                tracing::warn!(feature = feature.as_str(), code = %e.code, "streaming ASR test failed");
+                stream_test_code(&e.code).to_string()
+            })?;
+            Ok(text_result(if report.transcript_chars == 0 {
+                String::new()
+            } else {
+                format!(
+                    "{} 字，连接 {} ms，识别 {} ms",
+                    report.transcript_chars,
+                    report.connect.as_millis(),
+                    report.completed.as_millis()
+                )
+            }))
+        }
         Feature::Asr => {
             let transcriber = ApiSegmentTranscriber::new(shared, keys);
             let report = kiku_ai::test_asr_api(&transcriber, &s.recognition_language).await.map_err(code)?;
