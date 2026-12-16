@@ -1,11 +1,10 @@
 //! API caption mode: transcribes one VAD speech segment (16 kHz mono s16 WAV) per request, in one
-//! of four protocols ([`AsrProtocol`]):
+//! of these protocols ([`AsrProtocol`]):
 //!
 //! * `chat-audio`: Chat Completions with a transcription prompt and an `input_audio` part;
 //! * `qwen-asr`: Chat Completions in the Qwen3-ASR shape (audio data URL, dictionary as the system
 //!   context, `asr_options.language`);
-//! * `openai-transcriptions`: multipart `POST /audio/transcriptions` (`prompt` = vocabulary);
-//! * `deepseek-asr`: multipart `POST /v1/tools/asr` with only the file (no model, no prompt).
+//! * `openai-transcriptions`: multipart `POST /audio/transcriptions` (`prompt` = vocabulary).
 //!
 //! The transcriber gets the speech-recognition feature's own [`SharedSettings`] and [`KeySource`].
 //! The audio and the transcript are never logged; failures map to de-identified codes
@@ -206,10 +205,6 @@ pub fn build_asr_request(
                 form = form.text("prompt", &hint);
             }
             let (content_type, body) = form.finish();
-            AsrRequest::Upload { content_type, body }
-        }
-        AsrProtocol::DeepSeekAsr => {
-            let (content_type, body) = multipart().file("file", "segment.wav", "audio/wav", wav).finish();
             AsrRequest::Upload { content_type, body }
         }
     }
@@ -570,13 +565,6 @@ mod tests {
     }
 
     #[test]
-    fn deepseek_asr_sends_only_the_file() {
-        let req = build_asr_request(AsrProtocol::DeepSeekAsr, ChatDialect::Classic, "", b"RIFF", &hint_context(), 1, Some("B"));
-        let (_, text) = multipart_text(&req);
-        assert_eq!(text, "--B\r\nContent-Disposition: form-data; name=\"file\"; filename=\"segment.wav\"\r\nContent-Type: audio/wav\r\n\r\nRIFF\r\n--B--\r\n");
-    }
-
-    #[test]
     fn chat_audio_follows_the_dialect() {
         let AsrRequest::Chat(body) = build_asr_request(AsrProtocol::ChatAudio, ChatDialect::OpenAi, "gpt-audio", b"RIFF", &hint_context(), 2, None) else { panic!() };
         assert_eq!(body["max_completion_tokens"], 208);
@@ -593,14 +581,6 @@ mod tests {
         assert_eq!(parse_transcription_reply(b"plain words", Some("text/plain; charset=utf-8")).unwrap(), "plain words");
         assert_eq!(parse_transcription_reply(b"oops", None).unwrap_err().code, TranslationErrorCode::InvalidResponse);
         assert_eq!(parse_transcription_reply(br#"{"x":1}"#, None).unwrap_err().code, TranslationErrorCode::InvalidResponse);
-    }
-
-    #[tokio::test]
-    async fn protocols_without_a_model_still_validate_the_endpoint() {
-        let settings = ApiSettings { endpoint: String::new(), asr_protocol: AsrProtocol::DeepSeekAsr, ..ApiSettings::default() };
-        let t = ApiSegmentTranscriber::new(Arc::new(RwLock::new(settings)), Arc::new(FnKeySource::new(|| Ok("k".to_string()))));
-        let e = t.transcribe_once(&test_tone(Duration::from_millis(100)), &TranscribeContext::default()).await.unwrap_err();
-        assert!(e.message.contains("Endpoint"), "{}", e.message);
     }
 
     #[test]

@@ -2,8 +2,6 @@
 //!
 //! * `openai-speech`: `POST {base}/audio/speech` `{model, input, voice, response_format:"wav"}` →
 //!   audio bytes.
-//! * `deepseek-tts`: `POST {origin}/v1/tools/tts` `{text, voice_id, format:"wav"}` → audio bytes
-//!   (no model field).
 //! * `dashscope-tts`: `POST {host}/api/v1/services/aigc/multimodal-generation/generation`
 //!   `{model, input:{text, voice}}` → `output.audio.url` (a pre-signed link, valid for 24 h),
 //!   downloaded without the API key; `output.audio.data` (base64) is used when present instead.
@@ -32,13 +30,6 @@ pub struct SynthesizedAudio {
 pub fn tts_body(protocol: TtsProtocol, model: &str, text: &str, voice: &str) -> serde_json::Value {
     match protocol {
         TtsProtocol::OpenAiSpeech => json!({ "model": model, "input": text, "voice": voice, "response_format": "wav" }),
-        TtsProtocol::DeepSeekTts => {
-            let mut body = json!({ "text": text, "format": "wav" });
-            if !voice.trim().is_empty() {
-                body["voice_id"] = json!(voice.trim());
-            }
-            body
-        }
         TtsProtocol::DashScopeTts => json!({ "model": model, "input": { "text": text, "voice": voice } }),
     }
 }
@@ -104,7 +95,7 @@ impl TtsClient {
         if protocol.needs_model() && model.is_empty() {
             return Err(ApiError::new(TranslationErrorCode::InvalidConfig, "语音合成 Model 未配置。"));
         }
-        if protocol != TtsProtocol::DeepSeekTts && voice.is_empty() {
+        if voice.is_empty() {
             return Err(ApiError::new(TranslationErrorCode::InvalidConfig, "语音合成音色未配置。"));
         }
         self.client.validated_endpoint()?;
@@ -158,8 +149,6 @@ mod tests {
             tts_body(TtsProtocol::OpenAiSpeech, "gpt-4o-mini-tts", "hi", "alloy"),
             json!({ "model": "gpt-4o-mini-tts", "input": "hi", "voice": "alloy", "response_format": "wav" })
         );
-        assert_eq!(tts_body(TtsProtocol::DeepSeekTts, "", "hi", "stella"), json!({ "text": "hi", "voice_id": "stella", "format": "wav" }));
-        assert_eq!(tts_body(TtsProtocol::DeepSeekTts, "", "hi", " "), json!({ "text": "hi", "format": "wav" }));
         assert_eq!(
             tts_body(TtsProtocol::DashScopeTts, "qwen3-tts-flash", "你好", "Cherry"),
             json!({ "model": "qwen3-tts-flash", "input": { "text": "你好", "voice": "Cherry" } })
@@ -195,7 +184,7 @@ mod tests {
         assert_eq!(client(no_model).synthesize("hi").await.unwrap_err().code, TranslationErrorCode::InvalidConfig);
         let no_voice = ApiSettings { voice: String::new(), ..base.clone() };
         assert_eq!(client(no_voice).synthesize("hi").await.unwrap_err().code, TranslationErrorCode::InvalidConfig);
-        let http = ApiSettings { endpoint: "http://x.example".into(), tts_protocol: TtsProtocol::DeepSeekTts, model: String::new(), voice: String::new(), ..base };
+        let http = ApiSettings { endpoint: "http://x.example".into(), ..base };
         assert!(client(http).synthesize("hi").await.unwrap_err().message.contains("HTTPS"));
     }
 }

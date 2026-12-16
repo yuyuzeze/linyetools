@@ -393,7 +393,7 @@ async fn test_speech_translation(state: &AppState) -> Res<FeatureTestResult> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kiku_config::api::{FeatureSettings, PRESET_BAILIAN, PRESET_DEEPSEEK};
+    use kiku_config::api::{FeatureSettings, PRESET_BAILIAN, PRESET_OPENAI};
 
     #[test]
     fn base_urls_must_be_https() {
@@ -407,7 +407,7 @@ mod tests {
     fn a_new_provider_fills_only_empty_features() {
         let mut providers = vec![
             ApiProvider { id: "a".into(), preset: PRESET_BAILIAN.into(), ..ApiProvider::default() },
-            ApiProvider { id: "b".into(), preset: PRESET_DEEPSEEK.into(), ..ApiProvider::default() },
+            ApiProvider { id: "b".into(), preset: PRESET_OPENAI.into(), ..ApiProvider::default() },
         ];
         let mut features = ApiFeatures::default();
         features.translation.model = "kept".into();
@@ -423,19 +423,21 @@ mod tests {
         );
         assert!(features.asr.protocol.is_empty(), "uses provider b, untouched");
         fill_empty_features(&mut providers, "a", &mut features, "b");
-        assert_eq!((features.asr.protocol.as_str(), features.asr.provider_id.as_str(), features.asr.max_concurrency), ("deepseek-asr", "b", 5));
+        assert_eq!((features.asr.protocol.as_str(), features.asr.provider_id.as_str(), features.asr.max_concurrency), ("openai-transcriptions", "b", 5));
+        assert_eq!(features.asr.model, "gpt-transcribe");
     }
 
     #[test]
     fn presets_are_exposed() {
         let p = presets();
-        assert_eq!(p.len(), 4);
+        assert_eq!(p.len(), 3);
         assert_eq!(p[0].id, "bailian");
         assert_eq!(p[0].regions.len(), 3);
-        assert_eq!(p[2].asr.as_ref().unwrap().protocol, "deepseek-asr");
+        assert!(p.iter().all(|p| p.id != "deepseek"));
+        assert_eq!(p[2].asr.as_ref().unwrap().protocol, "chat-audio");
         assert_eq!(p[0].speech_translation.as_ref().unwrap().voice, "Tina");
         assert_eq!(p[0].speech_translation.as_ref().unwrap().model, "qwen3.5-livetranslate-flash-realtime");
         assert_eq!(p[1].speech_translation.as_ref().unwrap().protocol, "pipeline");
-        assert_eq!(p[3].speech_translation.as_ref().unwrap().protocol, "pipeline");
+        assert_eq!(p[2].speech_translation.as_ref().unwrap().protocol, "pipeline");
     }
 }

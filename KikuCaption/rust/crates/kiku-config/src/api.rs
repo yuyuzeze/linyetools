@@ -14,8 +14,10 @@ use serde::{Deserialize, Serialize};
 
 pub const PRESET_BAILIAN: &str = "bailian";
 pub const PRESET_OPENAI: &str = "openai";
-pub const PRESET_DEEPSEEK: &str = "deepseek";
 pub const PRESET_CUSTOM: &str = "custom";
+/// A preset earlier versions offered. Saved profiles with it load as [`PRESET_CUSTOM`] (its chat API
+/// is OpenAI-compatible); see [`ApiProvider::normalize`].
+pub const LEGACY_PRESET_DEEPSEEK: &str = "deepseek";
 
 /// `ApiSettingsVersion` after the legacy fields were migrated into providers.
 pub const API_SETTINGS_VERSION: i32 = 1;
@@ -38,19 +40,16 @@ pub enum AsrProtocol {
     QwenAsr,
     /// `POST {base}/audio/transcriptions`, multipart (OpenAI `gpt-transcribe`, `gpt-4o-*-transcribe`).
     OpenAiTranscriptions,
-    /// `POST {origin}/v1/tools/asr`, multipart with only `file` (DeepSeek; no model, no prompt).
-    DeepSeekAsr,
 }
 
 impl AsrProtocol {
-    pub const ALL: [Self; 4] = [Self::ChatAudio, Self::QwenAsr, Self::OpenAiTranscriptions, Self::DeepSeekAsr];
+    pub const ALL: [Self; 3] = [Self::ChatAudio, Self::QwenAsr, Self::OpenAiTranscriptions];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Self::ChatAudio => "chat-audio",
             Self::QwenAsr => "qwen-asr",
             Self::OpenAiTranscriptions => "openai-transcriptions",
-            Self::DeepSeekAsr => "deepseek-asr",
         }
     }
 
@@ -58,14 +57,14 @@ impl AsrProtocol {
         Self::ALL.into_iter().find(|p| p.as_str().eq_ignore_ascii_case(s.trim()))
     }
 
-    /// False when the endpoint has no model field (DeepSeek ASR).
+    /// False when the endpoint has no model field.
     pub fn needs_model(self) -> bool {
-        !matches!(self, Self::DeepSeekAsr)
+        true
     }
 
     /// The dictionary reaches the model (prompt, context or vocabulary hint).
     pub fn supports_hints(self) -> bool {
-        !matches!(self, Self::DeepSeekAsr)
+        true
     }
 }
 
@@ -75,20 +74,17 @@ pub enum TtsProtocol {
     /// `POST {base}/audio/speech`, JSON → audio bytes (OpenAI).
     #[default]
     OpenAiSpeech,
-    /// `POST {origin}/v1/tools/tts`, JSON `{text, voice_id, format}` → audio bytes (DeepSeek).
-    DeepSeekTts,
     /// DashScope native `POST {host}/api/v1/services/aigc/multimodal-generation/generation`
     /// → `output.audio.url` (Alibaba Cloud Bailian `qwen3-tts-flash`).
     DashScopeTts,
 }
 
 impl TtsProtocol {
-    pub const ALL: [Self; 3] = [Self::OpenAiSpeech, Self::DeepSeekTts, Self::DashScopeTts];
+    pub const ALL: [Self; 2] = [Self::OpenAiSpeech, Self::DashScopeTts];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Self::OpenAiSpeech => "openai-speech",
-            Self::DeepSeekTts => "deepseek-tts",
             Self::DashScopeTts => "dashscope-tts",
         }
     }
@@ -98,7 +94,7 @@ impl TtsProtocol {
     }
 
     pub fn needs_model(self) -> bool {
-        !matches!(self, Self::DeepSeekTts)
+        true
     }
 }
 
@@ -179,7 +175,7 @@ impl Feature {
 pub struct ApiProvider {
     /// `[a-z0-9-]`, unique; names the secret files.
     pub id: String,
-    /// `bailian` | `openai` | `deepseek` | `custom`.
+    /// `bailian` | `openai` | `custom` (an old `deepseek` loads as `custom`).
     pub preset: String,
     pub name: String,
     /// Bailian only: `cn` (Beijing), `intl` (Singapore) or `us` (Virginia). Fills the base URL.
@@ -239,6 +235,15 @@ impl ApiProvider {
         }
         if self.header_name.trim().is_empty() {
             self.header_name = if self.auth_mode == "ApiKeyHeader" { "api-key".into() } else { "Authorization".into() };
+        }
+        if self.preset.trim().eq_ignore_ascii_case(LEGACY_PRESET_DEEPSEEK) {
+            // DeepSeek's chat API is OpenAI-compatible: address and key keep working for
+            // translation and summary. Its own ASR/TTS protocols are gone (see
+            // `ApiFeatures::drop_unknown_protocols`).
+            if self.name.trim().is_empty() {
+                self.name = "DeepSeek".into();
+            }
+            self.preset = PRESET_CUSTOM.into();
         }
         if find_preset(&self.preset).is_none() {
             self.preset = PRESET_CUSTOM.into();
@@ -301,6 +306,26 @@ impl ApiFeatures {
         }
     }
 
+    /// Clears protocol ids this build does not know (e.g. `deepseek-asr` / `deepseek-tts` from an
+    /// older version), with the TTS voice that belonged to them, so the feature falls back to its
+    /// provider's preset protocol. Model and provider are kept; a feature that then lacks a model
+    /// shows as not configured until the user picks one.
+    pub fn drop_unknown_protocols(&mut self) {
+        let asr = &mut self.asr;
+        if !asr.protocol.trim().is_empty() && AsrProtocol::parse(&asr.protocol).is_none() {
+            asr.protocol.clear();
+        }
+        let tts = &mut self.tts;
+        if !tts.protocol.trim().is_empty() && TtsProtocol::parse(&tts.protocol).is_none() {
+            tts.protocol.clear();
+            tts.voice.clear();
+        }
+        let st = &mut self.speech_translation;
+        if !st.protocol.trim().is_empty() && VoiceProtocol::parse(&st.protocol).is_none() {
+            st.protocol.clear();
+        }
+    }
+
     pub fn get_mut(&mut self, f: Feature) -> &mut FeatureSettings {
         match f {
             Feature::Asr => &mut self.asr,
@@ -329,7 +354,7 @@ const fn chat(model: &'static str, models: &'static [&'static str]) -> Option<Fe
     Some(FeaturePreset { protocol: "", model, models, voice: "", voices: &[] })
 }
 
-/// OpenAI, DeepSeek and custom providers have no live-translate model.
+/// OpenAI and custom providers have no live-translate model.
 const fn pipeline_voice() -> FeaturePreset {
     FeaturePreset { protocol: "pipeline", model: "", models: &[], voice: "", voices: &[] }
 }
@@ -385,7 +410,7 @@ fn valid_workspace_id(ws: &str) -> bool {
 }
 
 /// Verified on 2026-12-15; see docs/Rust.md "API 设置" for the sources and caveats.
-pub const PRESETS: [Preset; 4] = [
+pub const PRESETS: [Preset; 3] = [
     Preset {
         id: PRESET_BAILIAN,
         name: "阿里云百炼（通义）",
@@ -447,21 +472,6 @@ pub const PRESETS: [Preset; 4] = [
         ],
     },
     Preset {
-        id: PRESET_DEEPSEEK,
-        name: "DeepSeek",
-        regions: &[("global", "https://api.deepseek.com")],
-        asr: Some(FeaturePreset { protocol: "deepseek-asr", model: "", models: &[], voice: "", voices: &[] }),
-        translation: chat("deepseek-flash", &["deepseek-flash", "deepseek-v4-pro"]),
-        summary: chat("deepseek-flash", &["deepseek-flash", "deepseek-v4-pro"]),
-        tts: Some(FeaturePreset { protocol: "deepseek-tts", model: "", models: &[], voice: "stella", voices: &["stella", "tide"] }),
-        speech_translation: Some(pipeline_voice()),
-        docs: &[
-            "https://api-docs.deepseek.com/",
-            "https://api-docs.deepseek.com/guides/asr",
-            "https://api-docs.deepseek.com/guides/tts",
-        ],
-    },
-    Preset {
         id: PRESET_CUSTOM,
         name: "自定义 OpenAI 兼容",
         regions: &[],
@@ -480,7 +490,7 @@ pub fn find_preset(id: &str) -> Option<&'static Preset> {
 
 /// The preset for an id; unknown ids are `custom`.
 pub fn preset(id: &str) -> &'static Preset {
-    find_preset(id).unwrap_or(&PRESETS[3])
+    find_preset(id).unwrap_or(&PRESETS[PRESETS.len() - 1])
 }
 
 /// A provider filled from a preset (region default, recommended timeout).
@@ -525,8 +535,6 @@ pub fn detect_preset(url: &str) -> &'static str {
         .to_ascii_lowercase();
     if host == "api.openai.com" {
         PRESET_OPENAI
-    } else if host == "api.deepseek.com" {
-        PRESET_DEEPSEEK
     } else if host.ends_with("dashscope.aliyuncs.com")
         || host.ends_with("dashscope-intl.aliyuncs.com")
         || host.ends_with("dashscope-us.aliyuncs.com")
@@ -949,7 +957,7 @@ mod tests {
         assert_eq!(plan.providers[0].provider.name, "gw.example");
         assert_eq!(detect_preset("https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions"), PRESET_BAILIAN);
         assert_eq!(detect_preset("https://ws1.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"), PRESET_BAILIAN);
-        assert_eq!(detect_preset("https://API.DeepSeek.com/chat/completions"), PRESET_DEEPSEEK);
+        assert_eq!(detect_preset("https://API.DeepSeek.com/chat/completions"), PRESET_CUSTOM, "DeepSeek is no longer a preset");
         assert_eq!(detect_preset("https://api.openai.com.evil.example/v1"), PRESET_CUSTOM);
         assert_eq!(detect_preset("not a url"), PRESET_CUSTOM);
         let intl = plan_migration_with_ids(&legacy("https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions", None, "qwen-plus"), &LegacyApi::default(), 2, &mut ids());
@@ -969,7 +977,7 @@ mod tests {
         assert_eq!(b.base_url("cn", "bad/host"), "https://dashscope.aliyuncs.com/compatible-mode/v1");
         assert_eq!(b.base_url("mars", ""), "https://dashscope.aliyuncs.com/compatible-mode/v1");
         assert_eq!(preset(PRESET_OPENAI).base_url("", ""), "https://api.openai.com/v1");
-        assert_eq!(preset(PRESET_DEEPSEEK).base_url("", ""), "https://api.deepseek.com");
+        assert_eq!(preset(LEGACY_PRESET_DEEPSEEK).id, PRESET_CUSTOM);
         assert_eq!(preset(PRESET_CUSTOM).base_url("", ""), "");
         assert_eq!(preset("nope").id, PRESET_CUSTOM);
 
@@ -978,9 +986,8 @@ mod tests {
         assert_eq!((asr.model.as_str(), asr.protocol.as_str(), asr.max_concurrency), ("qwen3-asr-flash", "qwen-asr", 5));
         let tts = feature_from_preset(PRESET_OPENAI, Feature::Tts, "p1", &keep);
         assert_eq!((tts.model.as_str(), tts.protocol.as_str(), tts.voice.as_str()), ("gpt-4o-mini-tts", "openai-speech", "alloy"));
-        let ds = feature_from_preset(PRESET_DEEPSEEK, Feature::Asr, "p2", &keep);
-        assert_eq!((ds.model.as_str(), ds.protocol.as_str()), ("", "deepseek-asr"));
-        assert_eq!(feature_from_preset(PRESET_DEEPSEEK, Feature::Translation, "p2", &keep).model, "deepseek-flash");
+        let custom = feature_from_preset(PRESET_CUSTOM, Feature::Asr, "p2", &keep);
+        assert_eq!((custom.model.as_str(), custom.protocol.as_str()), ("", "chat-audio"));
         let live = feature_from_preset(PRESET_BAILIAN, Feature::SpeechTranslation, "p1", &keep);
         assert_eq!(
             (live.protocol.as_str(), live.model.as_str(), live.voice.as_str()),
@@ -991,7 +998,7 @@ mod tests {
             .unwrap()
             .models
             .contains(&"qwen3.8-livetranslate-flash-realtime"));
-        for id in [PRESET_OPENAI, PRESET_DEEPSEEK, PRESET_CUSTOM] {
+        for id in [PRESET_OPENAI, PRESET_CUSTOM] {
             assert_eq!(feature_from_preset(id, Feature::SpeechTranslation, "p", &keep).protocol, "pipeline");
         }
 
@@ -1006,7 +1013,7 @@ mod tests {
     #[test]
     fn features_resolve_to_their_own_provider_or_the_primary() {
         let a = ApiProvider { id: "a".into(), preset: PRESET_BAILIAN.into(), ..ApiProvider::default() };
-        let b = ApiProvider { id: "b".into(), preset: PRESET_DEEPSEEK.into(), ..ApiProvider::default() };
+        let b = ApiProvider { id: "b".into(), preset: PRESET_OPENAI.into(), ..ApiProvider::default() };
         let providers = vec![a, b];
         let mut features = ApiFeatures::default();
         features.translation.model = " qwen-plus ".into();
@@ -1017,9 +1024,9 @@ mod tests {
         assert_eq!((tr.provider.id.as_str(), tr.model.as_str()), ("a", "qwen-plus"));
         let asr = resolve_feature(&providers, "a", &features, Feature::Asr).unwrap();
         assert_eq!(asr.provider.id, "b");
-        assert_eq!(asr.asr_protocol, AsrProtocol::DeepSeekAsr, "preset default protocol");
+        assert_eq!(asr.asr_protocol, AsrProtocol::OpenAiTranscriptions, "preset default protocol");
         assert_eq!(asr.max_concurrency, 1);
-        assert!(asr.model_ok(), "DeepSeek ASR has no model field");
+        assert!(!asr.model_ok(), "no model chosen yet");
         let tts = resolve_feature(&providers, "a", &features, Feature::Tts).unwrap();
         assert_eq!(tts.provider.id, "a", "a deleted provider falls back to the primary");
         assert_eq!(tts.tts_protocol, TtsProtocol::DashScopeTts);
@@ -1084,6 +1091,58 @@ mod tests {
         assert_eq!(loaded.primary_provider_id, "p1");
         assert_eq!(loaded.api_features.asr.max_concurrency, 8);
         assert_eq!(loaded.translation_model, "gpt-x", "legacy fields are kept");
+    }
+
+    #[test]
+    fn saved_deepseek_profiles_load_as_custom_and_drop_their_protocols() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::UserSettingsStore::new(dir.path(), dir.path()).unwrap();
+        // settings.json as written by the previous version with a DeepSeek provider for everything.
+        std::fs::write(
+            store.path(),
+            r#"{
+              "ApiSettingsVersion": 1,
+              "PrimaryProviderId": "ds",
+              "ApiProviders": [
+                {"Id":"ds","Preset":"deepseek","Name":"","Region":"","AuthMode":"Bearer","HeaderName":"Authorization","TimeoutSeconds":60,"MaxRetries":2},
+                {"Id":"oa","Preset":"openai","Name":"OpenAI","AuthMode":"Bearer","HeaderName":"Authorization"}
+              ],
+              "ApiFeatures": {
+                "Asr": {"ProviderId":"ds","Model":"","Protocol":"deepseek-asr","Voice":"","MaxConcurrency":3},
+                "Translation": {"ProviderId":"ds","Model":"deepseek-flash","Protocol":""},
+                "Summary": {"ProviderId":"","Model":"deepseek-v4-pro","Protocol":""},
+                "Tts": {"ProviderId":"ds","Model":"","Protocol":"deepseek-tts","Voice":"stella"},
+                "SpeechTranslation": {"ProviderId":"ds","Protocol":"pipeline"}
+              }
+            }"#,
+        )
+        .unwrap();
+        let s = store.load().settings;
+        let ds = &s.api_providers[0];
+        assert_eq!((ds.preset.as_str(), ds.name.as_str()), (PRESET_CUSTOM, "DeepSeek"), "kept as an OpenAI-compatible profile");
+        assert_eq!(s.primary_provider_id, "ds");
+        assert_eq!(s.api_features.asr.protocol, "", "deepseek-asr is dropped");
+        assert_eq!(s.api_features.asr.max_concurrency, 3);
+        assert_eq!((s.api_features.tts.protocol.as_str(), s.api_features.tts.voice.as_str()), ("", ""));
+        assert_eq!(s.api_features.translation.model, "deepseek-flash", "chat models keep working");
+        assert_eq!(s.api_features.speech_translation.protocol, "pipeline");
+
+        // Translation and summary still resolve to the same address (chat completions).
+        let tr = resolve_feature(&s.api_providers, &s.primary_provider_id, &s.api_features, Feature::Translation).unwrap();
+        assert_eq!((tr.provider.id.as_str(), tr.model_ok()), ("ds", true));
+        // ASR and TTS now use the custom preset's protocols and need a model: "not configured".
+        let asr = resolve_feature(&s.api_providers, &s.primary_provider_id, &s.api_features, Feature::Asr).unwrap();
+        assert_eq!(asr.asr_protocol, AsrProtocol::ChatAudio);
+        assert!(!asr.model_ok());
+        let tts = resolve_feature(&s.api_providers, &s.primary_provider_id, &s.api_features, Feature::Tts).unwrap();
+        assert_eq!(tts.tts_protocol, TtsProtocol::OpenAiSpeech);
+        assert!(!tts.model_ok());
+
+        // Saving writes the converted values; loading again is stable.
+        store.save(&s).unwrap();
+        let text = std::fs::read_to_string(store.path()).unwrap();
+        assert!(!text.contains("deepseek-asr") && !text.contains("deepseek-tts") && !text.contains("\"deepseek\""), "{text}");
+        assert_eq!(store.load().settings, s);
     }
 
     #[cfg(windows)]

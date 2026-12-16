@@ -18,7 +18,7 @@ KikuCaption 由 Rust（Tauri 2）后端与 Svelte 5 前端组成，源码位于 
 - 会议：预检、开始/停止、屏幕或窗口录制（FFmpeg）、系统声音 + 麦克风混音、实时字幕、SQLite 实时保存、
   JSON/TXT/SRT 导出、崩溃恢复、退出时先安全停止会议。
 - 两种字幕模式：本地模型（默认；识别语言可选日语、英语、中文，每种语言一个模型），或按 VAD 切段后调用云端语音识别 API（四种协议，见第 11 节）。两种模式都可以标说话人（S1、S2…）。
-- 云端 API 统一设置（第 11 节）：服务商档案（地址、密钥、代理、超时只填一次）+ 每个功能（语音识别、翻译、会议要点、语音合成）各自选服务商和模型；预设：阿里云百炼、OpenAI、DeepSeek、自定义 OpenAI 兼容。
+- 云端 API 统一设置（第 11 节）：服务商档案（地址、密钥、代理、超时只填一次）+ 每个功能（语音识别、翻译、会议要点、语音合成）各自选服务商和模型；预设：阿里云百炼、OpenAI、自定义 OpenAI 兼容。
 - 翻译：持久化翻译队列（并发 2）、会议中开关翻译、译文实时补到时间线与浮窗。
 - 会议要点（摘要）生成。会后校正版字幕已移除。
 - 历史会议、删除（隔离后删除）、回放窗口（点击字幕跳转、倍速、字幕偏移、搜索）。
@@ -239,7 +239,7 @@ kiku-cli transcribe clip.wav --mode local --no-speakers --format srt
 
 # ASR API（按 VAD 切段）。--use-app-settings 用桌面版为每个功能选的服务商、模型和 DPAPI 密钥
 kiku-cli transcribe clip.wav --mode api --language ja --use-app-settings
-kiku-cli test-api --use-app-settings --provider deepseek     # 所有功能临时改用某个服务商（ID 或名称）
+kiku-cli test-api --use-app-settings --provider openai       # 所有功能临时改用某个服务商（ID、名称或预设 id）
 
 # 不读桌面版设置时，环境变量就是一个临时服务商：ENDPOINT 是该协议的完整请求 URL
 KIKU_ASR_ENDPOINT=https://example/v1/chat/completions \
@@ -254,15 +254,15 @@ kiku-cli translate "本日の会議を始めます。" --from ja --to zh
 
 # 语音合成到文件（测试 TTS 设置）
 kiku-cli tts "这是语音合成测试。" --out speech.wav --use-app-settings
-KIKU_TTS_ENDPOINT=https://api.deepseek.com/v1/tools/tts KIKU_TTS_PROTOCOL=deepseek-tts KIKU_TTS_API_KEY=... \
-  kiku-cli tts "Hello" --out hello.wav --voice stella
+KIKU_TTS_ENDPOINT=https://api.openai.com/v1/audio/speech KIKU_TTS_MODEL=gpt-4o-mini-tts KIKU_TTS_API_KEY=... \
+  kiku-cli tts "Hello" --out hello.wav --voice alloy
 ```
 
 路径默认：运行库 `<exe 目录>/tools/sherpa-onnx`（没有则 `./tools/sherpa-onnx`），模型 `<exe 目录>/models/sherpa`。
 可用 `--runtime-dir`、`--model-dir`，以及 `--model` / `--tokens` / `--vad` / `--speaker-model` 单独覆盖。
 翻译的环境变量是 `KIKU_TRANSLATION_ENDPOINT`、`KIKU_TRANSLATION_MODEL`、`KIKU_TRANSLATION_API_KEY`（可选 `KIKU_TRANSLATION_AUTH_MODE`）；
-ASR 另有 `KIKU_ASR_PROTOCOL`（`chat-audio` | `qwen-asr` | `openai-transcriptions` | `deepseek-asr`，参数 `--asr-protocol`）；
-语音合成是 `KIKU_TTS_ENDPOINT`、`KIKU_TTS_MODEL`、`KIKU_TTS_API_KEY`、`KIKU_TTS_PROTOCOL`（`openai-speech` | `deepseek-tts` | `dashscope-tts`）、
+ASR 另有 `KIKU_ASR_PROTOCOL`（`chat-audio` | `qwen-asr` | `openai-transcriptions`，参数 `--asr-protocol`）；
+语音合成是 `KIKU_TTS_ENDPOINT`、`KIKU_TTS_MODEL`、`KIKU_TTS_API_KEY`、`KIKU_TTS_PROTOCOL`（`openai-speech` | `dashscope-tts`）、
 `KIKU_TTS_VOICE`（参数 `--tts-endpoint`、`--tts-model`、`--tts-api-key`、`--tts-protocol`、`--voice`）。
 参数优先于环境变量，环境变量优先于 `--use-app-settings`。给了 ENDPOINT 的功能是临时服务商，不沿用桌面版该功能的协议（没给协议时 ASR 用 `chat-audio`、TTS 用 `openai-speech`，与旧版一致）。
 `--use-app-settings` 遇到还没迁移的旧设置时只在内存里迁移，不写桌面版的文件。标准错误会打印每个功能用的服务商名称（不打印地址和密钥）。
@@ -274,7 +274,7 @@ ASR 另有 `KIKU_ASR_PROTOCOL`（`chat-audio` | `qwen-asr` | `openai-transcripti
 设置页「API 设置」一处配置所有云端 API。模型在 `kiku-config::api`（数据、预设、解析、迁移），请求在 `kiku-ai`
 （`providers.rs` 拼 URL，`transcription.rs` / `tts.rs` 按协议组请求、解析响应），界面在 `ui/src/components/ApiSettings.svelte`。
 
-**服务商档案**（`settings.json` 的 `ApiProviders`）：`Id`、`Preset`（`bailian` / `openai` / `deepseek` / `custom`）、`Name`、
+**服务商档案**（`settings.json` 的 `ApiProviders`）：`Id`、`Preset`（`bailian` / `openai` / `custom`）、`Name`、
 `Region` 与 `WorkspaceId`（百炼用来生成地址）、`AuthMode`（Bearer / ApiKeyHeader / None）与 `HeaderName`、`Proxy`、`ApiVersion`（只加在聊天请求上）、
 `TimeoutSeconds`（5–600）、`MaxRetries`（0–10）、`ExactChatUrl`。**地址和 API Key 不进 settings.json**：分别是 DPAPI 密文
 `secrets\provider-<id>.url` 与 `provider-<id>.key`（entropy 含服务商 id，文件改名后不能解密）。界面保存后只显示「已保存 / 未保存」与「清除密钥」。
@@ -285,7 +285,7 @@ ASR 另有 `KIKU_ASR_PROTOCOL`（`chat-audio` | `qwen-asr` | `openai-transcripti
 密钥按功能在每次请求时读取（`FeatureKeys`），换服务商后下一次请求就生效。一般设置页保存时不会覆盖这些字段（`save_settings` 保留当前的 API 设置）。
 
 **地址拼接**（`kiku_ai::endpoint_url`）：Base URL + `/chat/completions`、`/audio/transcriptions`、`/audio/speech`、`/models`（服务商测试）；
-DeepSeek 工具接口用站点根 + `/v1/tools/asr|tts`；DashScope 语音合成用 `/compatible-mode` 之前的部分 + `/api/v1/services/aigc/multimodal-generation/generation`。
+DashScope 语音合成用 `/compatible-mode` 之前的部分 + `/api/v1/services/aigc/multimodal-generation/generation`。
 Base URL 本身以 `/chat/completions` 结尾（旧版迁移来的完整地址，可带查询串）也可以：聊天直接用它，其他接口去掉这个后缀。
 `ExactChatUrl` 表示地址是网关的完整聊天 URL（不以 `/chat/completions` 结尾），只能用于翻译和会议要点，其他功能报配置错误。
 
@@ -296,13 +296,11 @@ Base URL 本身以 `/chat/completions` 结尾（旧版迁移来的完整地址�
 | 语音识别 | `chat-audio` | 聊天接口，system 为转写规则，user 为说明文字 + `input_audio`（base64 WAV，`format: wav`）；与旧版相同 | 说明文字里列出词典显示形式 |
 | 语音识别 | `qwen-asr` | 聊天接口：user 只有 `input_audio.data = "data:audio/wav;base64,…"`；词典放在 system 消息（上下文）；语言非 auto 时顶层 `asr_options: {language}`（相当于 SDK 的 `extra_body`）；不发 `max_tokens`/`temperature` | system 上下文 |
 | 语音识别 | `openai-transcriptions` | multipart：`file`（segment.wav）、`model`、`response_format=json`、`language`（非 auto 且模型不是 `gpt-transcribe*`）、`prompt`；返回 `{"text"}` | `prompt` |
-| 语音识别 | `deepseek-asr` | multipart 只有 `file`；返回 `{"request_id","text","duration_ms"}`；无模型、无语言、无提示 | 不支持（只做替换） |
 | 语音合成 | `openai-speech` | JSON `{model, input, voice, response_format: "wav"}` → 音频 | — |
-| 语音合成 | `deepseek-tts` | JSON `{text, voice_id, format: "wav"}` → 音频（无模型） | — |
 | 语音合成 | `dashscope-tts` | JSON `{model, input: {text, voice}}` → `output.audio.url`（有效 24 小时，**不带密钥**下载，同一代理）；`output.audio.data` 非空时直接用 | — |
 
 聊天请求的体有两种：OpenAI 预设用 `max_completion_tokens` 且不发 `temperature`/`top_p`（GPT-5 系列拒绝 `max_tokens` 与非默认采样）；其他服务商与旧版相同。
-所有协议都要求 HTTPS、响应大小上限、错误只记 de-identified 的 code；字幕段最长 120 秒（DeepSeek 的上限也是 120 秒、8 MiB；16 kHz WAV 120 秒约 3.8 MB）。
+所有协议都要求 HTTPS、响应大小上限、错误只记 de-identified 的 code；字幕段最长 120 秒（16 kHz WAV 120 秒约 3.8 MB）。
 替换（`Replacer`）、语言检测、翻译目标 = 界面语言等行为在协议之外，与之前相同。
 
 **预设**（2026-12-15 核对；页面无法直接访问的部分来自搜索引擎对官方文档的摘录，已在下表注明）
@@ -311,14 +309,14 @@ Base URL 本身以 `/chat/completions` 结尾（旧版迁移来的完整地址�
 |---|---|---|---|---|---|
 | 阿里云百炼（通义） | 北京 `https://dashscope.aliyuncs.com/compatible-mode/v1`；新加坡 `https://dashscope-intl.aliyuncs.com/compatible-mode/v1`；弗吉尼亚 `https://dashscope-us.aliyuncs.com/compatible-mode/v1`；填业务空间 ID 时 `https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1` / `…ap-southeast-1.maas…` | `qwen-asr`，`qwen3-asr-flash` | `qwen-flash`（备选 qwen-plus、qwen-turbo、qwen3-max） | `qwen-plus` | `dashscope-tts`，`qwen3-tts-flash`，音色 `Cherry` |
 | OpenAI (ChatGPT) | `https://api.openai.com/v1` | `openai-transcriptions`，`gpt-transcribe`（备选 gpt-4o-mini-transcribe、gpt-4o-transcribe） | `gpt-5.4-mini` | `gpt-5.4-mini` | `openai-speech`，`gpt-4o-mini-tts`，音色 `alloy`（共 13 个：alloy、ash、ballad、coral、echo、fable、nova、onyx、sage、shimmer、verse、marin、cedar） |
-| DeepSeek | `https://api.deepseek.com` | `deepseek-asr`（`/v1/tools/asr`，无模型） | `deepseek-flash`（备选 deepseek-v4-pro） | `deepseek-flash` | `deepseek-tts`（`/v1/tools/tts`），音色 `stella` / `tide` |
 | 自定义 OpenAI 兼容 | 自填 | `chat-audio`，模型自填 | 自填 | 自填 | `openai-speech`，自填 |
 
 来源与说明：
 
-- DeepSeek：<https://api-docs.deepseek.com/>（base URL、`deepseek-flash` 现由 DeepSeek-V4.1-Flash 提供、`deepseek-v4-pro`）、
-  <https://api-docs.deepseek.com/guides/asr>（multipart `file`；16-bit PCM WAV 或 Ogg Opus；≤ 8 MiB、≤ 120 秒；无语言参数，自动识别；同时进行中最多 50 个请求）、
-  <https://api-docs.deepseek.com/guides/tts>（`text`、`voice_id` = stella/tide、`format` = wav/pcm；返回音频流；无模型、无语速）。三页均直接读取。
+- **DeepSeek 预设已移除**（2026-12-16，用户决定）。旧版保存的 `Preset: "deepseek"` 档案在读取时改成 `custom`（地址和密钥不变；名称为空时填 “DeepSeek”）：
+  DeepSeek 的聊天接口兼容 OpenAI，翻译和会议要点照常可用。`deepseek-asr` / `deepseek-tts` 协议 id 在读取时清空（TTS 同时清空音色），
+  该功能回到自定义预设的默认协议（`chat-audio` / `openai-speech`），因为没有模型而显示「未就绪」，需要用户另选服务商或填写模型
+  （`ApiFeatures::drop_unknown_protocols`，测试 `saved_deepseek_profiles_load_as_custom_and_drop_their_protocols`）。
 - 阿里云百炼：<https://help.aliyun.com/en/model-studio/base-url>（三个地域的兼容模式地址；业务空间专属域名；API Key 按地域区分）、
   <https://help.aliyun.com/en/model-studio/qwen-asr-api-reference>（`qwen3-asr-flash` 走兼容模式 `chat/completions`，音频放 `input_audio.data`，`asr_options` 不是 OpenAI 标准参数、用 `extra_body` 传）、
   <https://help.aliyun.com/en/model-studio/qwen-tts-api>（`qwen3-tts-flash` 走 DashScope 原生 `multimodal-generation/generation`，`output.audio.url` 有效 24 小时，**没有** OpenAI 兼容的 `/audio/speech`）、
@@ -371,7 +369,7 @@ Base URL 本身以 `/chat/completions` 结尾（旧版迁移来的完整地址�
 | `VoiceMinHoldMs` | number | 300 | 0..=2000 |
 | `VoiceMaxHoldSeconds` | number | 60 | 5..=300 |
 
-`ApiFeatures.SpeechTranslation` 仍是普通的 `FeatureSettings`（`ProviderId` / `Model` / `Protocol` / `Voice`）。`Protocol` 是 `qwen-livetranslate` 或 `pipeline`（`VoiceProtocol`）。百炼预设：模型 `qwen3.5-livetranslate-flash-realtime`，候选再加 `qwen3.8-livetranslate-flash-realtime`，音色 `Tina`。OpenAI、DeepSeek、自定义预设的协议是 `pipeline`。空的 `ProviderId` 回落主服务商。`ApiSettingsVersion` 仍是 1，不因此再迁移一次。
+`ApiFeatures.SpeechTranslation` 仍是普通的 `FeatureSettings`（`ProviderId` / `Model` / `Protocol` / `Voice`）。`Protocol` 是 `qwen-livetranslate` 或 `pipeline`（`VoiceProtocol`）。百炼预设：模型 `qwen3.5-livetranslate-flash-realtime`，候选再加 `qwen3.8-livetranslate-flash-realtime`，音色 `Tina`。OpenAI、自定义预设的协议是 `pipeline`。空的 `ProviderId` 回落主服务商。`ApiSettingsVersion` 仍是 1，不因此再迁移一次。
 
 **播放设备**（`kiku-audio`，`RenderDevice`，camelCase）：`render_devices()` 列出已启用的输出端点；`find_vb_cable_input()` 找名称含 “CABLE Input” 的那个；`vb_cable_output_present()` 看采集端点里有没有 “CABLE Output”。
 

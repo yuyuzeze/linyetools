@@ -15,10 +15,6 @@ pub enum Endpoint {
     AudioSpeech,
     /// `{base}/models` (connection test).
     Models,
-    /// `{origin}/v1/tools/asr` (DeepSeek).
-    DeepSeekAsr,
-    /// `{origin}/v1/tools/tts` (DeepSeek).
-    DeepSeekTts,
     /// `{host}/api/v1/services/aigc/multimodal-generation/generation` (DashScope native; the
     /// host is the base URL before `/compatible-mode`).
     DashScopeTts,
@@ -33,14 +29,12 @@ impl Endpoint {
         match p {
             AsrProtocol::ChatAudio | AsrProtocol::QwenAsr => Self::Chat,
             AsrProtocol::OpenAiTranscriptions => Self::AudioTranscriptions,
-            AsrProtocol::DeepSeekAsr => Self::DeepSeekAsr,
         }
     }
 
     pub fn for_tts(p: TtsProtocol) -> Self {
         match p {
             TtsProtocol::OpenAiSpeech => Self::AudioSpeech,
-            TtsProtocol::DeepSeekTts => Self::DeepSeekTts,
             TtsProtocol::DashScopeTts => Self::DashScopeTts,
         }
     }
@@ -82,8 +76,6 @@ pub fn endpoint_url(base: &str, exact_chat_url: bool, endpoint: Endpoint) -> Res
         Endpoint::AudioTranscriptions => url.set_path(&format!("{root}/audio/transcriptions")),
         Endpoint::AudioSpeech => url.set_path(&format!("{root}/audio/speech")),
         Endpoint::Models => url.set_path(&format!("{root}/models")),
-        Endpoint::DeepSeekAsr => origin_path("/v1/tools/asr", &mut url),
-        Endpoint::DeepSeekTts => origin_path("/v1/tools/tts", &mut url),
         Endpoint::DashScopeTts => {
             let lower = root.to_ascii_lowercase();
             let prefix = lower.find("/compatible-mode").map_or("", |at| &root[..at]);
@@ -178,7 +170,7 @@ pub fn probe_settings(provider: &ApiProvider, base_url: &str) -> ApiSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kiku_config::api::{resolve_feature, ApiFeatures, FeatureSettings, PRESET_BAILIAN, PRESET_DEEPSEEK, PRESET_OPENAI};
+    use kiku_config::api::{resolve_feature, ApiFeatures, FeatureSettings, PRESET_BAILIAN, PRESET_CUSTOM, PRESET_OPENAI};
 
     #[test]
     fn urls_per_protocol() {
@@ -188,10 +180,9 @@ mod tests {
         assert_eq!(endpoint_url(oa, false, Endpoint::AudioSpeech).unwrap(), "https://api.openai.com/v1/audio/speech");
         assert_eq!(endpoint_url(oa, false, Endpoint::Models).unwrap(), "https://api.openai.com/v1/models");
 
+        // An OpenAI-compatible host without /v1 (e.g. a former DeepSeek profile, now custom).
         let ds = "https://api.deepseek.com";
         assert_eq!(endpoint_url(ds, false, Endpoint::Chat).unwrap(), "https://api.deepseek.com/chat/completions");
-        assert_eq!(endpoint_url(ds, false, Endpoint::DeepSeekAsr).unwrap(), "https://api.deepseek.com/v1/tools/asr");
-        assert_eq!(endpoint_url("https://api.deepseek.com/v1", false, Endpoint::DeepSeekTts).unwrap(), "https://api.deepseek.com/v1/tools/tts");
 
         let bl = "https://dashscope.aliyuncs.com/compatible-mode/v1";
         assert_eq!(endpoint_url(bl, false, Endpoint::Chat).unwrap(), "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions");
@@ -208,7 +199,7 @@ mod tests {
         let full = "https://res.example/openai/deployments/d/chat/completions?code=x";
         assert_eq!(endpoint_url(full, false, Endpoint::Chat).unwrap(), full);
         assert_eq!(endpoint_url(full, false, Endpoint::AudioSpeech).unwrap(), "https://res.example/openai/deployments/d/audio/speech?code=x");
-        assert_eq!(endpoint_url("https://api.deepseek.com/chat/completions", false, Endpoint::DeepSeekAsr).unwrap(), "https://api.deepseek.com/v1/tools/asr");
+        assert_eq!(endpoint_url("https://api.deepseek.com/chat/completions", false, Endpoint::AudioTranscriptions).unwrap(), "https://api.deepseek.com/audio/transcriptions");
 
         // Exact gateway URL: chat only.
         let gw = "https://gw.example/invoke?code=1";
@@ -244,12 +235,12 @@ mod tests {
     fn feature_settings_carry_provider_and_protocol() {
         let providers = vec![
             ApiProvider { id: "a".into(), preset: PRESET_OPENAI.into(), timeout_seconds: 77, max_retries: 4, api_version: "v".into(), ..ApiProvider::default() },
-            ApiProvider { id: "b".into(), preset: PRESET_DEEPSEEK.into(), ..ApiProvider::default() },
+            ApiProvider { id: "b".into(), preset: PRESET_CUSTOM.into(), ..ApiProvider::default() },
             ApiProvider { id: "c".into(), preset: PRESET_BAILIAN.into(), exact_chat_url: true, ..ApiProvider::default() },
         ];
         let mut features = ApiFeatures::default();
         features.translation.model = "gpt-5.4-mini".into();
-        features.asr = FeatureSettings { provider_id: "b".into(), max_concurrency: 3, ..FeatureSettings::default() };
+        features.asr = FeatureSettings { provider_id: "b".into(), max_concurrency: 3, protocol: "openai-transcriptions".into(), ..FeatureSettings::default() };
         features.tts = FeatureSettings { provider_id: "c".into(), ..FeatureSettings::default() };
 
         let tr = settings_for(&resolve_feature(&providers, "a", &features, Feature::Translation).unwrap(), "https://api.openai.com/v1");
@@ -258,9 +249,9 @@ mod tests {
         assert_eq!(tr.dialect, kiku_config::api::ChatDialect::OpenAi);
         assert!(tr.config_error.is_none());
 
-        let asr = settings_for(&resolve_feature(&providers, "a", &features, Feature::Asr).unwrap(), "https://api.deepseek.com");
-        assert_eq!(asr.endpoint, "https://api.deepseek.com/v1/tools/asr");
-        assert_eq!(asr.asr_protocol, AsrProtocol::DeepSeekAsr);
+        let asr = settings_for(&resolve_feature(&providers, "a", &features, Feature::Asr).unwrap(), "https://gw.example/v1");
+        assert_eq!(asr.endpoint, "https://gw.example/v1/audio/transcriptions");
+        assert_eq!(asr.asr_protocol, AsrProtocol::OpenAiTranscriptions);
         assert_eq!(asr.max_concurrency, 3);
         assert!(asr.api_version.is_empty());
 

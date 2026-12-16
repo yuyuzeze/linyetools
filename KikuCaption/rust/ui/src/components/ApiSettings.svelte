@@ -6,6 +6,8 @@
     errorText,
     FEATURE_FIELD,
     FEATURES,
+    NO_HINT_PROTOCOLS,
+    NO_MODEL_PROTOCOLS,
     TTS_PROTOCOLS,
     VOICE_PROTOCOLS,
     type ApiConfigView,
@@ -99,7 +101,12 @@
   function needsModel(f: FeatureKey, fs: FeatureSettings) {
     const p = protocolOf(f, fs);
     if (f === "speech-translation") return p === "qwen-livetranslate";
-    return p !== "deepseek-asr" && p !== "deepseek-tts";
+    return f !== "translation" && f !== "summary" ? NO_MODEL_PROTOCOLS.indexOf(p) < 0 : true;
+  }
+
+  /** The dictionary reaches the recognizer as a prompt or phrase list. */
+  function supportsHints(p: string) {
+    return NO_HINT_PROTOCOLS.indexOf(p) < 0;
   }
 
   function protocolsFor(f: FeatureKey): string[] {
@@ -495,7 +502,7 @@
             {/if}
           </div>
           {#if !fp}<span class="small warnc">{t("Api.Unsupported")}</span>{/if}
-          {#if f === "asr" && proto === "deepseek-asr"}<span class="small muted">{t("Api.HintsUnsupported")}</span>{/if}
+          {#if f === "asr" && !supportsHints(proto)}<span class="small muted">{t("Api.HintsUnsupported")}</span>{/if}
           {#if f === "translation"}<span class="small muted">{t("Api.TranslationTarget", langName(uiTarget(app.settings?.UiLanguage ?? "zh-CN")))}</span>{/if}
           {#if f === "speech-translation" && proto === "pipeline"}<span class="small muted">{t("Api.VoicePipelineHint")}</span>{/if}
           {#if f === "speech-translation" && proto === "qwen-livetranslate"}<span class="small muted">{t("Api.VoiceLiveHint")}</span>{/if}

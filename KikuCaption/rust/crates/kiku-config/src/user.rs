@@ -263,6 +263,7 @@ impl UserSettings {
         if !self.api_providers.iter().any(|p| p.id == self.primary_provider_id) {
             self.primary_provider_id = self.api_providers.first().map(|p| p.id.clone()).unwrap_or_default();
         }
+        self.api_features.drop_unknown_protocols();
         for f in crate::api::Feature::ALL {
             let fs = self.api_features.get_mut(f);
             fs.max_concurrency = clamp(fs.max_concurrency, &crate::api::ASR_MAX_CONCURRENCY);

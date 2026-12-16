@@ -784,19 +784,19 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kiku_config::api::{ApiProvider, FeatureSettings, PRESET_DEEPSEEK, PRESET_OPENAI};
+    use kiku_config::api::{ApiProvider, FeatureSettings, PRESET_CUSTOM, PRESET_OPENAI};
 
     fn settings_with_providers() -> UserSettings {
         let mut s = UserSettings {
             api_providers: vec![
                 ApiProvider { id: "oa".into(), preset: PRESET_OPENAI.into(), ..ApiProvider::default() },
-                ApiProvider { id: "ds".into(), preset: PRESET_DEEPSEEK.into(), ..ApiProvider::default() },
+                ApiProvider { id: "gw".into(), preset: PRESET_CUSTOM.into(), ..ApiProvider::default() },
             ],
             primary_provider_id: "oa".into(),
             ..UserSettings::default()
         };
         s.api_features.translation.model = "gpt-5.4-mini".into();
-        s.api_features.asr = FeatureSettings { provider_id: "ds".into(), max_concurrency: 4, ..FeatureSettings::default() };
+        s.api_features.asr = FeatureSettings { provider_id: "gw".into(), max_concurrency: 4, protocol: "openai-transcriptions".into(), ..FeatureSettings::default() };
         s
     }
 
@@ -806,24 +806,24 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let secrets = Arc::new(SecretStore::new(dir.path()).unwrap());
         secrets.save_provider_url("oa", "https://api.openai.com/v1").unwrap();
-        secrets.save_provider_url("ds", "https://api.deepseek.com").unwrap();
-        secrets.save_provider_key("ds", "ds-key").unwrap();
+        secrets.save_provider_url("gw", "https://gw.example/v1").unwrap();
+        secrets.save_provider_key("gw", "gw-key").unwrap();
         let s = settings_with_providers();
 
         let tr = live_feature_settings(&s, &secrets, Feature::Translation);
         assert_eq!((tr.endpoint.as_str(), tr.model.as_str()), ("https://api.openai.com/v1/chat/completions", "gpt-5.4-mini"));
         let asr = live_feature_settings(&s, &secrets, Feature::Asr);
-        assert_eq!(asr.endpoint, "https://api.deepseek.com/v1/tools/asr");
+        assert_eq!(asr.endpoint, "https://gw.example/v1/audio/transcriptions");
         assert_eq!(asr_concurrency(&s), 4);
 
         let shared = Arc::new(Mutex::new(s.clone()));
         let asr_keys = FeatureKeys { feature: Feature::Asr, settings: shared.clone(), secrets: secrets.clone() };
-        assert_eq!(asr_keys.api_key().unwrap(), "ds-key");
+        assert_eq!(asr_keys.api_key().unwrap(), "gw-key");
         let tr_keys = FeatureKeys { feature: Feature::Translation, settings: shared.clone(), secrets: secrets.clone() };
         assert!(tr_keys.api_key().unwrap_err().contains("未配置"));
-        // Moving translation to the DeepSeek provider applies to the next request.
-        shared.lock().unwrap().api_features.translation.provider_id = "ds".into();
-        assert_eq!(tr_keys.api_key().unwrap(), "ds-key");
+        // Moving translation to the gateway provider applies to the next request.
+        shared.lock().unwrap().api_features.translation.provider_id = "gw".into();
+        assert_eq!(tr_keys.api_key().unwrap(), "gw-key");
     }
 
     #[test]

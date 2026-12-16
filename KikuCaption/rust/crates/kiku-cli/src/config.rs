@@ -450,6 +450,8 @@ pub(crate) fn load_app_snapshot_from(
             .iter()
             .find(|p| p.id == wanted)
             .or_else(|| settings.api_providers.iter().find(|p| p.display_name().eq_ignore_ascii_case(wanted)))
+            // A preset id (`--provider azure`): the first provider of that kind.
+            .or_else(|| settings.api_providers.iter().find(|p| p.preset.eq_ignore_ascii_case(wanted)))
             .cloned()
             .ok_or_else(|| {
                 let names: Vec<String> = settings.api_providers.iter().map(|p| format!("{} ({})", p.display_name(), p.id)).collect();
@@ -709,9 +711,11 @@ mod tests {
         let env = ApiOverride { endpoint: Some("https://gw.example/v1/audio/transcriptions".into()), ..ApiOverride::default() };
         let r = resolve_api(&flags, &env, None, ASR_DEFAULTS).unwrap();
         assert_eq!((r.asr_protocol, r.dialect), (AsrProtocol::OpenAiTranscriptions, ChatDialect::Classic));
-        let tts = ApiOverride { protocol: Some("deepseek-tts".into()), voice: Some("tide".into()), ..ApiOverride::default() };
+        let tts = ApiOverride { protocol: Some("dashscope-tts".into()), voice: Some("Cherry".into()), ..ApiOverride::default() };
         let r = resolve_api(&tts, &ApiOverride::default(), None, TTS_DEFAULTS).unwrap();
-        assert_eq!((r.tts_protocol, r.voice.as_str()), (TtsProtocol::DeepSeekTts, "tide"));
+        assert_eq!((r.tts_protocol, r.voice.as_str()), (TtsProtocol::DashScopeTts, "Cherry"));
+        let gone = ApiOverride { protocol: Some("deepseek-tts".into()), ..ApiOverride::default() };
+        assert!(resolve_api(&gone, &ApiOverride::default(), None, TTS_DEFAULTS).is_err(), "removed protocols are rejected");
         let bad = ApiOverride { protocol: Some("smtp".into()), ..ApiOverride::default() };
         assert!(resolve_api(&bad, &ApiOverride::default(), None, ASR_DEFAULTS).unwrap_err().contains("chat-audio"));
     }
@@ -758,14 +762,14 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn provider_override_switches_every_feature() {
-        use kiku_config::api::{ApiProvider, PRESET_BAILIAN, PRESET_DEEPSEEK};
+        use kiku_config::api::{ApiProvider, PRESET_BAILIAN, PRESET_OPENAI};
         let dir = tempfile::tempdir().unwrap();
         let store = UserSettingsStore::new(dir.path(), dir.path()).unwrap();
         let mut settings = kiku_config::UserSettings {
             api_settings_version: kiku_config::api::API_SETTINGS_VERSION,
             api_providers: vec![
                 ApiProvider { id: "bl".into(), preset: PRESET_BAILIAN.into(), name: "百炼".into(), ..ApiProvider::default() },
-                ApiProvider { id: "ds".into(), preset: PRESET_DEEPSEEK.into(), name: "DS".into(), ..ApiProvider::default() },
+                ApiProvider { id: "oa".into(), preset: PRESET_OPENAI.into(), name: "OA".into(), ..ApiProvider::default() },
             ],
             primary_provider_id: "bl".into(),
             ..kiku_config::UserSettings::default()
@@ -775,8 +779,8 @@ mod tests {
         let secrets_dir = dir.path().join("secrets");
         let secrets = SecretStore::new(&secrets_dir).unwrap();
         secrets.save_provider_url("bl", "https://dashscope.aliyuncs.com/compatible-mode/v1").unwrap();
-        secrets.save_provider_url("ds", "https://api.deepseek.com").unwrap();
-        secrets.save_provider_key("ds", "ds-key").unwrap();
+        secrets.save_provider_url("oa", "https://api.openai.com/v1").unwrap();
+        secrets.save_provider_key("oa", "oa-key").unwrap();
 
         let snap = load_app_snapshot_from(dir.path(), &secrets_dir, None).unwrap();
         let tr = snap.feature(Feature::Translation).unwrap();
@@ -784,13 +788,15 @@ mod tests {
         assert_eq!(snap.feature(Feature::Tts).unwrap().endpoint, "https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation");
         assert!(tr.api_key.is_empty());
 
-        let snap = load_app_snapshot_from(dir.path(), &secrets_dir, Some("ds")).unwrap();
+        let snap = load_app_snapshot_from(dir.path(), &secrets_dir, Some("oa")).unwrap();
         let tr = snap.feature(Feature::Translation).unwrap();
-        assert_eq!((tr.model.as_str(), tr.api_key.expose()), ("deepseek-flash", "ds-key"));
+        assert_eq!((tr.model.as_str(), tr.api_key.expose()), ("gpt-5.4-mini", "oa-key"));
         let asr = snap.feature(Feature::Asr).unwrap();
-        assert_eq!((asr.endpoint.as_str(), asr.asr_protocol), ("https://api.deepseek.com/v1/tools/asr", AsrProtocol::DeepSeekAsr));
-        assert_eq!(snap.feature(Feature::Tts).unwrap().voice, "stella");
+        assert_eq!((asr.endpoint.as_str(), asr.asr_protocol), ("https://api.openai.com/v1/audio/transcriptions", AsrProtocol::OpenAiTranscriptions));
+        assert_eq!(snap.feature(Feature::Tts).unwrap().voice, "alloy");
         assert!(load_app_snapshot_from(dir.path(), &secrets_dir, Some("百炼")).is_ok(), "by name");
-        assert!(load_app_snapshot_from(dir.path(), &secrets_dir, Some("nope")).unwrap_err().contains("DS (ds)"));
+        let by_preset = load_app_snapshot_from(dir.path(), &secrets_dir, Some("openai")).unwrap();
+        assert_eq!(by_preset.feature(Feature::Translation).unwrap().provider, "OA", "by preset id");
+        assert!(load_app_snapshot_from(dir.path(), &secrets_dir, Some("nope")).unwrap_err().contains("OA (oa)"));
     }
 }

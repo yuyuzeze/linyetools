@@ -59,7 +59,7 @@
 - `Feature::SpeechTranslation`，序列化 `"speech-translation"`，加入 `Feature::ALL`
 - `ApiFeatures.speech_translation: FeatureSettings`（复用 provider_id / model / protocol / voice）
 - 协议字符串：`"qwen-livetranslate"` | `"pipeline"`（`VoiceProtocol` 枚举，含 `as_str`/`parse`）
-- 预设：百炼 → protocol `qwen-livetranslate`，model `qwen3.5-livetranslate-flash-realtime`，候选 [3.5, `qwen3.8-livetranslate-flash-realtime`]，voice `Tina`；OpenAI / DeepSeek / 自定义 → `pipeline`
+- 预设：百炼 → protocol `qwen-livetranslate`，model `qwen3.5-livetranslate-flash-realtime`，候选 [3.5, `qwen3.8-livetranslate-flash-realtime`]，voice `Tina`；OpenAI / 自定义 → `pipeline`
 - 空 provider_id 回落主服务商（沿用现有 normalize/fill_empty_features），不提升 `API_SETTINGS_VERSION`
 
 `user.rs`（`UserSettings`，JSON PascalCase，全部 serde default）

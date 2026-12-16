@@ -257,7 +257,7 @@ export interface Dictionary {
 /** A provider profile (`settings.json` → `ApiProviders`). Base URL and key are DPAPI secrets. */
 export interface ApiProvider {
   Id: string;
-  /** bailian | openai | deepseek | custom */
+  /** bailian | openai | custom */
   Preset: string;
   Name: string;
   Region: string;
@@ -300,9 +300,13 @@ export const FEATURE_FIELD: Record<FeatureKey, keyof ApiFeatures> = {
   "speech-translation": "SpeechTranslation",
 };
 
-export const ASR_PROTOCOLS = ["chat-audio", "qwen-asr", "openai-transcriptions", "deepseek-asr"];
-export const TTS_PROTOCOLS = ["openai-speech", "deepseek-tts", "dashscope-tts"];
+export const ASR_PROTOCOLS = ["chat-audio", "qwen-asr", "openai-transcriptions"];
+export const TTS_PROTOCOLS = ["openai-speech", "dashscope-tts"];
 export const VOICE_PROTOCOLS = ["qwen-livetranslate", "pipeline"];
+/** ASR / TTS protocols whose endpoint takes no model name. */
+export const NO_MODEL_PROTOCOLS: string[] = [];
+/** ASR protocols that cannot pass the dictionary to the recognizer. */
+export const NO_HINT_PROTOCOLS: string[] = [];
 
 export interface FeaturePresetView {
   protocol: string;
