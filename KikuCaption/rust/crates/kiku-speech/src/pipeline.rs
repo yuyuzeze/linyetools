@@ -59,8 +59,10 @@ pub enum FinalizeReason {
 pub enum CaptionEvent {
     State(CaptionPipelineState),
     /// Local mode: `partial_text` is the latest hypothesis of the open segment and `stable_text`
-    /// is empty. API mode: both empty, meaning "someone is speaking / a segment is being
-    /// transcribed" (an activity indicator, no text).
+    /// is empty. Segmented API mode: both empty, meaning "someone is speaking / a segment is being
+    /// transcribed" (an activity indicator, no text). Streaming API mode: `stable_text` is the
+    /// confirmed text not yet emitted as a final and `partial_text` the provisional tail (both
+    /// empty when speech starts).
     Partial { partial_text: String, stable_text: String },
     /// A finished caption. `speaker` is "S1", "S2", ... when speaker labels are enabled.
     /// `language` is `ja` in local mode, and the detected language (`ja`/`zh`/`en`/`ko`/`und`) in API mode.
@@ -92,6 +94,8 @@ pub struct CaptionMetrics {
     pub empty_candidate_count: u64,
     /// Segments dropped after a failed decode or request.
     pub failed_segment_count: u64,
+    /// Streaming API mode: audio sent to the server (billed per second), replays included.
+    pub streamed_audio_seconds: f64,
 }
 
 /// How often to re-decode the open segment, and how long stop waits for a final already running.

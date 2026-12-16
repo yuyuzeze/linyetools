@@ -2,9 +2,12 @@
 //!
 //! * Local CTC ([`LocalVadPipeline`]: Silero VAD segments, one decode per closed segment, live
 //!   partials of the segment that is still open).
-//! * LLM API ([`SegmentedApiPipeline`]: the same VAD cuts, one request each, finals in order).
+//! * Cloud API, segmented ([`SegmentedApiPipeline`]: the same VAD cuts, one request each, finals
+//!   in order).
+//! * Cloud API, streaming ([`StreamingApiPipeline`]: one realtime connection, live partials,
+//!   sentences cut from the confirmed text).
 //!
-//! [`CaptionEngine`] starts either one. [`transcribe_file_pcm`] transcribes whole files (the audio
+//! [`CaptionEngine`] starts any of them. [`transcribe_file_pcm`] transcribes whole files (the audio
 //! page and the CLI). Speaker labels come from [`SpeakerClusterer`]. The models themselves live
 //! behind the traits in [`engines`] (implemented in `kiku-sherpa` and `kiku-ai`).
 
@@ -16,8 +19,10 @@ pub mod local;
 pub mod options;
 pub mod pipeline;
 pub mod prewarm;
+pub mod sentence;
 pub mod speaker;
 pub mod split;
+pub mod stream;
 pub mod wav;
 
 pub use api::{ApiCaptionSession, ApiPipelineOptions, SegmentedApiPipeline};
@@ -34,6 +39,10 @@ pub use pipeline::{
 };
 pub use prewarm::SpeechRecognizerPrewarmer;
 pub use split::{split_long_speech, split_long_speech_switchable, SplitOptions, SplittingVad};
+pub use stream::{
+    is_permanent_stream_error, StreamCaptionSession, StreamCommand, StreamConnection, StreamEvent, StreamOptions, StreamingApiPipeline,
+    StreamingRecognizer,
+};
 pub use speaker::{SpeakerClusterer, SpeakerConfig, MIN_SPEAKER_SEGMENT};
 pub use wav::{read_pcm16_mono, write_test_wav};
 
