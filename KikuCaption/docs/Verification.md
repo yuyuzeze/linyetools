@@ -312,3 +312,18 @@ DeepSeek 预设移除（旧档案读成 `custom`）；新增 Azure 预设：语�
 
 需要在程序里手工确认（需要 Azure Speech 资源的密钥和区域）：服务商「测试」；语音识别（快速转写，auto 与指定语言）与语音合成「测试」；
 语音同传「测试」（播放译文语音）；按住热键说话时的延迟、源语言 auto 的语种识别、自定义音色、资源终结点与代理；缺少 VC++ 运行库时的提示。
+
+## 2026-12-16 精简 appsettings、去掉默认词典、旧字段不再写回
+
+日志保留天数只留在 `appsettings.json` 的 `Storage.LogRetentionDays`，设置页不再编辑它。随包样例只保留程序会读的 Speech / Translation / Storage / ModelDownload。新安装的词典是空的；已有 `dictionaries.json` 在没有种子时不会被改写。`Translation*`（除 `TranslationEnabled`）和 `AsrApi*` 仍能从旧 `settings.json` 读入并完成一次迁移，保存后这些键不再出现。`TimelineWidth` 已删除。没有启动桌面程序点选设置页。
+
+`scripts/cargo-ucrt.sh test --workspace` 没有一次跑完：第一次停在 `kiku-recording` 的 `previews_include_a_screen_when_a_monitor_exists`（能枚举到屏幕，但缩略图不是 PNG data URL，与本次配置改动无关）。跳过该项后，翻译队列的重试测试和 DPAPI「密文不含 `sk`」测试各失败过一次，单独重跑通过。下面的数字是各 crate 最后一次通过的结果，合计 **393 通过，1 忽略**（`kiku-audio` 的真机播放），屏幕缩略图那 1 项未计入。
+
+| 命令 | 结果 |
+|---|---|
+| `scripts/cargo-ucrt.sh test --workspace`（屏幕缩略图项跳过；两处偶发失败已重跑） | 393 通过，1 忽略。kiku-ai 55 + `queue` 7、kiku-app 24、kiku-audio 6 + `real_devices` 2、kiku-cli 26 + `local_transcribe` 1、kiku-components 30、kiku-config 36、kiku-core 35、kiku-ctc 23 + `real` 1、kiku-recording 15 + `real_ffmpeg` 1、kiku-sherpa 36 + `real` 8、kiku-speech 32、kiku-storage 1 + `storage` 15、kiku-voice 39 |
+| `scripts/cargo-ucrt.sh clippy --no-deps -p kiku-config -p kiku-app --tests -- -D warnings` | 无告警 |
+| `scripts/cargo-ucrt.sh build -p kiku-app` | 成功（dev）。第一次因 C: 磁盘空间不足（os error 112）失败，清掉 `target/debug/incremental` 后重试成功 |
+| `npm run check` / `npm run build`（`rust/ui`） | 0 错误 0 警告 / 成功（JS 314.52 KB / gzip 98.95 KB） |
+
+发布脚本不复制 `appsettings.json`，无需改脚本。设置页去掉「日志保留天数」之后没有在程序里点过保存。

@@ -7,7 +7,7 @@ use kiku_components::{
     model_directory, probe_sherpa_runtime, sherpa_runtime_dir, LocalModelType, ModelCatalog, ModelDownloadCoordinator,
     ModelDownloadOptions, ModelLease, ModelUsageRegistry, ReqwestTransport, SecureDownloader, SILERO_VAD, SPEAKER_CAMPPLUS,
 };
-use kiku_config::{user_data_dir, AppConfig, DictionaryStore, SecretStore, SpeechContext, UserSettings, UserSettingsStore};
+use kiku_config::{user_data_dir, AppConfig, DictionaryStore, SecretStore, UserSettings, UserSettingsStore};
 use kiku_core::session::SessionStateMachine;
 use kiku_core::CaptionMode;
 use kiku_ctc::{HotwordCtcConfig, HotwordCtcRecognizer};
@@ -21,7 +21,6 @@ use kiku_speech::{
     SpeechRecognizerPrewarmer, TranscriberLoader, VadFactory, VoiceActivityDetector,
 };
 use kiku_storage::{Exporter, SessionRecorder, StorageOptions, TranscriptStore};
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
@@ -175,17 +174,8 @@ impl AppState {
             Err(e) => tracing::error!(error = %e, "API settings migration failed"),
         }
 
-        let mut seeds = BTreeMap::new();
-        for (lang, ctx) in &config.speech.contexts {
-            seeds.insert(
-                lang.clone(),
-                SpeechContext {
-                    initial_prompt: Some(ctx.initial_prompt.clone()).filter(|s| !s.trim().is_empty()),
-                    hotwords: ctx.hotwords.clone(),
-                },
-            );
-        }
-        let dictionaries = Arc::new(DictionaryStore::open(&data, seeds).map_err(|e| e.to_string())?);
+        // No shipped dictionary. An existing dictionaries.json is left as the user saved it.
+        let dictionaries = Arc::new(DictionaryStore::open(&data, Default::default()).map_err(|e| e.to_string())?);
 
         let model_dir = model_directory(base, config.speech.model_directory.as_deref());
         let sherpa = Arc::new(SherpaSlot::new(sherpa_runtime_dir(base)));
@@ -300,10 +290,7 @@ impl AppState {
     }
 
     /// Persists settings and pushes the translation and ASR ones into the live API settings.
-    pub fn store_settings(&self, mut settings: UserSettings) -> Result<(), String> {
-        // The live target is the UI language. Keep the stored field aligned so older readers
-        // and the CLI still see a concrete language after the next save.
-        settings.translation_target_language = kiku_core::ui_target_language(&settings.ui_language).into();
+    pub fn store_settings(&self, settings: UserSettings) -> Result<(), String> {
         self.settings_store.save(&settings).map_err(|e| e.to_string())?;
         *self.settings.lock().unwrap_or_else(|p| p.into_inner()) = settings.clone();
         self.sync_api_settings(&settings);

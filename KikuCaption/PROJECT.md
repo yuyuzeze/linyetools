@@ -225,8 +225,8 @@ SQLite 至少包含 `MeetingSession`、`TranscriptSegment` 和 `TranslationJob`�
 
 本地 CTC 对当前一句做周期性整段重识别，比较连续结果的稳定前缀，再决定 partial 与 final。CTC 足够快（4 线程时 RTF 约 0.05），不需要滑动窗口重叠。
 
-- partial 刷新间隔由 `appsettings.json` 的 `PartialIntervalMs` 控制（默认 2000 ms）。
-- 单句最长 `MaxSentenceSeconds`（默认 12 秒）。Parakeet CTC 导出在约 25 秒以上会变差，不要把更长的缓冲整段送入模型。
+- partial 刷新间隔由 `appsettings.json` 的 `PartialIntervalMs` 控制（默认 1000 ms）。
+- 一段语音最长 `VadMaxSpeechSeconds`（默认 15 秒）。Parakeet CTC 导出在约 25 秒以上会变差，不要把更长的缓冲整段送入模型。`MaxSentenceSeconds` 已从配置中删除。
 - UI 中 final 使用正常亮色，partial 使用较淡颜色。
 - partial 只存在内存/UI 中，不写入 SQLite。
 
@@ -264,12 +264,7 @@ API 模式不产生逐字 partial：VAD 检测到有人在说话时给出占位�
 ```json
 {
   "Speech": {
-    "Language": "ja",
-    "PartialIntervalMs": 2000,
-    "SilenceFinalMs": 700,
-    "StableRepeatCount": 2,
-    "MaxSentenceSeconds": 12,
-    "MaxWaitSeconds": 20,
+    "PartialIntervalMs": 1000,
     "ModelDirectory": "",
     "VadThreshold": 0.5,
     "VadMinSilenceMs": 500,
@@ -281,33 +276,21 @@ API 模式不产生逐字 partial：VAD 检测到有人在说话时给出占位�
   },
   "Translation": {
     "Enabled": false,
-    "Endpoint": "",
-    "Model": "",
-    "ApiVersion": "",
-    "AuthenticationMode": "ApiKey",
-    "TimeoutSeconds": 30,
-    "MaxRetries": 3,
-    "MaxQueueLength": 100
-  },
-  "Recording": {
-    "FrameRate": 15,
-    "PreferredEncoder": "h264_qsv",
-    "FallbackEncoder": "libx264",
-    "AudioSampleRate": 48000
-  },
-  "Subtitle": {
-    "FontSize": 26,
-    "Opacity": 0.85,
-    "MaxLines": 4,
-    "ClickThrough": false
+    "MaxConcurrency": 1,
+    "SourceLanguage": "ja"
   },
   "Storage": {
     "OutputDirectory": "Meetings",
     "MinimumFreeSpaceGb": 2,
     "LogRetentionDays": 14
+  },
+  "ModelDownload": {
+    "Enabled": true
   }
 }
 ```
+
+录制帧率、编码器和 FFmpeg 路径在用户设置里（`FrameRate`、`PreferredEncoder`、`FFmpegPath`）。字幕外观也在用户设置里。日志保留天数只在这里的 `Storage.LogRetentionDays`，不出现在设置页。旧文件里多出来的键会被忽略。
 
 配置启动时必须验证。敏感值只在安全存储中保存，示例配置和版本库中只能出现空值或占位符。环境变量可用于开发环境，但不得打印其值。
 

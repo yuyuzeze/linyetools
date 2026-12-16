@@ -17,7 +17,7 @@
 
 - 包含：`KikuCaption.exe`、`WebView2Loader.dll`、`edition.txt`、`tools/`、`README.md`、`docs/UserGuide.md`、`docs/Delivery.md`、
   `THIRD_PARTY_NOTICES.md`、`licenses/`。
-- 不含：模型、`appsettings.json`（缺省使用内置默认值；需要时由管理员放到 exe 旁）、`settings.json`、`secrets/`、`Meetings/`、`logs/`、`*.pdb`。
+- 不含：模型、`appsettings.json`（缺省使用内置默认值；需要时由管理员放到 exe 旁。样例只保留程序会读的 `Speech` / `Translation` / `Storage` / `ModelDownload`。旧文件里的 `Recording`、`Subtitle`、`RemoteResources`、`Updates` 以及已删的识别、翻译键会被忽略，文件仍能加载）、`settings.json`、`secrets/`、`Meetings/`、`logs/`、`*.pdb`。
 - 运行时依赖 Windows 11 自带的 WebView2 Runtime，无需另装运行时。
 - 识别运行库是 `tools/sherpa-onnx`（sherpa-onnx 2.0.4，进程内加载）。模型不随包发布。
 

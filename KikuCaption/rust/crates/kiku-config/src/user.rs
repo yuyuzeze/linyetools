@@ -49,33 +49,50 @@ pub struct UserSettings {
     pub enable_speech_recognition: bool,
     pub summary_output_language: Option<String>,
     pub translation_enabled: bool,
+    /// Legacy translation settings. `migrate_legacy` / `plan_migration` (and kiku-cli) still read
+    /// them from an old file. They are not written back, so a save drops the keys.
+    #[serde(skip_serializing)]
     pub translation_model: String,
+    #[serde(skip_serializing)]
     pub translation_api_version: String,
+    #[serde(skip_serializing)]
     pub translation_auth_mode: String,
+    #[serde(skip_serializing)]
     pub translation_header_name: String,
+    #[serde(skip_serializing)]
     pub translation_proxy: String,
+    /// Not read anymore (the live target is the UI language). Still accepted on load so an old
+    /// file does not have to be rewritten just to drop the key; a save omits it.
+    #[serde(skip_serializing)]
     pub translation_target_language: String,
+    #[serde(skip_serializing)]
     pub translation_timeout_seconds: i32,
+    #[serde(skip_serializing)]
     pub translation_max_retries: i32,
-    /// Multimodal LLM used by the `LlmApi` caption mode. Its endpoint and key are secrets
-    /// ([`crate::SecretStore`]), separate from the translation ones.
+    /// Legacy ASR API settings, same rule as the `Translation*` fields above: deserialized for
+    /// the one-time migration, never serialized.
+    #[serde(skip_serializing)]
     pub asr_api_model: String,
     /// Bearer | ApiKeyHeader | None.
+    #[serde(skip_serializing)]
     pub asr_api_auth_mode: String,
+    #[serde(skip_serializing)]
     pub asr_api_header_name: String,
+    #[serde(skip_serializing)]
     pub asr_api_proxy: String,
+    #[serde(skip_serializing)]
     pub asr_api_timeout_seconds: i32,
+    #[serde(skip_serializing)]
     pub asr_api_max_retries: i32,
+    #[serde(skip_serializing)]
     pub asr_api_max_concurrency: i32,
     pub subtitle_font_size: f64,
     pub subtitle_opacity: f64,
-    pub timeline_width: f64,
     pub click_through: bool,
     pub auto_scroll: bool,
     /// "zh-CN", "en-US" or "ja-JP".
     pub ui_language: String,
     pub load_recent_on_startup: bool,
-    pub log_retention_days: i32,
     pub default_show_overlay: bool,
     pub subtitle_font_family: String,
     pub subtitle_max_lines: i32,
@@ -159,12 +176,10 @@ impl Default for UserSettings {
             asr_api_max_concurrency: 2,
             subtitle_font_size: 26.0,
             subtitle_opacity: 0.85,
-            timeline_width: 430.0,
             click_through: false,
             auto_scroll: true,
             ui_language: "zh-CN".into(),
             load_recent_on_startup: false,
-            log_retention_days: 14,
             default_show_overlay: false,
             subtitle_font_family: "Segoe UI, Microsoft YaHei UI".into(),
             subtitle_max_lines: 4,
@@ -464,7 +479,8 @@ mod tests {
         store.save(&l.settings).unwrap();
         let text = std::fs::read_to_string(store.path()).unwrap();
         assert!(!text.contains("Whisper"), "{text}");
-        assert!(text.contains("\"CaptionMode\": \"LocalCtc\"") && text.contains("\"AsrApiMaxConcurrency\": 2"), "{text}");
+        assert!(text.contains("\"CaptionMode\": \"LocalCtc\""), "{text}");
+        assert!(!text.contains("AsrApi") && !text.contains("TranslationModel"), "{text}");
     }
 
     #[test]
@@ -588,6 +604,96 @@ mod tests {
         assert_eq!(custom.voice_monitor_volume, 0.6);
         assert_eq!((custom.voice_pre_roll_ms, custom.voice_min_hold_ms, custom.voice_max_hold_seconds), (1000, 2000, 5));
         assert!(custom.validate().is_empty());
+    }
+
+    #[test]
+    fn old_settings_load_migrate_and_save_without_retired_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = UserSettingsStore::new(dir.path(), dir.path()).unwrap();
+        std::fs::write(
+            store.path(),
+            r#"{
+                "RecognitionLanguage": "ja",
+                "LogRetentionDays": 30,
+                "TimelineWidth": 800,
+                "TranslationEnabled": true,
+                "TranslationModel": "gpt-x",
+                "TranslationApiVersion": "2024-02-01",
+                "TranslationAuthMode": "ApiKeyHeader",
+                "TranslationHeaderName": "api-key",
+                "TranslationProxy": "http://proxy:8080",
+                "TranslationTargetLanguage": "en",
+                "TranslationTimeoutSeconds": 45,
+                "TranslationMaxRetries": 5,
+                "AsrApiModel": "gpt-audio",
+                "AsrApiAuthMode": "Bearer",
+                "AsrApiHeaderName": "Authorization",
+                "AsrApiProxy": "http://asr-proxy",
+                "AsrApiTimeoutSeconds": 90,
+                "AsrApiMaxRetries": 4,
+                "AsrApiMaxConcurrency": 3,
+                "UiLanguage": "ja-JP"
+            }"#,
+        )
+        .unwrap();
+        let loaded = store.load();
+        assert!(!loaded.was_reset, "LogRetentionDays and TimelineWidth are unknown and must not reject the file");
+        let mut s = loaded.settings;
+        assert_eq!(s.recognition_language, "ja");
+        assert!(s.translation_enabled);
+        assert_eq!(s.translation_model, "gpt-x");
+        assert_eq!(s.translation_api_version, "2024-02-01");
+        assert_eq!(s.translation_auth_mode, "ApiKeyHeader");
+        assert_eq!(s.translation_header_name, "api-key");
+        assert_eq!(s.translation_proxy, "http://proxy:8080");
+        assert_eq!(s.translation_target_language, "en");
+        assert_eq!((s.translation_timeout_seconds, s.translation_max_retries), (45, 5));
+        assert_eq!(s.asr_api_model, "gpt-audio");
+        assert_eq!((s.asr_api_auth_mode.as_str(), s.asr_api_header_name.as_str(), s.asr_api_proxy.as_str()), ("Bearer", "Authorization", "http://asr-proxy"));
+        assert_eq!((s.asr_api_timeout_seconds, s.asr_api_max_retries, s.asr_api_max_concurrency), (90, 4, 3));
+        assert_eq!(s.ui_language, "ja-JP");
+
+        let secrets = crate::SecretStore::new(&dir.path().join("secrets")).unwrap();
+        let report = crate::api::migrate_legacy(&store, &mut s, &secrets, &crate::api::LegacyDefaults::default()).unwrap();
+        assert!(report.migrated);
+        assert_eq!(s.api_features.translation.model, "gpt-x");
+        assert_eq!(s.api_features.asr.model, "gpt-audio");
+        assert_eq!(s.api_features.asr.max_concurrency, 3);
+        assert_eq!(s.api_providers.len(), 2, "different auth and proxy stay two providers");
+        assert!(s.api_providers.iter().any(|p| p.proxy == "http://proxy:8080"));
+
+        let text = std::fs::read_to_string(store.path()).unwrap();
+        for key in [
+            "LogRetentionDays",
+            "TimelineWidth",
+            "TranslationModel",
+            "TranslationApiVersion",
+            "TranslationAuthMode",
+            "TranslationHeaderName",
+            "TranslationProxy",
+            "TranslationTargetLanguage",
+            "TranslationTimeoutSeconds",
+            "TranslationMaxRetries",
+            "AsrApiModel",
+            "AsrApiAuthMode",
+            "AsrApiHeaderName",
+            "AsrApiProxy",
+            "AsrApiTimeoutSeconds",
+            "AsrApiMaxRetries",
+            "AsrApiMaxConcurrency",
+        ] {
+            assert!(!text.contains(&format!("\"{key}\"")), "{key} still present:\n{text}");
+        }
+        assert!(text.contains("\"TranslationEnabled\": true"), "{text}");
+        assert!(text.contains("\"ApiProviders\""), "{text}");
+
+        let again = store.load().settings;
+        assert!(again.translation_enabled);
+        assert!(again.translation_model.is_empty() && again.asr_api_model.is_empty());
+        assert_eq!(again.translation_target_language, "zh");
+        assert_eq!(again.api_features.translation.model, "gpt-x");
+        assert_eq!(again.api_features.asr.max_concurrency, 3);
+        assert_eq!(again.ui_language, "ja-JP");
     }
 
     #[test]
