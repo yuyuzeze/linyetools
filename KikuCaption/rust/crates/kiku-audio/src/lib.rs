@@ -11,6 +11,8 @@ pub mod wav;
 
 pub const SAMPLE_RATE: u32 = 16_000;
 
+pub use devices::{find_vb_cable_input, render_devices, vb_cable_output_present, RenderDevice};
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum AudioError {
     #[error("{0}")]
