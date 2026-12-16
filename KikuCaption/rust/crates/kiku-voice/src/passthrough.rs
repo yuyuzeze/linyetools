@@ -267,7 +267,7 @@ mod tests {
     #[test]
     fn passthrough_plays_when_idle_and_is_capped() {
         let mut m = OutputMixer::new(RATE, true);
-        m.push_mic(&vec![1000; 50]);
+        m.push_mic(&[1000; 50]);
         let out = fill(&mut m, 50);
         // Fades in over 5 samples, then full level.
         assert!(out[0] < 1000 && out[0] >= 0);

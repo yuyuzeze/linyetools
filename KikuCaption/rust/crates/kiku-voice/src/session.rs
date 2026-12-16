@@ -472,6 +472,12 @@ impl Worker {
             }
             _ => {}
         }
+        // Whatever happened (e.g. the utterance already failed and left), the key is up now.
+        if self.core.held().is_none() {
+            let mut a = lock(&self.audio);
+            a.sink = None;
+            a.mixer.set_held(false);
+        }
     }
 
     fn start(&mut self, id: u64) {
@@ -484,6 +490,12 @@ impl Worker {
             }
             a.sink = Some(audio_tx.clone());
             a.mixer.set_held(true);
+            // The track opens now (press order = play order): with server-side turn detection
+            // (3.8) translated speech can arrive while the key is still held.
+            a.mixer.tracks.open(id);
+            if a.monitor_on {
+                a.monitor.open(id);
+            }
         }
         let engine = self.engine.clone();
         let msgs = self.msg_tx.clone();
@@ -511,10 +523,6 @@ impl Worker {
         let mut a = lock(&self.audio);
         a.sink = None;
         a.mixer.set_held(false);
-        a.mixer.tracks.open(id);
-        if a.monitor_on {
-            a.monitor.open(id);
-        }
         if engine_done {
             // The engine already failed while recording: nothing will play.
             a.mixer.tracks.end(id);
@@ -590,12 +598,11 @@ impl Worker {
         {
             let mut a = lock(&self.audio);
             if u.phase == Phase::Recording {
-                // Failed while the key is still held: stop feeding it.
+                // Ended while the key is still held: stop feeding it.
                 a.sink = None;
-            } else {
-                a.mixer.tracks.end(id);
-                a.monitor.end(id);
             }
+            a.mixer.tracks.end(id);
+            a.monitor.end(id);
         }
         match result {
             Ok(outcome) => {
@@ -850,6 +857,38 @@ mod tests {
         let mut out = vec![1i16; 8];
         assert!(h.render(&mut out).is_empty());
         assert!(out.iter().all(|&s| s == 0));
+        assert_eq!(h.status().state, VoiceState::Idle);
+        h.shutdown().await;
+    }
+
+    /// Server-side turn detection: speech comes back while the key is still held.
+    struct Early;
+    #[async_trait]
+    impl VoiceEngine for Early {
+        fn name(&self) -> &'static str {
+            "early"
+        }
+        async fn run(&self, mut audio: mpsc::UnboundedReceiver<AudioIn>, out: mpsc::UnboundedSender<EngineEvent>) -> Result<EngineOutcome, VoiceError> {
+            let _ = out.send(EngineEvent::Audio(vec![9; 4]));
+            crate::engine::collect_utterance(&mut audio).await?;
+            Ok(EngineOutcome { source_text: "s".into(), translated_text: "t".into(), had_audio: true })
+        }
+    }
+
+    #[tokio::test]
+    async fn audio_arriving_while_held_is_played() {
+        let (sink, _seen) = collector();
+        let opts = VoiceOptions { min_hold_ms: 0, ..VoiceOptions::default() };
+        let h = Session::start_with(opts, Arc::new(Early), sink, Io::Manual).unwrap();
+        h.try_send(Command::Press);
+        settle().await;
+        let mut out = vec![0i16; 6];
+        h.render(&mut out);
+        assert_eq!(&out[..4], &[9; 4]);
+        h.try_send(Command::Release);
+        settle().await;
+        assert_eq!(h.render(&mut out), vec![1]);
+        settle().await;
         assert_eq!(h.status().state, VoiceState::Idle);
         h.shutdown().await;
     }
