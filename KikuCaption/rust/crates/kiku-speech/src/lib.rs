@@ -17,6 +17,7 @@ pub mod options;
 pub mod pipeline;
 pub mod prewarm;
 pub mod speaker;
+pub mod split;
 pub mod wav;
 
 pub use api::{ApiCaptionSession, ApiPipelineOptions, SegmentedApiPipeline};
@@ -32,6 +33,7 @@ pub use pipeline::{
     CaptionEvent, CaptionMetrics, CaptionPipelineState, CaptionSession, FinalizeReason, LocalVadOptions, LocalVadPipeline,
 };
 pub use prewarm::SpeechRecognizerPrewarmer;
+pub use split::{split_long_speech, split_long_speech_switchable, SplitOptions, SplittingVad};
 pub use speaker::{SpeakerClusterer, SpeakerConfig, MIN_SPEAKER_SEGMENT};
 pub use wav::{read_pcm16_mono, write_test_wav};
 

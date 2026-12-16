@@ -22,7 +22,7 @@ use kiku_speech::{
 };
 use kiku_storage::{Exporter, SessionRecorder, StorageOptions, TranscriptStore};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
@@ -128,6 +128,8 @@ pub struct AppState {
     pub exporter: Arc<Exporter>,
     /// `Translation.Enabled` from appsettings.json (an admin default on top of the user toggle).
     pub translation_enabled_by_config: bool,
+    /// `SentenceSplitEnabled`, read by every running VAD so a settings save applies at once.
+    split_enabled: Arc<AtomicBool>,
     /// Startup crash-recovery outcome shown once on the home page (empty when nothing happened).
     pub recovery: Mutex<String>,
     pub wav_tool: Mutex<crate::audio_tools::WavTool>,
@@ -209,6 +211,7 @@ impl AppState {
             shared(Feature::Tts),
             shared(Feature::SpeechTranslation),
         );
+        let split_enabled = Arc::new(AtomicBool::new(settings.sentence_split_enabled));
         let settings = Arc::new(Mutex::new(settings));
         let keys: Arc<dyn KeySource> = Arc::new(FeatureKeys { feature: Feature::Translation, settings: settings.clone(), secrets: secrets.clone() });
         let app: AppSlot = Arc::new(OnceLock::new());
@@ -261,6 +264,7 @@ impl AppState {
             app,
             exporter,
             translation_enabled_by_config: config.translation.enabled,
+            split_enabled,
             recovery: Mutex::new(String::new()),
             wav_tool: Mutex::new(Default::default()),
             sherpa,
@@ -293,6 +297,7 @@ impl AppState {
     pub fn store_settings(&self, settings: UserSettings) -> Result<(), String> {
         self.settings_store.save(&settings).map_err(|e| e.to_string())?;
         *self.settings.lock().unwrap_or_else(|p| p.into_inner()) = settings.clone();
+        self.split_enabled.store(settings.sentence_split_enabled, Ordering::Relaxed);
         self.sync_api_settings(&settings);
         self.schedule_prewarm();
         if let Some(app) = self.app.get() {
@@ -522,7 +527,7 @@ impl AppState {
     fn vad_factory(&self) -> Result<VadFactory, String> {
         let name = onnx_name(SILERO_VAD)?;
         let path = self.installed_named(SILERO_VAD, &name).ok_or_else(|| "VAD 模型未安装（环境页可下载）。".to_string())?;
-        Ok(make_vad_factory(self.sherpa.clone(), path, self.vad, self.num_threads))
+        Ok(make_vad_factory(self.sherpa.clone(), path, self.vad, self.num_threads, self.split_enabled.clone()))
     }
 
     /// Speaker labels when the setting is on and the model is on disk. A load failure is logged
@@ -723,8 +728,10 @@ fn local_offline_model(
     })
 }
 
-fn make_vad_factory(sherpa: Arc<SherpaSlot>, model: PathBuf, vad: VadParams, threads: i32) -> VadFactory {
-    Arc::new(move || {
+/// Silero segments, with long speech cut into caption-sized pieces (see `kiku_speech::split`)
+/// while `split` is on. The flag is read live, so a running meeting follows the setting.
+fn make_vad_factory(sherpa: Arc<SherpaSlot>, model: PathBuf, vad: VadParams, threads: i32, split: Arc<AtomicBool>) -> VadFactory {
+    let silero: VadFactory = Arc::new(move || {
         let rt = sherpa.get()?;
         let detector = SileroVad::new(
             &rt,
@@ -738,7 +745,8 @@ fn make_vad_factory(sherpa: Arc<SherpaSlot>, model: PathBuf, vad: VadParams, thr
             },
         )?;
         Ok(Box::new(detector) as Box<dyn VoiceActivityDetector>)
-    })
+    });
+    kiku_speech::split_long_speech_switchable(silero, kiku_speech::SplitOptions::default(), split)
 }
 
 fn load_speaker(sherpa: &SherpaSlot, model: PathBuf, threads: i32, threshold: f32, max_speakers: usize) -> Result<SpeakerConfig, SpeechError> {

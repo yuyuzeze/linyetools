@@ -30,6 +30,7 @@ export interface Settings {
   EnableSpeechRecognition: boolean;
   SummaryOutputLanguage: string | null;
   TranslationEnabled: boolean;
+  SentenceSplitEnabled: boolean;
   SubtitleFontSize: number;
   SubtitleOpacity: number;
   ClickThrough: boolean;

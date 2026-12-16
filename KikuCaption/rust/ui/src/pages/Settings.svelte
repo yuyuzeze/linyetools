@@ -240,6 +240,10 @@
         <span>{t("Caption.SpeakerLabelsHint")}</span>
       </div>
       <label class="check"><input type="checkbox" bind:checked={draft.TranslationEnabled} /> {t("General.DefaultTranslationEnabled")}</label>
+      <div class="field">
+        <label class="check"><input type="checkbox" bind:checked={draft.SentenceSplitEnabled} /> {t("General.SentenceSplit")}</label>
+        <span>{t("General.SentenceSplitHint")}</span>
+      </div>
       <label class="field">
         <span>{t("General.DefaultRecordingTarget")}</span>
         <select bind:value={draft.CaptureType}>

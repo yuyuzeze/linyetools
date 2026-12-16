@@ -327,3 +327,14 @@ DeepSeek 预设移除（旧档案读成 `custom`）；新增 Azure 预设：语�
 | `npm run check` / `npm run build`（`rust/ui`） | 0 错误 0 警告 / 成功（JS 314.52 KB / gzip 98.95 KB） |
 
 发布脚本不复制 `appsettings.json`，无需改脚本。设置页去掉「日志保留天数」之后没有在程序里点过保存。
+
+## 2026-12-16 长句自动断句开关
+
+「设置 → 常用」在「默认启用翻译」下面新增「长句自动断句」（`SentenceSplitEnabled`，默认开；旧设置文件没有这个键时按开处理）。断句算法和默认参数（`SplitOptions::default()`：5 s 后遇 ≥240 ms、低于中位响度 20% 的停顿切，9 s 硬切）不变，只加开关。
+
+- 应用里每个 VAD 读同一个 `Arc<AtomicBool>`，保存设置时更新，因此不用重启，进行中的会议也跟着变。
+- 中途关闭：不再新切；已切出去的部分照旧按 `cut` 从 Silero 的段里扣掉，不丢、不重复。
+- 中途打开：当前这段话交给 Silero 自己结束（它可能已经比用于搜索的环形缓冲长），从下一段话（或 Silero 自己的最长切分之后）开始断句。
+- kiku-cli 不读这个设置，`KIKU_SPLIT_SOFT` / `KIKU_SPLIT_HARD` 仍可调（`0` 关闭），默认开。
+
+自动测试：`cargo-ucrt.sh test -p kiku-speech -p kiku-config -p kiku-app` 全部通过（kiku-speech 38、kiku-config 37、kiku-app 26）。新增：关闭时整段原样输出、12 s 时关闭（前面切一刀，后面一整段，首尾相接、总长 20.0 s）、25 s 时在一段 30 s 长句中打开（这段不切，下一段 20 s 照常切）、旧设置文件缺键按开、`SentenceSplitEnabled` 读写。`npm run check` 0 错误 0 警告，`npm run build` 通过，`kiku-cli` 编译通过。未在真实会议里手动切换验证。

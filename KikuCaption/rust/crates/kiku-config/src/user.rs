@@ -49,6 +49,9 @@ pub struct UserSettings {
     pub enable_speech_recognition: bool,
     pub summary_output_language: Option<String>,
     pub translation_enabled: bool,
+    /// Cut long speech into caption-sized pieces at breathing pauses (`kiku_speech::split`).
+    /// Off, a caption waits for the speaker to pause. Missing from older files: on.
+    pub sentence_split_enabled: bool,
     /// Legacy translation settings. `migrate_legacy` / `plan_migration` (and kiku-cli) still read
     /// them from an old file. They are not written back, so a save drops the keys.
     #[serde(skip_serializing)]
@@ -159,6 +162,7 @@ impl Default for UserSettings {
             enable_speech_recognition: true,
             summary_output_language: None,
             translation_enabled: false,
+            sentence_split_enabled: true,
             translation_model: String::new(),
             translation_api_version: String::new(),
             translation_auth_mode: "Bearer".into(),
@@ -694,6 +698,20 @@ mod tests {
         assert_eq!(again.api_features.translation.model, "gpt-x");
         assert_eq!(again.api_features.asr.max_concurrency, 3);
         assert_eq!(again.ui_language, "ja-JP");
+    }
+
+    #[test]
+    fn sentence_split_defaults_on_and_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = UserSettingsStore::new(dir.path(), dir.path()).unwrap();
+        std::fs::write(store.path(), r#"{ "TranslationEnabled": true }"#).unwrap();
+        let mut s = store.load().settings;
+        assert!(s.sentence_split_enabled, "a file without the key loads as on");
+        s.sentence_split_enabled = false;
+        store.save(&s).unwrap();
+        let text = std::fs::read_to_string(store.path()).unwrap();
+        assert!(text.contains("\"SentenceSplitEnabled\": false"), "{text}");
+        assert!(!store.load().settings.sentence_split_enabled);
     }
 
     #[test]

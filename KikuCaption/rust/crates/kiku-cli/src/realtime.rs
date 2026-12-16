@@ -190,7 +190,7 @@ fn load_engine(job: &RealtimeJob) -> Result<Loaded, CliError> {
     let transcriber = local_transcriber(&runtime, &job.models, &job.language, &job.hotwords)?;
     let vad_model = job.vad.clone();
     let vad_runtime = runtime.clone();
-    let vad: VadFactory = Arc::new(move || {
+    let silero: VadFactory = Arc::new(move || {
         let detector = SileroVad::new(
             &vad_runtime,
             &VadConfig {
@@ -204,6 +204,7 @@ fn load_engine(job: &RealtimeJob) -> Result<Loaded, CliError> {
         )?;
         Ok(Box::new(detector) as Box<dyn VoiceActivityDetector>)
     });
+    let vad = kiku_speech::split_long_speech(silero, crate::commands::split_options());
     let mut pipeline = LocalVadPipeline::new(transcriber, vad).with_options(LocalVadOptions::default());
     if job.speakers {
         let embedder = SherpaSpeaker::new(

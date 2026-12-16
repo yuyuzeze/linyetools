@@ -92,10 +92,31 @@ fn vad_factory(runtime: Arc<SherpaRuntime>, model: &Path) -> VadFactory {
         max_speech_seconds: 15.0,
         num_threads: NUM_THREADS,
     };
-    Arc::new(move || {
+    let silero: VadFactory = Arc::new(move || {
         let detector = SileroVad::new(&runtime, &cfg)?;
         Ok(Box::new(detector) as Box<dyn VoiceActivityDetector>)
-    })
+    });
+    kiku_speech::split_long_speech(silero, split_options())
+}
+
+/// The desktop app's split lengths. `KIKU_SPLIT_SOFT` / `KIKU_SPLIT_HARD` (seconds; `0` turns
+/// splitting off) override them for tuning.
+pub(crate) fn split_options() -> kiku_speech::SplitOptions {
+    let mut o = kiku_speech::SplitOptions::default();
+    let secs = |name: &str| std::env::var(name).ok().and_then(|v| v.parse::<f64>().ok());
+    if let Some(s) = secs("KIKU_SPLIT_SOFT") {
+        o.soft = std::time::Duration::from_secs_f64(if s <= 0.0 { 1e6 } else { s });
+    }
+    if let Some(s) = secs("KIKU_SPLIT_DIP_MS") {
+        o.dip = std::time::Duration::from_secs_f64(s / 1000.0);
+    }
+    if let Some(r) = secs("KIKU_SPLIT_DIP_RATIO") {
+        o.dip_ratio = r as f32;
+    }
+    if let Some(s) = secs("KIKU_SPLIT_HARD") {
+        o.hard = std::time::Duration::from_secs_f64(if s <= 0.0 { 1e6 } else { s });
+    }
+    o
 }
 
 fn speaker_config(
