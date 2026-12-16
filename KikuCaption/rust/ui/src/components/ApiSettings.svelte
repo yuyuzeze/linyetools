@@ -7,6 +7,7 @@
     FEATURE_FIELD,
     FEATURES,
     isAzureProtocol,
+    isStreamingAsr,
     NO_HINT_PROTOCOLS,
     NO_MODEL_PROTOCOLS,
     TTS_PROTOCOLS,
@@ -101,9 +102,36 @@
     return own ?? (prim && serves(prim, f) ? prim : undefined) ?? list.find((p) => serves(p, f)) ?? prim ?? list[0];
   }
 
+  /** The preset matching the saved choice: for speech recognition the streaming one when the
+   * saved protocol is streaming (an empty protocol means the segmented preset, as in Rust). */
   function featurePreset(f: FeatureKey, fs: FeatureSettings): FeaturePresetView | null {
     const provider = resolvedProvider(f, fs);
-    return presetFeature(provider ? preset(provider.Preset) : undefined, f);
+    const view = provider ? preset(provider.Preset) : undefined;
+    if (f === "asr" && view?.asrStreaming && isStreamingAsr(fs.Protocol)) return view.asrStreaming;
+    return presetFeature(view, f);
+  }
+
+  /** What "use preset" and a provider change pick: streaming recognition when offered. */
+  function defaultPreset(f: FeatureKey, fs: FeatureSettings): FeaturePresetView | null {
+    const provider = resolvedProvider(f, fs);
+    const view = provider ? preset(provider.Preset) : undefined;
+    if (f === "asr" && view?.asrStreaming) return view.asrStreaming;
+    return presetFeature(view, f);
+  }
+
+  /** The provider's streaming and segmented recognition presets, when it offers both. */
+  function asrMethods(fs: FeatureSettings): { stream: FeaturePresetView; segment: FeaturePresetView } | null {
+    const provider = resolvedProvider("asr", fs);
+    const view = provider ? preset(provider.Preset) : undefined;
+    return view?.asrStreaming && view.asr ? { stream: view.asrStreaming, segment: view.asr } : null;
+  }
+
+  function setAsrMethod(fs: FeatureSettings, method: string) {
+    const m = asrMethods(fs);
+    if (!m) return;
+    const fp = method === "stream" ? m.stream : m.segment;
+    fs.Protocol = fp.protocol;
+    fs.Model = fp.model;
   }
 
   function protocolOf(f: FeatureKey, fs: FeatureSettings) {
@@ -275,7 +303,7 @@
     const s = fs(f);
     const p = resolvedProvider(f, s);
     if (!p || p.Preset === previousPreset) return;
-    const fp = featurePreset(f, s);
+    const fp = defaultPreset(f, s);
     s.Model = fp?.model ?? "";
     s.Protocol = fp?.protocol ?? "";
     s.Voice = fp?.voice ?? "";
@@ -283,7 +311,7 @@
 
   function applyPreset(f: FeatureKey) {
     const s = fs(f);
-    const fp = featurePreset(f, s);
+    const fp = defaultPreset(f, s);
     if (!fp) return;
     s.Model = fp.model;
     s.Protocol = fp.protocol;
@@ -483,6 +511,8 @@
         {@const s = fs(f)}
         {@const fp = featurePreset(f, s)}
         {@const proto = protocolOf(f, s)}
+        {@const methods = f === "asr" ? asrMethods(s) : null}
+        {@const streaming = f === "asr" && isStreamingAsr(proto)}
         {@const ready = cfg.status.find((x) => x.feature === f)?.ready}
         {@const compatible = cfg.providers.filter((v) => serves(v.provider, f))}
         {@const prim = cfg.providers.find((v) => v.provider.Id === primary)?.provider}
@@ -512,7 +542,16 @@
                 {/if}
               </select>
             </label>
-            {#if f === "asr" || f === "tts" || f === "speech-translation"}
+            {#if methods}
+              <label class="field">
+                <span>{t("Api.AsrMethod")}</span>
+                <select value={streaming ? "stream" : "segment"} onchange={(e) => setAsrMethod(s, (e.currentTarget as HTMLSelectElement).value)}>
+                  <option value="stream">{t("Api.AsrMethod.Stream")}</option>
+                  <option value="segment">{t("Api.AsrMethod.Segment")}</option>
+                </select>
+              </label>
+            {/if}
+            {#if (f === "asr" && !streaming) || f === "tts" || f === "speech-translation"}
               <label class="field">
                 <span>{t("Api.Protocol")}</span>
                 <select value={proto} onchange={(e) => (s.Protocol = (e.currentTarget as HTMLSelectElement).value)}>
@@ -540,13 +579,14 @@
                 </datalist>
               </label>
             {/if}
-            {#if f === "asr"}
+            {#if f === "asr" && !streaming}
               <label class="field"><span>{t("Api.MaxConcurrency")}</span><input type="number" min="1" max="8" bind:value={s.MaxConcurrency} /></label>
             {/if}
           </div>
           {#if compatible.length === 0}<span class="small warnc">{t("Api.NoCompatibleProvider")}</span>
           {:else if !fp}<span class="small warnc">{t("Api.Unsupported")}</span>{/if}
           {#if f === "asr" && proto === "azure-short-audio" && (app.settings?.RecognitionLanguage ?? "auto") === "auto"}<span class="small warnc">{t("Api.AzureShortAudioAuto")}</span>{/if}
+          {#if streaming}<span class="small muted">{t("Api.AsrStreamingHint", methods?.segment.model ?? "")}</span>{/if}
           {#if f === "asr" && !supportsHints(proto)}<span class="small muted">{t("Api.HintsUnsupported")}</span>{/if}
           {#if f === "translation"}<span class="small muted">{t("Api.TranslationTarget", langName(uiTarget(app.settings?.UiLanguage ?? "zh-CN")))}</span>{/if}
           {#if f === "speech-translation" && proto === "pipeline"}<span class="small muted">{t("Api.VoicePipelineHint")}</span>{/if}

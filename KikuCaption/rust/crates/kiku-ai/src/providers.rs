@@ -31,6 +31,7 @@ impl Endpoint {
     pub fn for_asr(p: AsrProtocol) -> Self {
         match p {
             AsrProtocol::ChatAudio | AsrProtocol::QwenAsr => Self::Chat,
+            AsrProtocol::QwenAsrRealtime => Self::DashScopeRealtime,
             AsrProtocol::OpenAiTranscriptions => Self::AudioTranscriptions,
             AsrProtocol::AzureFastTranscription => Self::Azure(AzureEndpoint::FastTranscription),
             AsrProtocol::AzureShortAudio => Self::Azure(AzureEndpoint::ShortAudio),
@@ -156,8 +157,14 @@ pub fn settings_for(resolved: &ResolvedFeature, base_url: &str) -> ApiSettings {
     let unsupported = (!resolved.supported()).then(|| {
         format!("服务商「{}」不提供这个功能，请在 API 设置里为它选择其他服务商。", resolved.provider.display_name())
     });
+    let streaming_asr = resolved.feature == Feature::Asr && resolved.asr_protocol.is_streaming();
     let (url, config_error) = match unsupported {
         Some(e) => (String::new(), Some(e)),
+        // The realtime ASR WebSocket URL names the model in its query.
+        None if streaming_asr => match realtime_url(base_url, resolved.provider.exact_chat_url, &resolved.model) {
+            Ok(u) => (u, None),
+            Err(e) => (String::new(), Some(e.replace("实时翻译", "流式识别"))),
+        },
         None => match provider_endpoint_url(&resolved.provider, base_url, endpoint) {
             Ok(u) => (u, None),
             Err(e) => (String::new(), Some(e)),

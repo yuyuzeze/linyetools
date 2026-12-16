@@ -1,7 +1,7 @@
 //! Composition root: the long-lived services shared by the Tauri commands.
 
 use kiku_ai::translation::QueueTiming;
-use kiku_ai::{ApiSegmentTranscriber, ApiSettings, ChatClient, KeySource, SharedSettings, TranslationQueue};
+use kiku_ai::{ApiSegmentTranscriber, ApiSettings, ChatClient, KeySource, RealtimeAsr, SharedSettings, TranslationQueue};
 use kiku_config::api::{resolve_feature, Feature, LegacyDefaults, ResolvedFeature};
 use kiku_components::{
     model_directory, probe_sherpa_runtime, sherpa_runtime_dir, LocalModelType, ModelCatalog, ModelDownloadCoordinator,
@@ -18,7 +18,7 @@ use kiku_sherpa::{
 use kiku_speech::{
     ApiPipelineOptions, CaptionEngine, FileBackend, LocalVadOptions, LocalVadPipeline, ReplacingTranscriber, SegmentTranscriber,
     SegmentedApiPipeline, SpeakerConfig, SpeakerEmbedder, SpeechError, SpeechOptions, SpeechOptionsProvider,
-    SpeechRecognizerPrewarmer, TranscriberLoader, VadFactory, VoiceActivityDetector,
+    SpeechRecognizerPrewarmer, StreamingApiPipeline, TranscriberLoader, VadFactory, VoiceActivityDetector,
 };
 use kiku_storage::{Exporter, SessionRecorder, StorageOptions, TranscriptStore};
 use std::path::{Path, PathBuf};
@@ -110,8 +110,13 @@ pub struct AppState {
     pub translation: Option<Arc<TranslationQueue>>,
     /// Live settings of the translation feature (its provider's URL, model, auth, ...).
     pub api: SharedSettings,
-    /// Live settings of the speech-recognition feature (LLM API caption mode).
+    /// Live settings of the speech-recognition feature (cloud API caption mode). With a streaming
+    /// protocol this is the realtime WebSocket address.
     pub asr: SharedSettings,
+    /// The same provider's segmented (one request per VAD segment) recognition: file
+    /// transcription and the push-to-talk pipeline always use it, and captions do when the
+    /// chosen protocol is not streaming.
+    pub asr_segments: SharedSettings,
     /// Live settings of the meeting-summary feature.
     pub summary: SharedSettings,
     /// Live settings of the TTS feature.
@@ -211,6 +216,7 @@ impl AppState {
             shared(Feature::Tts),
             shared(Feature::SpeechTranslation),
         );
+        let asr_segments = Arc::new(RwLock::new(segmented_asr_settings(&settings, &secrets)));
         let split_enabled = Arc::new(AtomicBool::new(settings.sentence_split_enabled));
         let settings = Arc::new(Mutex::new(settings));
         let keys: Arc<dyn KeySource> = Arc::new(FeatureKeys { feature: Feature::Translation, settings: settings.clone(), secrets: secrets.clone() });
@@ -253,6 +259,7 @@ impl AppState {
             translation,
             api,
             asr,
+            asr_segments,
             summary,
             tts,
             speech,
@@ -317,6 +324,7 @@ impl AppState {
             }
             *self.feature_shared(feature).write().unwrap_or_else(|p| p.into_inner()) = live;
         }
+        *self.asr_segments.write().unwrap_or_else(|p| p.into_inner()) = segmented_asr_settings(settings, &self.secrets);
     }
 
     pub(crate) fn feature_shared(&self, feature: Feature) -> &SharedSettings {
@@ -339,7 +347,8 @@ impl AppState {
     pub(crate) fn feature_status(&self, settings: &UserSettings, feature: Feature) -> FeatureStatus {
         let Some(resolved) = resolve(settings, feature) else { return FeatureStatus::default() };
         let live = live_feature_settings(settings, &self.secrets, feature);
-        let config_ok = live.config_error.is_none() && live.endpoint.starts_with("https://") && resolved.model_ok();
+        let scheme = if feature == Feature::Asr && resolved.asr_protocol.is_streaming() { "wss://" } else { "https://" };
+        let config_ok = live.config_error.is_none() && live.endpoint.starts_with(scheme) && resolved.model_ok();
         let key_ok = resolved.provider.auth_mode == "None"
             || (self.secrets.has_provider_key(&resolved.provider.id) && self.secrets.read_provider_key(&resolved.provider.id).is_ok());
         FeatureStatus { config_ok, key_ok }
@@ -376,6 +385,7 @@ impl AppState {
         let provider = self.provider_for(&settings);
         match settings.caption_mode {
             CaptionMode::LocalCtc => Ok(CaptionEngine::Local(self.local_pipeline(provider, speakers)?)),
+            CaptionMode::LlmApi if asr_streaming(&settings) => Ok(CaptionEngine::Stream(self.stream_pipeline(provider, speakers)?)),
             CaptionMode::LlmApi => {
                 let vad = self.vad_factory()?;
                 Ok(CaptionEngine::Api(self.api_pipeline(&settings, provider, speakers, vad)))
@@ -435,7 +445,7 @@ impl AppState {
             }
             CaptionMode::LlmApi => {
                 let transcriber: Arc<dyn SegmentTranscriber> =
-                    Arc::new(ApiSegmentTranscriber::new(self.asr.clone(), self.feature_keys(Feature::Asr)));
+                    Arc::new(ApiSegmentTranscriber::new(self.asr_segments.clone(), self.feature_keys(Feature::Asr)));
                 FileBackend::Api {
                     transcriber,
                     context: provider.transcribe_context(&language),
@@ -513,7 +523,8 @@ impl AppState {
         speakers: Option<SpeakerConfig>,
         vad: VadFactory,
     ) -> SegmentedApiPipeline {
-        let transcriber: Arc<dyn SegmentTranscriber> = Arc::new(ApiSegmentTranscriber::new(self.asr.clone(), self.feature_keys(Feature::Asr)));
+        let transcriber: Arc<dyn SegmentTranscriber> =
+            Arc::new(ApiSegmentTranscriber::new(self.asr_segments.clone(), self.feature_keys(Feature::Asr)));
         let mut pipeline = SegmentedApiPipeline::new(transcriber, vad, provider).with_options(ApiPipelineOptions {
             max_concurrency: asr_concurrency(settings),
             stop_timeout: Duration::from_secs(15),
@@ -522,6 +533,21 @@ impl AppState {
             pipeline = pipeline.with_speakers(speakers);
         }
         pipeline
+    }
+
+    /// Streaming recognition over the provider's realtime WebSocket. Sentences are cut from the
+    /// streamed text, so the VAD here only gates audio and marks pauses: it is never split
+    /// ("长句自动断句" does not apply).
+    fn stream_pipeline(&self, provider: SpeechOptionsProvider, speakers: Option<SpeakerConfig>) -> Result<StreamingApiPipeline, String> {
+        let name = onnx_name(SILERO_VAD)?;
+        let path = self.installed_named(SILERO_VAD, &name).ok_or_else(|| "VAD 模型未安装（环境页可下载）。".to_string())?;
+        let vad = make_vad_factory(self.sherpa.clone(), path, self.vad, self.num_threads, Arc::new(AtomicBool::new(false)));
+        let recognizer = Arc::new(RealtimeAsr::new(self.asr.clone(), self.feature_keys(Feature::Asr)));
+        let mut pipeline = StreamingApiPipeline::new(recognizer, vad, provider);
+        if let Some(speakers) = speakers {
+            pipeline = pipeline.with_speakers(speakers);
+        }
+        Ok(pipeline)
     }
 
     fn vad_factory(&self) -> Result<VadFactory, String> {
@@ -589,6 +615,23 @@ pub(crate) fn live_feature_settings(settings: &UserSettings, secrets: &SecretSto
             kiku_ai::settings_for(&resolved, &base)
         }
         None => ApiSettings { config_error: Some("未配置 API 服务商（设置 → API 设置）。".into()), ..ApiSettings::default() },
+    }
+}
+
+/// The saved speech-recognition choice uses a streaming protocol (captions only).
+pub(crate) fn asr_streaming(settings: &UserSettings) -> bool {
+    resolve(settings, Feature::Asr).is_some_and(|r| r.asr_protocol.is_streaming())
+}
+
+/// Segmented recognition with the same provider: the chosen protocol, or the preset's segmented
+/// protocol and model when the choice is streaming.
+pub(crate) fn segmented_asr_settings(settings: &UserSettings, secrets: &SecretStore) -> ApiSettings {
+    match resolve(settings, Feature::Asr) {
+        Some(resolved) => {
+            let base = secrets.read_provider_url(&resolved.provider.id).ok().flatten().unwrap_or_default();
+            kiku_ai::settings_for(&resolved.segmented_asr(), &base)
+        }
+        None => live_feature_settings(settings, secrets, Feature::Asr),
     }
 }
 
@@ -779,7 +822,7 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kiku_config::api::{ApiProvider, FeatureSettings, PRESET_CUSTOM, PRESET_OPENAI};
+    use kiku_config::api::{ApiProvider, FeatureSettings, PRESET_BAILIAN, PRESET_CUSTOM, PRESET_OPENAI};
 
     fn settings_with_providers() -> UserSettings {
         let mut s = UserSettings {
@@ -819,6 +862,36 @@ mod tests {
         // Moving translation to the gateway provider applies to the next request.
         shared.lock().unwrap().api_features.translation.provider_id = "gw".into();
         assert_eq!(tr_keys.api_key().unwrap(), "gw-key");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn streaming_captions_keep_segmented_recognition_for_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let secrets = SecretStore::new(dir.path()).unwrap();
+        secrets.save_provider_url("bl", "https://dashscope.aliyuncs.com/compatible-mode/v1").unwrap();
+        let mut s = UserSettings {
+            api_providers: vec![ApiProvider { id: "bl".into(), preset: PRESET_BAILIAN.into(), region: "cn".into(), ..ApiProvider::default() }],
+            primary_provider_id: "bl".into(),
+            ..UserSettings::default()
+        };
+        s.api_features.asr = FeatureSettings {
+            protocol: "qwen-asr-realtime".into(),
+            model: "qwen3-asr-flash-realtime".into(),
+            ..FeatureSettings::default()
+        };
+        assert!(asr_streaming(&s));
+        let live = live_feature_settings(&s, &secrets, Feature::Asr);
+        assert!(live.endpoint.starts_with("wss://"), "{}", live.endpoint);
+        assert!(live.endpoint.ends_with("model=qwen3-asr-flash-realtime"), "{}", live.endpoint);
+        let files = segmented_asr_settings(&s, &secrets);
+        assert!(files.endpoint.starts_with("https://"), "{}", files.endpoint);
+        assert_eq!(files.model, "qwen3-asr-flash");
+
+        s.api_features.asr.protocol = "qwen-asr".into();
+        s.api_features.asr.model = "qwen3-asr-flash".into();
+        assert!(!asr_streaming(&s));
+        assert_eq!(segmented_asr_settings(&s, &secrets).endpoint, live_feature_settings(&s, &secrets, Feature::Asr).endpoint);
     }
 
     #[test]

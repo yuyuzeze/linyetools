@@ -105,14 +105,27 @@ WASAPI 回环 + 麦克风 ─► 混音器（16 kHz mono i16，按时钟出帧�
                                                              └─► 字幕管线
                                                                    ├─ 本地模型：Silero VAD 切段 → 段未结束时约每 1 秒重识别一次（partial）
                                                                    │            → 段关闭后整段再识别一次（final，按段顺序）
-                                                                   └─ LLM API：同一套 VAD 切段 → 每段一次请求 → 按段顺序出 final
-                                                                      （空 partial 只表示“正在识别”，没有文本）
+                                                                   ├─ 云端 API·分段：同一套 VAD 切段 → 每段一次请求 → 按段顺序出 final
+                                                                   │            （空 partial 只表示“正在识别”，没有文本）
+                                                                   └─ 云端 API·流式：VAD 只做闸门 → 说话时把音频推给实时 WebSocket
+                                                                                → 已确认文本按标点/长度/停顿切句出 final，其余作 partial
                                                                  可选：本机声纹聚类 → S1、S2…（只在内存中）
 final 字幕 ─► SQLite + 导出（防抖）─► 事件 caption ─► 前端
           └─► 翻译队列（开启时）─► 事件 translation ─► 前端时间线 / 浮窗
 ```
 
 本地模式的 final 只来自已经闭合的 VAD 段，每段解码一次，按段顺序送出。段还开着时，大约每 `PartialIntervalMs`（默认 1 秒）用这段开头到当前的最新音频重解码一次作为 partial；上一次 partial 还在跑就跳过，下一次用更新后的音频。段已经闭合之后，针对它的 partial 不再送出。停止时先把 VAD 里尚未闭合的语音刷成一段，再在有限时间内等已经开始的 final。
+
+**流式云端识别**（`kiku-speech::stream`，`StreamingApiPipeline`；`ApiFeatures.Asr.Protocol` 是流式协议时 `AppState::caption_engine` 选它，目前只有百炼 `qwen-asr-realtime`）：
+
+- **接口**：`StreamingRecognizer::connect(&TranscribeContext) -> StreamConnection`，连接是一对通道：`StreamCommand::{Audio(Vec<i16>), Commit, Finish}` 发往服务端，`StreamEvent::{Partial{text, stash}, Completed{transcript}, ItemFailed{code}, Finished}` 或错误（`SpeechError.code`）回来。`text` 是服务端已确认、只会追加的部分，`stash` 是还会变的尾巴。管线不认识任何具体协议；百炼的实现是 `kiku-ai::RealtimeAsr`（`realtime_asr.rs`）。
+- **百炼协议**：`wss://{host}/api-ws/v1/realtime?model=qwen3-asr-flash-realtime`，`Authorization: Bearer`；`session.update` 设 `input_audio_format: pcm`、16 kHz、`input_audio_transcription.language`（auto 时省略）、**`turn_detection: null`（手动提交）**；音频按 100 ms 一条 `input_audio_buffer.append`（base64 PCM16），`input_audio_buffer.commit` 结束一段，`session.finish` → `session.finished` 收尾。事件 `conversation.item.input_audio_transcription.text`（`text` + `stash`）/ `.completed`（`transcript`）/ `.failed`，`error`。实测服务端 VAD 模式下再发 commit 会卡住、而且日语几乎不断句（5 分钟只出 2 段），所以用手动模式、由客户端决定何时提交。服务端不接受上下文/热词（只有 `language`），词典只做替换。
+- **闸门**：本地 Silero VAD（不经过「长句自动断句」的切分，`split` 恒为关）判定开始说话时打开，先补发 800 ms 预滚；连续 800 ms 无语音就提交当前段并停止推流（静音不计费）。一段持续说话时，在 VAD 停顿处、段内音频已超过 `commit_min_item`（默认 6 s）时提交；没有停顿的段 45 s 强制提交。
+- **切句**（`kiku-speech::sentence`）：只切**已确认**的文本：遇到 。！？!? 等强句末（ASCII `.` 后面要有空格）且已有 ≥4 个单位（CJK 一字 1 个单位、ASCII 半个）出一句 final（`PunctuationStable`）；超过 50 个单位（约 50 个汉字/假名，英文约 100 个字符）时在 、，,；: 后切（至少保留 1/3），否则在空格处，否则硬切（`MaxSentenceLength`）。`completed` 到达时剩余文本按同样规则全部出完，最后一句以 VAD 语音结束点为结束时间（`Silence`）。partial 的 `stable_text` 是已确认未出句的部分，`partial_text` 是 `stash`。
+- **时间戳**：服务端不给时间。每个字第一次出现时记下当时已发送的音频位置，减去约 400 ms 服务端延迟，再换算回输入时间轴（发送的音频段与输入音频的对应表 `runs`），1 秒内有 VAD 语音结束点时吸附过去。说话人标签用这个时间范围从本地环形缓冲取音频交给 `SpeakerLabeler`。
+- **可靠性**：连接断开、限流、服务端错误、或服务端沉默（提交后 15 s 无结果、推流 60 s 无任何事件）都按“连接丢失”处理：已出的 final 不动；还没完成的段从段首重发（≤30 s 时，已出的句子带到新连接上从结果里扣掉，不会重复），太长则从最后一句的结尾重发最多 30 s，放弃的部分报 `SegmentFailed`。重连退避 0.5/1/2/4/8 s，鉴权、配置、404 这类永久错误 30 s 才再试并报错。连接满 25 分钟在下一次停顿时换新连接（28 分钟强制），旧连接在后台收完最后结果，字幕按旧→新顺序输出。停止时提交并 `session.finish`，最多等 10 s，之后把已知文本（确认 + stash）作为最后的 final。
+- **只用于实时字幕**：文件转写和按键同传的识别用同一服务商的分段协议（`ResolvedFeature::segmented_asr()`，`AppState::asr_segments`），`transcription.rs` 拒绝把流式协议当分段请求。
+- **接入其他服务商**（未做）：Azure Speech SDK 的 `ConversationTranscriber`/`SpeechRecognizer` 连续识别、OpenAI Realtime 的 transcription session 都能实现 `StreamingRecognizer`：把各自的“中间结果/最终结果”映射成 `Partial{text: 已定稿部分, stash: 中间结果}` 和 `Completed`，在 `AsrProtocol` 里加一个 `is_streaming()` 的协议、在预设的 `asr_streaming` 里登记，`caption_engine` 按协议选实现即可；切句、时间戳、重连、说话人都在管线里，不用改。
 
 会议结束：先把会话标成停止中（界面和托盘一起更新）→ 停止识别 → 在阻塞线程上停止混音 → 结束录屏 → 完成会话与导出。
 
@@ -218,9 +231,10 @@ cd rust/ui && npm run check      # svelte-check（TypeScript + Svelte）
 
 ## 9. 已知限制与待办
 
-- **本地模式每次只识别一种语言**（日语、英语或中文，需事先选择），不做自动语种识别；其他语言或多语混说请用 LLM API 模式。中文模型 X-ASR 能识别句中夹杂的英语。
+- **本地模式每次只识别一种语言**（日语、英语或中文，需事先选择），不做自动语种识别；其他语言或多语混说请用云端 API 模式。中文模型 X-ASR 能识别句中夹杂的英语。
 - **Parakeet CTC 导出在约 25 秒以上的缓冲区上会变差**。实时与文件转写都按 Silero VAD 切段（`VadMaxSpeechSeconds` 默认 15 秒），不会把整段会议一次送进模型。本地模式预检因此也要求 VAD 模型。`Speech.PartialIntervalMs`（默认 1000）是未结束语音段的重识别间隔。旧文件里的 `Language`、`SilenceFinalMs`、`StableRepeatCount`、`MaxSentenceSeconds`、`MaxWaitSeconds`、`Contexts` 会被忽略，不再进入配置结构。
 - **WAV 识别没有文件选择对话框**：音频页可输入路径、把文件拖进窗口或使用刚录的 WAV（未引入 dialog 插件以控制体积）。
+- **流式云端识别**：不能用词典提示（服务端只收 `language`）；句子时间戳是按文字出现时刻估算的，误差约 ±0.5 s；每场会议的每次说话都按推流时长计费（含 VAD 前后各不到 1 s 的余量）；百炼官方文档建议手动模式单次会话累计音频不超过 60 s，实测一个连接持续 5 分钟以上没有问题，长会议靠 25 分钟换连接；代理设置（`Proxy`）目前不用于 WebSocket。只有百炼实现了流式，Azure / OpenAI 仍是分段。
 - **窗口位置和时间线宽度都不保存**。`TimelineWidth` 已从 `settings.json` 删除；旧文件里的这个键会被忽略。
 
 ## 10. 命令行 kiku-cli
@@ -233,6 +247,8 @@ cd rust/ui && npm run check      # svelte-check（TypeScript + Svelte）
 kiku-cli transcribe clip.wav --mode local --language ja --format txt --out transcript.txt
 kiku-cli transcribe clip.wav --mode local --language en --format txt
 kiku-cli realtime meeting.wav --language zh --seconds 300 --out rt.json
+# 流式云端识别按真实时间跑一遍（需要 --use-app-settings 和 Silero VAD；JSON 里有连接数、推流秒数、句长分布）
+kiku-cli --use-app-settings realtime meeting.wav --engine api --language ja --seconds 300 --out rt.json
 
 # 不标说话人；srt / json 的说话人写法与桌面版导出相同
 kiku-cli transcribe clip.wav --mode local --no-speakers --format srt
@@ -271,7 +287,7 @@ ASR 另有 `KIKU_ASR_PROTOCOL`（`chat-audio` | `qwen-asr` | `openai-transcripti
 参数优先于环境变量，环境变量优先于 `--use-app-settings`。给了 ENDPOINT 的功能是临时服务商，不沿用桌面版该功能的协议（没给协议时 ASR 用 `chat-audio`、TTS 用 `openai-speech`，与旧版一致）。
 `--use-app-settings` 遇到还没迁移的旧设置时只在内存里迁移，不写桌面版的文件。标准错误会打印每个功能用的服务商名称（不打印地址和密钥）。
 
-本地模式（`transcribe --mode local` 与 `realtime`）用 `--language ja|en|zh` 选模型（`--use-app-settings` 时默认用设置里的本地识别语言，否则 ja），英语、中文模型按 `--model-dir` 下的 catalog 布局查找；`--model` / `--tokens` 只覆盖日语 CTC。可加 `--hotwords <文件>`（每行 `热词`、`热词<Tab>替换` 或 `热词 = 替换`，`#` 开头为注释，热词可带 ` :2.5`）和 `--hotword-score <分>`（默认日语 3.0、英语和中文 1.5）。给了热词文件时，日语走 `kiku-ctc`，英语、中文走 sherpa `modified_beam_search`；没给时都是 sherpa 贪心。`realtime` 的 JSON 里有 `language` 和 `model`。
+本地模式（`transcribe --mode local` 与 `realtime`）用 `--language ja|en|zh` 选模型（`--use-app-settings` 时默认用设置里的本地识别语言，否则 ja），英语、中文模型按 `--model-dir` 下的 catalog 布局查找；`--model` / `--tokens` 只覆盖日语 CTC。可加 `--hotwords <文件>`（每行 `热词`、`热词<Tab>替换` 或 `热词 = 替换`，`#` 开头为注释，热词可带 ` :2.5`）和 `--hotword-score <分>`（默认日语 3.0、英语和中文 1.5）。给了热词文件时，日语走 `kiku-ctc`，英语、中文走 sherpa `modified_beam_search`；没给时都是 sherpa 贪心。`realtime` 的 JSON 里有 `language` 和 `model`。`realtime --engine api` 用桌面版语音识别服务商的流式协议（设置里是分段协议时用该预设的流式模型）；调参用环境变量 `KIKU_STREAM_COMMIT_MIN`（秒）、`KIKU_STREAM_TRAIL`（毫秒）、`KIKU_STREAM_MAX_UNITS`，`KIKU_RT_EVENTS=<文件>` 把每个字幕事件写成 JSONL（两种引擎都可用）。
 
 ## 11. API 设置（服务商与功能）
 
@@ -318,20 +334,21 @@ Azure 预设固定用 `Ocp-Apim-Subscription-Key: <密钥>` 认证（`kiku_ai::p
 | 语音识别 | `openai-transcriptions` | multipart：`file`（segment.wav）、`model`、`response_format=json`、`language`（非 auto 且模型不是 `gpt-transcribe*`）、`prompt`；返回 `{"text"}` | `prompt` |
 | 语音合成 | `openai-speech` | JSON `{model, input, voice, response_format: "wav"}` → 音频 | — |
 | 语音合成 | `dashscope-tts` | JSON `{model, input: {text, voice}}` → `output.audio.url`（有效 24 小时，**不带密钥**下载，同一代理）；`output.audio.data` 非空时直接用 | — |
+| 语音识别 | `qwen-asr-realtime` | 流式：DashScope 实时 WebSocket（`wss://{host}/api-ws/v1/realtime?model=…`，host 由 Base URL 推出），只用于实时字幕，见 §4「流式云端识别」 | 不支持（只替换） |
 | 语音识别 | `azure-fast-transcription` | multipart：`audio`（segment.wav）+ `definition`（JSON）：语言非 auto 时 `locales: ["ja-JP"]`，auto 时不写 `locales`（多语言语种识别）；`profanityFilterMode: "None"`；返回 `combinedPhrases[].text` | `definition.phraseList.phrases`（最多 500 条） |
 | 语音识别 | `azure-short-audio` | 原始 WAV，`Content-Type: audio/wav; codecs=audio/pcm; samplerate=16000`，查询串 `language=ja-JP&format=simple`；返回 `RecognitionStatus` / `DisplayText`；**最长 60 秒，必须指定语言**（auto 报配置错误） | 不支持 |
 | 语音合成 | `azure-tts` | SSML `<speak><voice name="…">文本</voice></speak>`（文本做 XML 转义，`xml:lang` 取音色名的前缀），`X-Microsoft-OutputFormat: riff-24khz-16bit-mono-pcm`、`User-Agent: KikuCaption` → WAV | — |
 | 语音同传 | `azure-speech-translation` | Speech SDK 原生语音翻译（`TranslationRecognizer`），见 §12 与 [PushToTalk.md](PushToTalk.md) | — |
 
 聊天请求的体有两种：OpenAI 预设用 `max_completion_tokens` 且不发 `temperature`/`top_p`（GPT-5 系列拒绝 `max_tokens` 与非默认采样）；其他服务商与旧版相同。
-所有协议都要求 HTTPS、响应大小上限、错误只记 de-identified 的 code；字幕段最长 120 秒（16 kHz WAV 120 秒约 3.8 MB）。
+所有协议都要求 HTTPS（流式识别为 WSS）、响应大小上限、错误只记 de-identified 的 code；字幕段最长 120 秒（16 kHz WAV 120 秒约 3.8 MB）。
 替换（`Replacer`）、语言检测、翻译目标 = 界面语言等行为在协议之外，与之前相同。
 
 **预设**（2026-12-15 核对；页面无法直接访问的部分来自搜索引擎对官方文档的摘录，已在下表注明）
 
 | 预设 | Base URL | 语音识别 | 翻译 | 会议要点 | 语音合成 |
 |---|---|---|---|---|---|
-| 阿里云百炼（通义） | 北京 `https://dashscope.aliyuncs.com/compatible-mode/v1`；新加坡 `https://dashscope-intl.aliyuncs.com/compatible-mode/v1`；弗吉尼亚 `https://dashscope-us.aliyuncs.com/compatible-mode/v1`；填业务空间 ID 时 `https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1` / `…ap-southeast-1.maas…` | `qwen-asr`，`qwen3-asr-flash` | `qwen-flash`（备选 qwen-plus、qwen-turbo、qwen3-max） | `qwen-plus` | `dashscope-tts`，`qwen3-tts-flash`，音色 `Cherry` |
+| 阿里云百炼（通义） | 北京 `https://dashscope.aliyuncs.com/compatible-mode/v1`；新加坡 `https://dashscope-intl.aliyuncs.com/compatible-mode/v1`；弗吉尼亚 `https://dashscope-us.aliyuncs.com/compatible-mode/v1`；填业务空间 ID 时 `https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1` / `…ap-southeast-1.maas…` | 流式 `qwen-asr-realtime`，`qwen3-asr-flash-realtime`（新设置默认）；分段 `qwen-asr`，`qwen3-asr-flash`（文件转写、按键同传总用它） | `qwen-flash`（备选 qwen-plus、qwen-turbo、qwen3-max） | `qwen-plus` | `dashscope-tts`，`qwen3-tts-flash`，音色 `Cherry` |
 | OpenAI (ChatGPT) | `https://api.openai.com/v1` | `openai-transcriptions`，`gpt-transcribe`（备选 gpt-4o-mini-transcribe、gpt-4o-transcribe） | `gpt-5.4-mini` | `gpt-5.4-mini` | `openai-speech`，`gpt-4o-mini-tts`，音色 `alloy`（共 13 个：alloy、ash、ballad、coral、echo、fable、nova、onyx、sage、shimmer、verse、marin、cedar） |
 | Azure AI Speech | 由区域生成（见上表），或填资源终结点 | `azure-fast-transcription`（备选 `azure-short-audio`），不需要模型 | 不提供 | 不提供 | `azure-tts`，音色 `en-US-AvaMultilingualNeural`（可改任意神经音色名） |
 | 自定义 OpenAI 兼容 | 自填 | `chat-audio`，模型自填 | 自填 | 自填 | `openai-speech`，自填 |

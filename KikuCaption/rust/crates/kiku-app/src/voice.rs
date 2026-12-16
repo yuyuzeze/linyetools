@@ -142,7 +142,7 @@ fn build_engine(state: &AppState, settings: &UserSettings, opts: &VoiceOptions) 
                 }
             }
             Ok(Arc::new(Pipeline {
-                recognizer: Arc::new(ApiSegmentTranscriber::new(state.asr.clone(), state.feature_keys(Feature::Asr))),
+                recognizer: Arc::new(ApiSegmentTranscriber::new(state.asr_segments.clone(), state.feature_keys(Feature::Asr))),
                 translator: Arc::new(ChatClient::new(state.api.clone(), state.feature_keys(Feature::Translation))),
                 translation_settings: state.api.clone(),
                 synthesizer: Arc::new(TtsClient::new(state.tts.clone(), state.feature_keys(Feature::Tts))),

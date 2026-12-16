@@ -1,8 +1,10 @@
-//! Real-time-clock latency of the local caption pipeline (`CaptionEngine::Local`).
+//! Real-time-clock latency of the caption pipelines: local (`CaptionEngine::Local`) or streaming
+//! cloud recognition (`CaptionEngine::Stream`, `--engine api`).
 //!
 //! Audio is released on the wall clock the way `SessionMixer` does: 20 ms frames, a 256-slot
-//! queue, and a full queue drops the chunk instead of stalling the clock. Each closed VAD
-//! segment is one final. Partials are the open segment re-decoded about once a second.
+//! queue, and a full queue drops the chunk instead of stalling the clock. Local: each closed VAD
+//! segment is one final; partials are the open segment re-decoded about once a second.
+//! Streaming: finals are sentences cut from the server's confirmed text.
 
 use crate::config::NUM_THREADS;
 use crate::error::CliError;
@@ -10,9 +12,11 @@ use crate::local::{LocalHotwords, LocalModels, local_transcriber};
 use kiku_sherpa::{
     SherpaRuntime, SileroVad, SpeakerEmbedder as SherpaSpeaker, SpeakerEmbedderConfig, VadConfig,
 };
+use kiku_ai::{KeySource, RealtimeAsr, SharedSettings};
 use kiku_speech::{
     CaptionEngine, CaptionEvent, CaptionMetrics, LocalVadOptions, LocalVadPipeline, SpeakerConfig,
-    SpeakerEmbedder, VadFactory, VoiceActivityDetector, read_pcm16_mono,
+    SpeakerEmbedder, SpeechOptions, SpeechOptionsProvider, StreamOptions, StreamingApiPipeline, VadFactory,
+    VoiceActivityDetector, read_pcm16_mono,
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -28,8 +32,17 @@ const FRAME: Duration = Duration::from_millis(20);
 /// `kiku_audio` speech-branch capacity (~5 s of 20 ms frames).
 const BRANCH_CAPACITY: usize = 256;
 
+/// The streaming recognizer's settings (`--engine api`).
+pub(crate) struct StreamApi {
+    pub settings: SharedSettings,
+    pub keys: Arc<dyn KeySource>,
+    pub model: String,
+}
+
 pub(crate) struct RealtimeJob {
     pub input: PathBuf,
+    /// `Some`: streaming cloud recognition instead of the local model.
+    pub stream: Option<StreamApi>,
     /// `ja`, `en` or `zh`: picks the local model, and is stored on every final.
     pub language: String,
     pub seconds: f64,
@@ -77,7 +90,9 @@ pub(crate) async fn run(job: RealtimeJob) -> Result<(), CliError> {
     if !(job.seconds.is_finite() && job.seconds > 0.0 && job.seconds <= 3_600.0) {
         return Err(CliError::new("--seconds 必须在 (0, 3600] 内。"));
     }
-    let model_paths = if job.language == "ja" {
+    let model_paths = if job.stream.is_some() {
+        Vec::new()
+    } else if job.language == "ja" {
         vec![job.models.ja_model.clone(), job.models.ja_tokens.clone()]
     } else {
         let entry = kiku_components::ModelCatalog::local_model_for(&job.language);
@@ -110,6 +125,14 @@ pub(crate) async fn run(job: RealtimeJob) -> Result<(), CliError> {
     let loaded = load_engine(&job)?;
     let load_ms = load_started.elapsed().as_millis();
     eprintln!("realtime: loaded sherpa {} in {load_ms} ms (num_threads {NUM_THREADS})", loaded.version);
+    if let Some(o) = &loaded.stream_options {
+        eprintln!(
+            "realtime: streaming commit_min_item {:.1} s, trailing {:.1} s, max_units {}",
+            o.commit_min_item.as_secs_f64(),
+            o.trailing_silence.as_secs_f64(),
+            o.cut.max_units
+        );
+    }
 
     let (audio_tx, audio_rx) = mpsc::channel(BRANCH_CAPACITY);
     let (event_tx, event_rx) = mpsc::unbounded_channel();
@@ -182,12 +205,29 @@ pub(crate) async fn run(job: RealtimeJob) -> Result<(), CliError> {
 struct Loaded {
     engine: CaptionEngine,
     version: String,
+    stream_options: Option<StreamOptions>,
+}
+
+/// Streaming options, tunable for measurements: `KIKU_STREAM_COMMIT_MIN` / `KIKU_STREAM_TRAIL`
+/// (seconds), `KIKU_STREAM_MAX_UNITS`.
+fn stream_options() -> StreamOptions {
+    let mut o = StreamOptions::default();
+    let secs = |k: &str| std::env::var(k).ok().and_then(|v| v.trim().parse::<f64>().ok()).filter(|v| v.is_finite() && *v >= 0.0);
+    if let Some(v) = secs("KIKU_STREAM_COMMIT_MIN") {
+        o.commit_min_item = Duration::from_secs_f64(v);
+    }
+    if let Some(v) = secs("KIKU_STREAM_TRAIL") {
+        o.trailing_silence = Duration::from_secs_f64(v);
+    }
+    if let Some(v) = secs("KIKU_STREAM_MAX_UNITS") {
+        o.cut.max_units = (v as usize).max(8);
+    }
+    o
 }
 
 fn load_engine(job: &RealtimeJob) -> Result<Loaded, CliError> {
     let runtime = SherpaRuntime::load(&job.runtime_dir)?;
     let version = runtime.version().to_string();
-    let transcriber = local_transcriber(&runtime, &job.models, &job.language, &job.hotwords)?;
     let vad_model = job.vad.clone();
     let vad_runtime = runtime.clone();
     let silero: VadFactory = Arc::new(move || {
@@ -204,16 +244,33 @@ fn load_engine(job: &RealtimeJob) -> Result<Loaded, CliError> {
         )?;
         Ok(Box::new(detector) as Box<dyn VoiceActivityDetector>)
     });
-    let vad = kiku_speech::split_long_speech(silero, crate::commands::split_options());
-    let mut pipeline = LocalVadPipeline::new(transcriber, vad).with_options(LocalVadOptions::default());
-    if job.speakers {
+    let speakers = if job.speakers {
         let embedder = SherpaSpeaker::new(
             &runtime,
             &SpeakerEmbedderConfig { model: job.speaker_model.clone(), num_threads: NUM_THREADS },
         )?;
-        pipeline = pipeline.with_speakers(SpeakerConfig::new(Arc::new(embedder) as Arc<dyn SpeakerEmbedder>));
+        Some(SpeakerConfig::new(Arc::new(embedder) as Arc<dyn SpeakerEmbedder>))
+    } else {
+        None
+    };
+    if let Some(api) = &job.stream {
+        // The streaming pipeline cuts sentences from text: no audio splitting.
+        let recognizer = Arc::new(RealtimeAsr::new(api.settings.clone(), api.keys.clone()));
+        let options = stream_options();
+        let provider = SpeechOptionsProvider::new(SpeechOptions::default());
+        let mut pipeline = StreamingApiPipeline::new(recognizer, silero, provider).with_options(options.clone());
+        if let Some(speakers) = speakers {
+            pipeline = pipeline.with_speakers(speakers);
+        }
+        return Ok(Loaded { engine: CaptionEngine::Stream(pipeline), version, stream_options: Some(options) });
     }
-    Ok(Loaded { engine: CaptionEngine::Local(pipeline), version })
+    let transcriber = local_transcriber(&runtime, &job.models, &job.language, &job.hotwords)?;
+    let vad = kiku_speech::split_long_speech(silero, crate::commands::split_options());
+    let mut pipeline = LocalVadPipeline::new(transcriber, vad).with_options(LocalVadOptions::default());
+    if let Some(speakers) = speakers {
+        pipeline = pipeline.with_speakers(speakers);
+    }
+    Ok(Loaded { engine: CaptionEngine::Local(pipeline), version, stream_options: None })
 }
 
 fn load_audio(job: &RealtimeJob) -> Result<Vec<i16>, CliError> {
@@ -321,10 +378,26 @@ async fn collect_events(
     let mut partials = Vec::new();
     let mut finals = Vec::new();
     let mut failed = Vec::new();
+    // `KIKU_RT_EVENTS=<file>`: every caption event with its wall time, for analysis (the
+    // transcript of the measured file, nothing else).
+    let mut dump = std::env::var_os("KIKU_RT_EVENTS").and_then(|p| std::fs::File::create(p).ok()).map(std::io::BufWriter::new);
     while let Some(event) = events.recv().await {
         let at = Instant::now().saturating_duration_since(started);
+        if let Some(out) = dump.as_mut() {
+            use std::io::Write as _;
+            let line = match &event {
+                CaptionEvent::Partial { partial_text, stable_text } => json!({ "t": at.as_secs_f64(), "partial": stable_text, "stash": partial_text }),
+                CaptionEvent::Final { text, start, end, reason, speaker, .. } => json!({
+                    "t": at.as_secs_f64(), "final": text, "start": start.as_secs_f64(), "end": end.as_secs_f64(),
+                    "reason": format!("{reason:?}"), "speaker": speaker,
+                }),
+                CaptionEvent::SegmentFailed { start, end, code, .. } => json!({ "t": at.as_secs_f64(), "failed": code, "start": start.as_secs_f64(), "end": end.as_secs_f64() }),
+                other => json!({ "t": at.as_secs_f64(), "event": format!("{other:?}") }),
+            };
+            let _ = writeln!(out, "{line}");
+        }
         match event {
-            CaptionEvent::Partial { partial_text, .. } if !partial_text.trim().is_empty() => {
+            CaptionEvent::Partial { partial_text, stable_text } if !partial_text.trim().is_empty() || !stable_text.trim().is_empty() => {
                 partials.push(PartialObs { at });
             }
             CaptionEvent::Final { text, start, end, speaker, .. } => {
@@ -456,7 +529,15 @@ fn build_report(
     json!({
         "sherpa": sherpa_version,
         "language": job.language,
-        "model": kiku_components::ModelCatalog::local_model_for(&job.language).component_id,
+        "engine": if job.stream.is_some() { "stream" } else { "local" },
+        "model": match &job.stream {
+            Some(api) => api.model.clone(),
+            None => kiku_components::ModelCatalog::local_model_for(&job.language).component_id,
+        },
+        "streamed_audio_seconds": round1(metrics.streamed_audio_seconds),
+        "connection_count": metrics.connection_count,
+        "last_connect_ms": metrics.last_connect_ms,
+        "sentence_chars": stats_json(stats(&finals.iter().map(|f| f.text.chars().filter(|c| !c.is_whitespace()).count() as f64).collect::<Vec<_>>()).as_ref()),
         "num_threads": NUM_THREADS,
         "logical_cpus": logical_cpus,
         "peak_process_threads": peak_threads,

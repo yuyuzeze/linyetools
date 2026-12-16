@@ -52,10 +52,21 @@ pub enum AsrProtocol {
     /// Azure AI Speech REST API for short audio (≤ 60 s, one locale, no language identification,
     /// no phrase list). No model.
     AzureShortAudio,
+    /// Streaming: Alibaba Cloud Bailian realtime ASR over WebSocket
+    /// (`wss://{host}/api-ws/v1/realtime?model=qwen3-asr-flash-realtime`, manual commit). Live
+    /// captions only; file transcription uses the preset's segmented protocol.
+    QwenAsrRealtime,
 }
 
 impl AsrProtocol {
-    pub const ALL: [Self; 5] = [Self::ChatAudio, Self::QwenAsr, Self::OpenAiTranscriptions, Self::AzureFastTranscription, Self::AzureShortAudio];
+    pub const ALL: [Self; 6] = [
+        Self::ChatAudio,
+        Self::QwenAsr,
+        Self::OpenAiTranscriptions,
+        Self::AzureFastTranscription,
+        Self::AzureShortAudio,
+        Self::QwenAsrRealtime,
+    ];
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -64,6 +75,7 @@ impl AsrProtocol {
             Self::OpenAiTranscriptions => "openai-transcriptions",
             Self::AzureFastTranscription => "azure-fast-transcription",
             Self::AzureShortAudio => "azure-short-audio",
+            Self::QwenAsrRealtime => "qwen-asr-realtime",
         }
     }
 
@@ -76,9 +88,17 @@ impl AsrProtocol {
         !self.is_azure()
     }
 
-    /// The dictionary reaches the model (prompt, context, vocabulary hint or phrase list).
+    /// The dictionary reaches the model (prompt, context, vocabulary hint or phrase list). The
+    /// realtime ASR session has no context field (docs read 2026-12-16): only the display-form
+    /// replacements apply to its results.
     pub fn supports_hints(self) -> bool {
-        !matches!(self, Self::AzureShortAudio)
+        !matches!(self, Self::AzureShortAudio | Self::QwenAsrRealtime)
+    }
+
+    /// Live captions stream over one connection (partials while speaking) instead of one request
+    /// per VAD segment.
+    pub fn is_streaming(self) -> bool {
+        matches!(self, Self::QwenAsrRealtime)
     }
 
     /// Only an Azure Speech provider speaks this protocol (and it speaks no other).
@@ -436,7 +456,13 @@ pub struct Preset {
     /// The region is typed in (Azure: dozens of regions, none implies an address); the base URL
     /// is then optional.
     pub free_region: bool,
+    /// Segmented speech recognition (one request per VAD segment): file transcription, and live
+    /// captions when no streaming protocol is chosen. Also the fallback for an empty protocol, so
+    /// settings saved before streaming existed keep working.
     pub asr: Option<FeaturePreset>,
+    /// Streaming speech recognition for live captions, when the provider has it. The default for
+    /// new settings ([`feature_from_preset`]).
+    pub asr_streaming: Option<FeaturePreset>,
     pub translation: Option<FeaturePreset>,
     pub summary: Option<FeaturePreset>,
     pub tts: Option<FeaturePreset>,
@@ -495,6 +521,13 @@ pub const PRESETS: [Preset; 4] = [
             ("us", "https://dashscope-us.aliyuncs.com/compatible-mode/v1"),
         ],
         asr: Some(FeaturePreset { protocol: "qwen-asr", model: "qwen3-asr-flash", models: &["qwen3-asr-flash"], voice: "", voices: &[] }),
+        asr_streaming: Some(FeaturePreset {
+            protocol: "qwen-asr-realtime",
+            model: "qwen3-asr-flash-realtime",
+            models: &["qwen3-asr-flash-realtime"],
+            voice: "",
+            voices: &[],
+        }),
         translation: chat("qwen-flash", &["qwen-flash", "qwen-plus", "qwen-turbo", "qwen3-max"]),
         summary: chat("qwen-plus", &["qwen-plus", "qwen-flash", "qwen3-max"]),
         tts: Some(FeaturePreset {
@@ -515,6 +548,7 @@ pub const PRESETS: [Preset; 4] = [
         docs: &[
             "https://help.aliyun.com/en/model-studio/base-url",
             "https://help.aliyun.com/en/model-studio/qwen-asr-api-reference",
+            "https://help.aliyun.com/zh/model-studio/qwen-real-time-speech-recognition",
             "https://help.aliyun.com/en/model-studio/qwen-tts-api",
             "https://help.aliyun.com/zh/model-studio/machine-translation",
         ],
@@ -530,6 +564,7 @@ pub const PRESETS: [Preset; 4] = [
             voice: "",
             voices: &[],
         }),
+        asr_streaming: None,
         translation: chat("gpt-5.4-mini", &["gpt-5.4-mini", "gpt-5.4-nano"]),
         summary: chat("gpt-5.4-mini", &["gpt-5.4-mini", "gpt-5.4-nano"]),
         tts: Some(FeaturePreset {
@@ -553,6 +588,7 @@ pub const PRESETS: [Preset; 4] = [
         name: "Azure AI Speech",
         regions: &[],
         asr: Some(FeaturePreset { protocol: "azure-fast-transcription", model: "", models: &[], voice: "", voices: &[] }),
+        asr_streaming: None,
         translation: None,
         summary: None,
         tts: Some(FeaturePreset { protocol: "azure-tts", model: "", models: &[], voice: "en-US-AvaMultilingualNeural", voices: AZURE_VOICES }),
@@ -571,6 +607,7 @@ pub const PRESETS: [Preset; 4] = [
         name: "自定义 OpenAI 兼容",
         regions: &[],
         asr: Some(FeaturePreset { protocol: "chat-audio", model: "", models: &[], voice: "", voices: &[] }),
+        asr_streaming: None,
         translation: chat("", &[]),
         summary: chat("", &[]),
         tts: Some(FeaturePreset { protocol: "openai-speech", model: "", models: &[], voice: "", voices: &[] }),
@@ -613,8 +650,13 @@ pub fn provider_from_preset(preset_id: &str, region: &str) -> ApiProvider {
 }
 
 /// The preset's recommendation for `feature` (model, protocol, voice), keeping ASR concurrency.
+/// Speech recognition takes the streaming protocol where the provider has one.
 pub fn feature_from_preset(preset_id: &str, feature: Feature, provider_id: &str, keep: &FeatureSettings) -> FeatureSettings {
-    let fp = preset(preset_id).feature(feature).copied();
+    let p = preset(preset_id);
+    let fp = match feature {
+        Feature::Asr => p.asr_streaming.or(p.asr),
+        _ => p.feature(feature).copied(),
+    };
     FeatureSettings {
         provider_id: provider_id.to_string(),
         model: fp.map(|f| f.model.to_string()).unwrap_or_default(),
@@ -687,8 +729,9 @@ pub fn resolve_feature(providers: &[ApiProvider], primary_id: &str, features: &A
         .clone();
     let azure = provider.is_azure();
     let preset = provider.preset().feature(feature).copied();
+    let streams = provider.preset().asr_streaming.is_some();
     let asr_protocol = AsrProtocol::parse(&fs.protocol)
-        .filter(|p| p.is_azure() == azure)
+        .filter(|p| p.is_azure() == azure && (!p.is_streaming() || streams))
         .or_else(|| preset.and_then(|p| AsrProtocol::parse(p.protocol)))
         .unwrap_or_default();
     let tts_protocol = TtsProtocol::parse(&fs.protocol)
@@ -713,6 +756,20 @@ pub fn resolve_feature(providers: &[ApiProvider], primary_id: &str, features: &A
 }
 
 impl ResolvedFeature {
+    /// Speech recognition for one request per segment (file transcription): a streaming choice is
+    /// replaced by the provider preset's segmented protocol and model.
+    pub fn segmented_asr(&self) -> Self {
+        if !self.asr_protocol.is_streaming() {
+            return self.clone();
+        }
+        let fp = self.provider.preset().asr;
+        Self {
+            asr_protocol: fp.and_then(|f| AsrProtocol::parse(f.protocol)).unwrap_or_default(),
+            model: fp.map(|f| f.model.to_string()).unwrap_or_default(),
+            ..self.clone()
+        }
+    }
+
     /// The provider's preset offers this feature (Azure Speech: not translation or summary).
     pub fn supported(&self) -> bool {
         self.provider.preset().supports(self.feature)
@@ -1109,7 +1166,7 @@ mod tests {
 
         let keep = FeatureSettings { max_concurrency: 5, ..FeatureSettings::default() };
         let asr = feature_from_preset(PRESET_BAILIAN, Feature::Asr, "p1", &keep);
-        assert_eq!((asr.model.as_str(), asr.protocol.as_str(), asr.max_concurrency), ("qwen3-asr-flash", "qwen-asr", 5));
+        assert_eq!((asr.model.as_str(), asr.protocol.as_str(), asr.max_concurrency), ("qwen3-asr-flash-realtime", "qwen-asr-realtime", 5));
         let tts = feature_from_preset(PRESET_OPENAI, Feature::Tts, "p1", &keep);
         assert_eq!((tts.model.as_str(), tts.protocol.as_str(), tts.voice.as_str()), ("gpt-4o-mini-tts", "openai-speech", "alloy"));
         let custom = feature_from_preset(PRESET_CUSTOM, Feature::Asr, "p2", &keep);
@@ -1172,6 +1229,31 @@ mod tests {
         let speech = resolve_feature(&providers, "a", &features, Feature::SpeechTranslation).unwrap();
         assert_eq!(speech.voice_protocol, VoiceProtocol::Pipeline);
         assert!(speech.model_ok(), "pipeline does not need its own model");
+    }
+
+    #[test]
+    fn streaming_asr_is_the_bailian_default_and_files_stay_segmented() {
+        let bl = ApiProvider { id: "bl".into(), preset: PRESET_BAILIAN.into(), ..ApiProvider::default() };
+        let oa = ApiProvider { id: "oa".into(), preset: PRESET_OPENAI.into(), ..ApiProvider::default() };
+        // New settings: streaming.
+        let fresh = feature_from_preset(PRESET_BAILIAN, Feature::Asr, "bl", &FeatureSettings::default());
+        assert_eq!((fresh.protocol.as_str(), fresh.model.as_str()), ("qwen-asr-realtime", "qwen3-asr-flash-realtime"));
+        assert_eq!(feature_from_preset(PRESET_OPENAI, Feature::Asr, "oa", &FeatureSettings::default()).protocol, "openai-transcriptions");
+        // Saved settings without a protocol keep the segmented default; a saved protocol is kept.
+        let mut features = ApiFeatures::default();
+        features.asr = FeatureSettings { provider_id: "bl".into(), model: "qwen3-asr-flash".into(), ..FeatureSettings::default() };
+        let old = resolve_feature(&[bl.clone()], "bl", &features, Feature::Asr).unwrap();
+        assert_eq!(old.asr_protocol, AsrProtocol::QwenAsr);
+        features.asr = fresh.clone();
+        let live = resolve_feature(&[bl.clone()], "bl", &features, Feature::Asr).unwrap();
+        assert!(live.asr_protocol.is_streaming() && !live.asr_protocol.supports_hints());
+        // File transcription: the preset's segmented protocol and model.
+        let file = live.segmented_asr();
+        assert_eq!((file.asr_protocol, file.model.as_str()), (AsrProtocol::QwenAsr, "qwen3-asr-flash"));
+        assert_eq!(old.segmented_asr(), old);
+        // A provider without streaming never resolves to it.
+        features.asr = FeatureSettings { provider_id: "oa".into(), protocol: "qwen-asr-realtime".into(), ..FeatureSettings::default() };
+        assert_eq!(resolve_feature(&[bl, oa], "bl", &features, Feature::Asr).unwrap().asr_protocol, AsrProtocol::OpenAiTranscriptions);
     }
 
     #[test]

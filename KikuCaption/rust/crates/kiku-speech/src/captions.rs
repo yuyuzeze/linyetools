@@ -1,8 +1,9 @@
-//! One entry point for the host to start either caption mode.
+//! One entry point for the host to start any caption engine.
 
 use crate::api::{ApiCaptionSession, SegmentedApiPipeline};
 use crate::options::CaptionMode;
 use crate::pipeline::{CaptionEvent, CaptionMetrics, CaptionSession, LocalVadPipeline};
+use crate::stream::{StreamCaptionSession, StreamingApiPipeline};
 use crate::SpeechError;
 use std::sync::Arc;
 use tokio::sync::mpsc;
@@ -12,13 +13,15 @@ use tokio::sync::mpsc;
 pub enum CaptionEngine {
     Local(LocalVadPipeline),
     Api(SegmentedApiPipeline),
+    /// Cloud API mode with a streaming protocol (same caption mode as `Api`).
+    Stream(StreamingApiPipeline),
 }
 
 impl CaptionEngine {
     pub fn mode(&self) -> CaptionMode {
         match self {
             Self::Local(_) => CaptionMode::LocalCtc,
-            Self::Api(_) => CaptionMode::LlmApi,
+            Self::Api(_) | Self::Stream(_) => CaptionMode::LlmApi,
         }
     }
 
@@ -36,6 +39,7 @@ impl CaptionEngine {
         Ok(match self {
             Self::Local(p) => RunningCaptions::Local(p.start(audio, language, events).await?),
             Self::Api(p) => RunningCaptions::Api(p.start(audio, language, events).await?),
+            Self::Stream(p) => RunningCaptions::Stream(p.start(audio, language, events).await?),
         })
     }
 }
@@ -44,13 +48,14 @@ impl CaptionEngine {
 pub enum RunningCaptions {
     Local(CaptionSession),
     Api(ApiCaptionSession),
+    Stream(StreamCaptionSession),
 }
 
 impl RunningCaptions {
     pub fn mode(&self) -> CaptionMode {
         match self {
             Self::Local(_) => CaptionMode::LocalCtc,
-            Self::Api(_) => CaptionMode::LlmApi,
+            Self::Api(_) | Self::Stream(_) => CaptionMode::LlmApi,
         }
     }
 
@@ -58,6 +63,7 @@ impl RunningCaptions {
         match self {
             Self::Local(s) => s.metrics(),
             Self::Api(s) => s.metrics(),
+            Self::Stream(s) => s.metrics(),
         }
     }
 
@@ -66,6 +72,7 @@ impl RunningCaptions {
         match self {
             Self::Local(s) => s.is_finished(),
             Self::Api(s) => s.is_finished(),
+            Self::Stream(s) => s.is_finished(),
         }
     }
 
@@ -74,6 +81,7 @@ impl RunningCaptions {
         match self {
             Self::Local(s) => s.stop().await,
             Self::Api(s) => s.stop().await,
+            Self::Stream(s) => s.stop().await,
         }
     }
 }

@@ -204,7 +204,8 @@ pub fn build_asr_request(
             let instruction = build_user_instruction(context);
             AsrRequest::Chat(transcription_request(model, &system, &instruction, &audio, seconds, Duration::ZERO).body_for(dialect))
         }
-        AsrProtocol::QwenAsr => AsrRequest::Chat(qwen_asr_body(model, &base64::engine::general_purpose::STANDARD.encode(wav), context)),
+        // A streaming choice never reaches here (see `run`); the segmented Qwen body is the fallback.
+        AsrProtocol::QwenAsr | AsrProtocol::QwenAsrRealtime => AsrRequest::Chat(qwen_asr_body(model, &base64::engine::general_purpose::STANDARD.encode(wav), context)),
         AsrProtocol::OpenAiTranscriptions => {
             let mut form = multipart().file("file", "segment.wav", "audio/wav", wav).text("model", model).text("response_format", "json");
             if let Some(lang) = language_hint(&context.language).filter(|_| takes_language_field(model)) {
@@ -389,6 +390,9 @@ impl ApiSegmentTranscriber {
         };
         if protocol.needs_model() && model.is_empty() {
             return Err(cfg("语音识别 API Model 未配置。"));
+        }
+        if protocol.is_streaming() {
+            return Err(cfg("流式识别协议不能用于分段请求（文件转写会自动改用分段协议）。"));
         }
         self.client.validated_endpoint()?;
         let seconds = pcm.len().div_ceil(SAMPLE_RATE as usize);

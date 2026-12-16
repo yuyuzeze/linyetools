@@ -10,7 +10,7 @@ export type CaptionMode = "LocalCtc" | "LlmApi";
 export interface Settings {
   OutputDirectory: string | null;
   RecognitionLanguage: string;
-  /** `LocalCtc` (local models) or `LlmApi` (multimodal chat completions). */
+  /** `LocalCtc` (local models) or `LlmApi` (cloud API: streaming or segmented recognition). */
   CaptionMode: CaptionMode;
   /** Component catalog id of the Japanese local model (older builds read it; the local model now follows `LocalRecognitionLanguage`). */
   LocalAsrModel: string;
@@ -297,13 +297,17 @@ export const FEATURE_FIELD: Record<FeatureKey, keyof ApiFeatures> = {
   "speech-translation": "SpeechTranslation",
 };
 
+/** Segmented ASR protocols: one request per VAD segment, usable for captions and files. */
 export const ASR_PROTOCOLS = ["chat-audio", "qwen-asr", "openai-transcriptions", "azure-fast-transcription", "azure-short-audio"];
 export const TTS_PROTOCOLS = ["openai-speech", "dashscope-tts", "azure-tts"];
 export const VOICE_PROTOCOLS = ["qwen-livetranslate", "pipeline", "azure-speech-translation"];
 /** ASR / TTS protocols whose endpoint takes no model name. */
 export const NO_MODEL_PROTOCOLS: string[] = ["azure-fast-transcription", "azure-short-audio", "azure-tts"];
+/** Streaming ASR protocols (realtime captions only; files fall back to the preset's segmented one). */
+export const STREAMING_ASR_PROTOCOLS = ["qwen-asr-realtime"];
+export const isStreamingAsr = (p: string) => STREAMING_ASR_PROTOCOLS.indexOf(p) >= 0;
 /** ASR protocols that cannot pass the dictionary to the recognizer. */
-export const NO_HINT_PROTOCOLS: string[] = ["azure-short-audio"];
+export const NO_HINT_PROTOCOLS: string[] = ["azure-short-audio", "qwen-asr-realtime"];
 /** Only an Azure Speech provider speaks these (and it speaks no others). */
 export const isAzureProtocol = (p: string) => p.startsWith("azure-");
 
@@ -322,6 +326,8 @@ export interface PresetView {
   /** The region is typed in and the base URL is optional (Azure Speech). */
   freeRegion: boolean;
   asr: FeaturePresetView | null;
+  /** Streaming recognition for captions, when the provider offers it. */
+  asrStreaming: FeaturePresetView | null;
   translation: FeaturePresetView | null;
   summary: FeaturePresetView | null;
   tts: FeaturePresetView | null;
