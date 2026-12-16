@@ -150,13 +150,14 @@ impl SessionRecorder {
         Ok(())
     }
 
-    /// Queues a final segment. Partials are ignored; duplicate ids are dropped. Blocks while the
+    /// Queues a final segment (or one that arrives already translated, e.g. push-to-talk
+    /// interpretation lines). Partials are ignored; duplicate ids are dropped. Blocks while the
     /// bounded queue is full.
     pub fn record_final(&self, segment: TranscriptSegment) -> Result<(), StorageError> {
         let tx = {
             let guard = self.lock();
             let r = guard.as_ref().ok_or_else(|| StorageError::msg("not_running", "没有活动的保存会话。"))?;
-            if segment.status != TranscriptStatus::Final {
+            if !matches!(segment.status, TranscriptStatus::Final | TranscriptStatus::Translated) {
                 return Ok(());
             }
             if !r.shared.accepting.load(Ordering::Acquire) {

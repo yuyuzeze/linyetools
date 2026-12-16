@@ -32,6 +32,8 @@ pub struct Live {
     recorder: Option<ScreenRecorder>,
     events: Option<JoinHandle<()>>,
     pub session_id: Uuid,
+    /// When audio capture began: caption times are relative to it.
+    pub started_at: std::time::Instant,
     /// Read by the caption task for every final line; the home-page toggle flips it live.
     pub translate: Arc<AtomicBool>,
     /// Keeps the meeting's models leased until stop finishes.
@@ -225,6 +227,7 @@ async fn bring_up(
     let mut events = None;
     let mut speech_guard = None;
     let translate = Arc::new(AtomicBool::new(caps.translation_enabled));
+    let started_at = std::time::Instant::now();
 
     if caps.speech_recognition_enabled {
         speech_guard = Some(state.meeting_guard());
@@ -270,6 +273,7 @@ async fn bring_up(
         recorder,
         events,
         session_id,
+        started_at,
         translate,
         _speech: speech_guard,
     })
@@ -486,6 +490,7 @@ pub async fn stop(state: &AppState, app: &AppHandle) -> Result<(), String> {
 fn publish_session(state: &AppState, app: &AppHandle) {
     let _ = app.emit("session", state.machine.state().as_str());
     crate::tray::sync(app);
+    crate::voice::on_meeting_state(app);
 }
 
 pub fn preflight(state: &AppState, settings: &kiku_config::UserSettings) -> PreflightReport {
@@ -554,6 +559,16 @@ pub fn set_live_translation(state: &AppState, enabled: bool) -> Result<(), Strin
     queue.set_session_enabled(live.session_id, enabled);
     live.translate.store(enabled, Ordering::Relaxed);
     Ok(())
+}
+
+/// The running meeting's id and the instant its caption clock started.
+pub fn live_timing(state: &AppState) -> Option<(Uuid, std::time::Instant)> {
+    state
+        .live
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .as_ref()
+        .map(|l| (l.session_id, l.started_at))
 }
 
 pub fn live_session_id(state: &AppState) -> Option<Uuid> {

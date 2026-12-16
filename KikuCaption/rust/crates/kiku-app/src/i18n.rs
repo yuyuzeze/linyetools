@@ -9,6 +9,10 @@ pub fn tray(lang: &str, key: &str) -> String {
         ("Tray.Start", "开始会话", "Start session", "セッション開始"),
         ("Tray.Stop", "停止会话", "Stop session", "セッション停止"),
         ("Tray.Exit", "退出", "Exit", "終了"),
+        ("Tray.Voice.Idle", "按键同传：待命", "Interpreter: ready", "押して通訳：待機中"),
+        ("Tray.Voice.Recording", "按键同传：录音中", "Interpreter: recording", "押して通訳：録音中"),
+        ("Tray.Voice.Translating", "按键同传：翻译中", "Interpreter: translating", "押して通訳：翻訳中"),
+        ("Tray.Voice.Playing", "按键同传：播放中", "Interpreter: playing", "押して通訳：再生中"),
     ];
     let index = match lang {
         "en-US" => 2,
