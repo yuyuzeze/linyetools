@@ -222,13 +222,6 @@
       </ol>
     {/if}
   </section>
-
-  <section class="card block">
-    <h2>{t("Audio.Windows")}</h2>
-    <ul>
-      {#each devices.windows as w}<li>{w.title}</li>{/each}
-    </ul>
-  </section>
 </div>
 
 <style>
@@ -282,11 +275,5 @@
     overflow: auto;
     font-family: Consolas, "Microsoft YaHei UI", monospace;
     font-size: 13px;
-  }
-  ul {
-    margin: 0;
-    padding-left: 18px;
-    max-height: 280px;
-    overflow: auto;
   }
 </style>
