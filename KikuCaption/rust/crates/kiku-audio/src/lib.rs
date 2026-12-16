@@ -6,6 +6,7 @@ pub mod capture;
 pub mod devices;
 pub mod meter;
 pub mod mixer;
+pub mod render;
 pub mod timeline;
 pub mod wav;
 

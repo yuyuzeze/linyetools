@@ -37,6 +37,8 @@ fn main() {
     logging::init(&base, retention);
 
     tauri::Builder::default()
+        // Push-to-talk hotkeys are registered from Rust (voice.rs) only while the feature is on.
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(move |app| {
             // The translation queue spawns tokio tasks, so state must be built inside Tauri's runtime
             // (setup itself runs on the main thread outside any runtime context).
@@ -44,7 +46,11 @@ fn main() {
                 .map_err(|e| -> Box<dyn std::error::Error> { StartupError(e).into() })?;
             let _ = state.app.set(app.handle().clone());
             app.manage(state);
+            app.manage(voice::VoiceRuntime::default());
             tray::install(app.handle())?;
+            // Not on the main thread: hotkey registration waits for the event loop.
+            let voice_app = app.handle().clone();
+            tauri::async_runtime::spawn(async move { voice::auto_start(&voice_app).await });
             let handle = app.handle().clone();
             tauri::async_runtime::spawn_blocking(move || {
                 handle.state::<AppState>().recover_on_startup()
@@ -136,10 +142,20 @@ fn main() {
             voice_setup::voice_install_vbcable,
             voice_setup::voice_set_installed,
             voice_setup::render_devices,
+            voice::voice_enable,
+            voice::voice_disable,
+            voice::voice_reload,
+            voice::voice_cancel,
+            voice::voice_status,
+            voice::voice_test,
         ])
         .build(tauri::generate_context!())
         .expect("failed to build KikuCaption")
         .run(|app, event| {
+            if let RunEvent::Exit = event {
+                // Best effort: the process is ending; devices and hotkeys go with it anyway.
+                voice::shutdown(app);
+            }
             if let RunEvent::ExitRequested { api, .. } = event {
                 let state = app.state::<AppState>();
                 if host::live_session_id(&state).is_some() {

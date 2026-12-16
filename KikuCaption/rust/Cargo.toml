@@ -12,6 +12,7 @@ members = [
   "crates/kiku-ctc",
   "crates/kiku-cli",
   "crates/kiku-components",
+  "crates/kiku-voice",
   "crates/kiku-app",
 ]
 
@@ -37,6 +38,10 @@ tokio-util = "0.7"
 reqwest = { version = "0.12", default-features = false, features = ["default-tls", "http2", "system-proxy", "charset"] }
 async-trait = "0.1"
 rand = "0.9"
+# Push-to-talk translation: global hotkeys, the realtime translation WebSocket (native-tls, no rustls).
+tauri-plugin-global-shortcut = "2.3"
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "native-tls"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 
 [profile.release]
 opt-level = 3

@@ -108,6 +108,30 @@ pub fn sync(app: &AppHandle) {
     let _ = menu.stop.set_enabled(running);
 }
 
+/// The tray tooltip while push-to-talk translation is on ("KikuCaption" when off).
+pub fn voice_tooltip(lang: &str, status: &kiku_voice::VoiceStatus) -> String {
+    use kiku_voice::VoiceState as S;
+    let key = match status.state {
+        S::Disabled => return "KikuCaption".into(),
+        S::Idle => "Tray.Voice.Idle",
+        S::Recording => "Tray.Voice.Recording",
+        S::Translating => "Tray.Voice.Translating",
+        S::Playing => "Tray.Voice.Playing",
+    };
+    let mut text = format!("KikuCaption — {}", i18n::tray(lang, key));
+    if status.error.is_some() || !status.hotkey_ok {
+        text.push_str(" ⚠");
+    }
+    text
+}
+
+/// Updates the tray tooltip from the voice status. Safe before the tray exists.
+pub fn sync_voice(app: &AppHandle, status: &kiku_voice::VoiceStatus) {
+    let Some(tray) = app.tray_by_id("main") else { return };
+    let lang = app.state::<AppState>().settings().ui_language;
+    let _ = tray.set_tooltip(Some(voice_tooltip(&lang, status)));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -116,5 +140,17 @@ mod tests {
     fn overlay_menu_switches_with_visibility() {
         assert_eq!(overlay_menu_key(false), "Tray.Overlay");
         assert_eq!(overlay_menu_key(true), "Tray.HideOverlay");
+    }
+
+    #[test]
+    fn voice_tooltip_shows_the_state() {
+        use kiku_voice::{VoiceState, VoiceStatus};
+        let mut s = VoiceStatus { state: VoiceState::Disabled, ..VoiceStatus::default() };
+        assert_eq!(voice_tooltip("zh-CN", &s), "KikuCaption");
+        s.state = VoiceState::Recording;
+        s.hotkey_ok = true;
+        assert_eq!(voice_tooltip("zh-CN", &s), "KikuCaption — 按键同传：录音中");
+        s.error = Some("x".into());
+        assert_eq!(voice_tooltip("en-US", &s), "KikuCaption — Interpreter: recording ⚠");
     }
 }

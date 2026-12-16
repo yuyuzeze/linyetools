@@ -22,6 +22,10 @@ pub enum Endpoint {
     /// `{host}/api/v1/services/aigc/multimodal-generation/generation` (DashScope native; the
     /// host is the base URL before `/compatible-mode`).
     DashScopeTts,
+    /// `wss://{host}/api-ws/v1/realtime` (DashScope realtime WebSocket: live translation). The
+    /// model goes in the query; see [`realtime_url`]. Workspace hosts
+    /// (`{ws}.cn-beijing.maas.aliyuncs.com`) keep their host.
+    DashScopeRealtime,
 }
 
 impl Endpoint {
@@ -85,8 +89,33 @@ pub fn endpoint_url(base: &str, exact_chat_url: bool, endpoint: Endpoint) -> Res
             let prefix = lower.find("/compatible-mode").map_or("", |at| &root[..at]);
             origin_path(&format!("{prefix}/api/v1/services/aigc/multimodal-generation/generation"), &mut url);
         }
+        Endpoint::DashScopeRealtime => {
+            let lower = root.to_ascii_lowercase();
+            let prefix = lower.find("/compatible-mode").map_or("", |at| &root[..at]);
+            origin_path(&format!("{prefix}/api-ws/v1/realtime"), &mut url);
+            let scheme = match url.scheme() {
+                "https" | "wss" => "wss",
+                _ => return Err("实时翻译只支持 HTTPS 服务商地址。".into()),
+            };
+            url.set_scheme(scheme).map_err(|_| "服务商地址无效。".to_string())?;
+        }
     }
     url.set_fragment(None);
+    Ok(url.to_string())
+}
+
+/// The DashScope realtime WebSocket URL for `model`: `wss://{host}/api-ws/v1/realtime?model=…`.
+/// `base` is the provider base URL (`https://dashscope.aliyuncs.com/compatible-mode/v1`, a
+/// workspace host such as `https://{ws}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1`, or the
+/// international `dashscope-intl` host).
+pub fn realtime_url(base: &str, exact_chat_url: bool, model: &str) -> Result<String, String> {
+    let model = model.trim();
+    if model.is_empty() {
+        return Err("实时翻译 Model 未配置。".into());
+    }
+    let url = endpoint_url(base, exact_chat_url, Endpoint::DashScopeRealtime)?;
+    let mut url = reqwest::Url::parse(&url).map_err(|_| "服务商地址无效。".to_string())?;
+    url.query_pairs_mut().append_pair("model", model);
     Ok(url.to_string())
 }
 
@@ -187,6 +216,28 @@ mod tests {
         assert!(endpoint_url(gw, true, Endpoint::AudioSpeech).is_err());
         assert!(endpoint_url("", false, Endpoint::Chat).is_err());
         assert!(endpoint_url("not a url", false, Endpoint::Chat).is_err());
+    }
+
+    #[test]
+    fn realtime_urls() {
+        let m = "qwen3.5-livetranslate-flash-realtime";
+        assert_eq!(
+            realtime_url("https://dashscope.aliyuncs.com/compatible-mode/v1", false, m).unwrap(),
+            "wss://dashscope.aliyuncs.com/api-ws/v1/realtime?model=qwen3.5-livetranslate-flash-realtime"
+        );
+        assert_eq!(
+            realtime_url("https://ws1.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/", false, "qwen3.8-livetranslate-flash-realtime").unwrap(),
+            "wss://ws1.cn-beijing.maas.aliyuncs.com/api-ws/v1/realtime?model=qwen3.8-livetranslate-flash-realtime"
+        );
+        assert_eq!(
+            realtime_url("https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions", false, m).unwrap(),
+            "wss://dashscope-intl.aliyuncs.com/api-ws/v1/realtime?model=qwen3.5-livetranslate-flash-realtime"
+        );
+        // Already a wss address (a custom provider pointing at the realtime host).
+        assert_eq!(realtime_url("wss://x.example", false, "m").unwrap(), "wss://x.example/api-ws/v1/realtime?model=m");
+        assert!(realtime_url("http://x.example/compatible-mode/v1", false, m).is_err());
+        assert!(realtime_url("https://x.example", false, " ").is_err());
+        assert!(realtime_url("https://gw.example/x", true, m).is_err());
     }
 
     #[test]

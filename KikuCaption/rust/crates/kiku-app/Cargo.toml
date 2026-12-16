@@ -25,6 +25,8 @@ kiku-sherpa = { path = "../kiku-sherpa" }
 kiku-ctc = { path = "../kiku-ctc" }
 kiku-speech = { path = "../kiku-speech" }
 kiku-storage = { path = "../kiku-storage" }
+kiku-voice = { path = "../kiku-voice" }
+tauri-plugin-global-shortcut.workspace = true
 tauri = { version = "2", features = ["tray-icon", "protocol-asset"] }
 serde.workspace = true
 serde_json.workspace = true

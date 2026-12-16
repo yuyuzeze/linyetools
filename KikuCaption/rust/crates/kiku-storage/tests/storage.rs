@@ -366,6 +366,29 @@ fn recorder_persists_finals_dedups_ignores_partials_and_exports_on_stop() {
 }
 
 #[test]
+fn recorder_keeps_lines_that_arrive_already_translated() {
+    // Push-to-talk interpretation lines are stored with their translation in one write.
+    let tmp = tempfile::tempdir().unwrap();
+    let opts = options(tmp.path());
+    let store = Arc::new(TranscriptStore::new(opts.resolve_database_path()));
+    let rec = SessionRecorder::new(store.clone(), Arc::new(Exporter::new("t")), opts);
+    let s = session(tmp.path(), "zh");
+    rec.start_session(&s, |_| {}).unwrap();
+    let mut seg = final_seg(s.id, "今天改到三点", 0.0, 1.0);
+    seg.status = TranscriptStatus::Translated;
+    seg.translation = Some("Moved to 3 PM".into());
+    seg.speaker = Some("我（同传）".into());
+    rec.record_final(seg.clone()).unwrap();
+    rec.stop_session(now_local());
+    let got = store.get_segment(seg.id).unwrap().unwrap();
+    assert_eq!(got.status, TranscriptStatus::Translated);
+    assert_eq!(got.translation.as_deref(), Some("Moved to 3 PM"));
+    assert_eq!(got.speaker.as_deref(), Some("我（同传）"));
+    let dir = PathBuf::from(&s.output_directory);
+    assert!(std::fs::read_to_string(dir.join("transcript.txt")).unwrap().contains("今天改到三点"));
+}
+
+#[test]
 fn recorder_refuses_output_outside_root_and_insufficient_disk() {
     let tmp = tempfile::tempdir().unwrap();
     let opts = options(tmp.path());
