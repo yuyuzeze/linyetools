@@ -95,6 +95,9 @@ pub struct UserSettings {
     pub auto_scroll: bool,
     /// "zh-CN", "en-US" or "ja-JP".
     pub ui_language: String,
+    /// Not used anymore (startup no longer opens the recent meeting). Still accepted on load so
+    /// an old file does not have to be rewritten just to drop the key; a save omits it.
+    #[serde(skip_serializing)]
     pub load_recent_on_startup: bool,
     pub default_show_overlay: bool,
     pub subtitle_font_family: String,
@@ -118,9 +121,14 @@ pub struct UserSettings {
     /// Push-to-talk is running (hotkey registered). Stays false until installed.
     pub voice_enabled: bool,
     pub voice_hotkey: String,
+    /// Legacy cancel hotkey. Still accepted on load; a save omits it. The queue is no longer
+    /// cleared from the UI or a hotkey (disable and shutdown still cancel the session).
+    #[serde(skip_serializing)]
     pub voice_cancel_hotkey: String,
     /// `auto` or a language id (`ja`, `en`, `zh`, ...).
     pub voice_source_language: String,
+    /// `auto` (the other side's recognition language, resolved when an utterance starts),
+    /// `en`, `ja` or `zh`. Fresh settings use `auto`; a file that already stores a value keeps it.
     pub voice_target_language: String,
     /// Empty = follow [`Self::microphone_device_id`], then the default microphone.
     pub voice_microphone_device_id: String,
@@ -203,7 +211,7 @@ impl Default for UserSettings {
             voice_hotkey: "Ctrl+Alt+Space".into(),
             voice_cancel_hotkey: "Ctrl+Alt+Backspace".into(),
             voice_source_language: "auto".into(),
-            voice_target_language: "en".into(),
+            voice_target_language: "auto".into(),
             voice_microphone_device_id: String::new(),
             voice_output_device_id: String::new(),
             voice_monitor_device_id: String::new(),
@@ -547,7 +555,7 @@ mod tests {
         assert!(!fresh.voice_installed && !fresh.voice_enabled);
         assert_eq!(fresh.voice_hotkey, "Ctrl+Alt+Space");
         assert_eq!(fresh.voice_cancel_hotkey, "Ctrl+Alt+Backspace");
-        assert_eq!((fresh.voice_source_language.as_str(), fresh.voice_target_language.as_str()), ("auto", "en"));
+        assert_eq!((fresh.voice_source_language.as_str(), fresh.voice_target_language.as_str()), ("auto", "auto"));
         assert!(fresh.voice_microphone_device_id.is_empty() && fresh.voice_output_device_id.is_empty() && fresh.voice_monitor_device_id.is_empty());
         assert_eq!(fresh.voice_monitor_volume, 0.6);
         assert!(fresh.voice_passthrough && fresh.voice_write_to_captions);
@@ -568,7 +576,6 @@ mod tests {
             voice_installed: true,
             voice_enabled: true,
             voice_hotkey: "Ctrl+Shift+A".into(),
-            voice_cancel_hotkey: "Ctrl+Alt+K".into(),
             voice_source_language: "ja".into(),
             voice_target_language: "zh".into(),
             voice_microphone_device_id: "mic-1".into(),
@@ -585,12 +592,15 @@ mod tests {
         store.save(&custom).unwrap();
         let text = std::fs::read_to_string(store.path()).unwrap();
         assert!(text.contains("\"VoiceHotkey\": \"Ctrl+Shift+A\""), "{text}");
+        assert!(text.contains("\"VoiceTargetLanguage\": \"zh\""), "{text}");
+        assert!(!text.contains("VoiceCancelHotkey") && !text.contains("LoadRecentOnStartup"), "{text}");
         assert!(text.contains("\"VoiceInstalled\": true"), "{text}");
         assert!(text.contains("\"VoiceMonitorVolume\": 0.25"), "{text}");
         assert!(text.contains("\"VoicePassthrough\": false"), "{text}");
         let back = store.load().settings;
         assert_eq!(back.voice_hotkey, "Ctrl+Shift+A");
-        assert_eq!(back.voice_cancel_hotkey, "Ctrl+Alt+K");
+        assert_eq!(back.voice_cancel_hotkey, fresh.voice_cancel_hotkey);
+        assert!(!back.load_recent_on_startup);
         assert_eq!(back.voice_monitor_volume, 0.25);
         assert_eq!((back.voice_pre_roll_ms, back.voice_min_hold_ms, back.voice_max_hold_seconds), (100, 400, 90));
         assert!(back.voice_installed && back.voice_enabled);
@@ -608,6 +618,35 @@ mod tests {
         assert_eq!(custom.voice_monitor_volume, 0.6);
         assert_eq!((custom.voice_pre_roll_ms, custom.voice_min_hold_ms, custom.voice_max_hold_seconds), (1000, 2000, 5));
         assert!(custom.validate().is_empty());
+    }
+
+    #[test]
+    fn retired_cancel_hotkey_and_startup_load_are_kept_on_read_and_dropped_on_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = UserSettingsStore::new(dir.path(), dir.path()).unwrap();
+        std::fs::write(
+            store.path(),
+            r#"{"VoiceCancelHotkey":"Ctrl+Alt+K","LoadRecentOnStartup":true,"VoiceTargetLanguage":"en","RecognitionLanguage":"ja"}"#,
+        )
+        .unwrap();
+        let loaded = store.load().settings;
+        assert_eq!(loaded.voice_cancel_hotkey, "Ctrl+Alt+K");
+        assert!(loaded.load_recent_on_startup);
+        assert_eq!(loaded.voice_target_language, "en", "a saved target stays; only a missing key becomes auto");
+        assert_eq!(loaded.recognition_language, "ja");
+        store.save(&loaded).unwrap();
+        let text = std::fs::read_to_string(store.path()).unwrap();
+        assert!(!text.contains("VoiceCancelHotkey") && !text.contains("LoadRecentOnStartup"), "{text}");
+        assert!(text.contains("\"VoiceTargetLanguage\": \"en\""), "{text}");
+        let again = store.load().settings;
+        assert_eq!(again.voice_cancel_hotkey, UserSettings::default().voice_cancel_hotkey);
+        assert!(!again.load_recent_on_startup);
+        assert_eq!(again.voice_target_language, "en");
+
+        store.save(&UserSettings::default()).unwrap();
+        let fresh = std::fs::read_to_string(store.path()).unwrap();
+        assert!(fresh.contains("\"VoiceTargetLanguage\": \"auto\""), "{fresh}");
+        assert!(!fresh.contains("VoiceCancelHotkey") && !fresh.contains("LoadRecentOnStartup"), "{fresh}");
     }
 
     #[test]

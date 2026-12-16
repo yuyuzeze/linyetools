@@ -61,6 +61,47 @@ pub fn is_auto_language(code: &str) -> bool {
     language_tag(code) == "auto"
 }
 
+/// Languages push-to-talk will translate into. `auto` and anything else are not a concrete target.
+pub const VOICE_TARGET_LANGUAGES: [&str; 3] = ["en", "ja", "zh"];
+
+/// The recognition language push-to-talk follows when its target setting is `auto`: the running
+/// caption session's language, otherwise the language selected for the active caption mode.
+/// An empty session language falls through to the selected language (API mode may be `auto`).
+pub fn voice_meeting_language(
+    captions_running: bool,
+    session_language: Option<&str>,
+    mode: CaptionMode,
+    api_language: &str,
+    local_language_code: &str,
+) -> String {
+    if captions_running {
+        if let Some(lang) = session_language.map(str::trim).filter(|s| !s.is_empty()) {
+            return lang.to_string();
+        }
+    }
+    effective_recognition_language(mode, api_language, local_language_code)
+}
+
+/// Concrete push-to-talk target for one utterance. Never `auto`.
+///
+/// A supported `configured` code (`en`, `ja`, `zh`, also `ja-JP`) is returned as-is, including
+/// when it equals the source language. `auto` and empty use `meeting_language` when that is
+/// supported, and English otherwise. Any other code is English.
+pub fn resolve_voice_target(configured: &str, meeting_language: &str) -> &'static str {
+    let configured = language_tag(configured);
+    if let Some(lang) = voice_target_code(&configured) {
+        return lang;
+    }
+    if configured != "auto" {
+        return "en";
+    }
+    voice_target_code(&language_tag(meeting_language)).unwrap_or("en")
+}
+
+fn voice_target_code(tag: &str) -> Option<&'static str> {
+    VOICE_TARGET_LANGUAGES.into_iter().find(|l| *l == tag)
+}
+
 /// Script heuristic for one caption. Hiragana or katakana means Japanese even when kanji
 /// outnumber the kana. Hangul is Korean. Ideographs without kana are Chinese. Latin is English.
 pub fn detect_language(text: &str) -> Option<&'static str> {
@@ -152,5 +193,43 @@ mod tests {
         assert_eq!(segment_language("auto", "Hello"), "en");
         assert_eq!(segment_language("auto", "……"), "und");
         assert_eq!(segment_language("ja", "……"), "ja");
+    }
+
+    #[test]
+    fn voice_target_auto_follows_the_meeting_and_unsupported_codes_are_english() {
+        assert_eq!(VOICE_TARGET_LANGUAGES, ["en", "ja", "zh"]);
+        assert_eq!(resolve_voice_target("en", "ja"), "en");
+        assert_eq!(resolve_voice_target("JA", "en"), "ja");
+        assert_eq!(resolve_voice_target("zh-CN", "en"), "zh");
+        assert_eq!(resolve_voice_target("ko", "ja"), "en");
+        assert_eq!(resolve_voice_target("", "ja"), "ja");
+        assert_eq!(resolve_voice_target("auto", "ja"), "ja");
+        assert_eq!(resolve_voice_target("auto", "ja-JP"), "ja");
+        assert_eq!(resolve_voice_target("auto", "zh"), "zh");
+        assert_eq!(resolve_voice_target("auto", "en-US"), "en");
+        assert_eq!(resolve_voice_target("auto", "auto"), "en");
+        assert_eq!(resolve_voice_target("auto", "ko"), "en");
+        assert_eq!(resolve_voice_target("auto", ""), "en");
+        assert_eq!(resolve_voice_target("auto", "und"), "en");
+        // A target that matches a non-auto source is still that language.
+        assert_eq!(resolve_voice_target("ja", "ja"), "ja");
+        assert_eq!(resolve_voice_target("auto", "ja"), "ja");
+
+        assert_eq!(voice_meeting_language(true, Some("zh"), CaptionMode::LlmApi, "en", "ja"), "zh");
+        assert_eq!(voice_meeting_language(true, Some("  "), CaptionMode::LlmApi, "en", "ja"), "en");
+        assert_eq!(voice_meeting_language(true, None, CaptionMode::LocalCtc, "zh", "en"), "en");
+        assert_eq!(voice_meeting_language(false, Some("zh"), CaptionMode::LlmApi, "en", "ja"), "en");
+        assert_eq!(voice_meeting_language(false, None, CaptionMode::LocalCtc, "en", "ja"), "ja");
+        assert_eq!(voice_meeting_language(false, None, CaptionMode::LlmApi, "auto", "ja"), "auto");
+        assert_eq!(voice_meeting_language(false, None, CaptionMode::LlmApi, "zh-CN", "ja"), "zh");
+
+        let running_auto = voice_meeting_language(true, Some("auto"), CaptionMode::LlmApi, "ja", "en");
+        assert_eq!(resolve_voice_target("auto", &running_auto), "en");
+        let local = voice_meeting_language(false, None, CaptionMode::LocalCtc, "auto", "ja");
+        assert_eq!(resolve_voice_target("auto", &local), "ja");
+        let api = voice_meeting_language(false, None, CaptionMode::LlmApi, "zh", "en");
+        assert_eq!(resolve_voice_target("auto", &api), "zh");
+        // Saved explicit target ignores a later meeting language.
+        assert_eq!(resolve_voice_target("en", &api), "en");
     }
 }

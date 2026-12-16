@@ -17,7 +17,7 @@
 | Azure SDK 分发 | 随发布包附带（与 `tools/ffmpeg`、`tools/sherpa-onnx` 一样，只有模型才下载）：`scripts/fetch-azure-speech.sh` 从官方 NuGet 包 `Microsoft.CognitiveServices.Speech` 1.53.1 取 core DLL（包和 DLL 都固定 SHA-256），`publish-rust.ps1` 打包。该 DLL 在 SDK 的 REDIST 清单里，许可见 THIRD_PARTY_NOTICES.md。约 2.0 MB，压缩后约 0.85 MB |
 | 监听 | 默认关闭；会议字幕运行中自动静音监听 |
 | 写入字幕 | 会议进行中，每句同传的原文 + 译文直接写进字幕，说话人标签「我（同传）」（i18n），不经过音频识别 |
-| 连续按键 | 排队播放，最多 2 句在途；另有「取消」快捷键清空队列 |
+| 连续按键 | 排队播放，最多 2 句在途。没有单独的「取消队列」按钮或取消热键；关闭同传或退出程序时，进行中的句子会被取消 |
 | 代理 | MVP 不支持系统代理（WebSocket 直连）；文档注明 |
 | 原声直通 | 进 MVP：未按键时真实麦克风直通到 CABLE Input；按键/播放译音时切换为译音；回声保护 |
 | 功能分离 | 代码内置、默认不运行。环境设置里「安装」= 检测 VB-CABLE（未装则从官网下载并启动安装程序）+ 检测服务商；安装后才能打开开关；开关关闭时不注册热键、不开麦克风、不联网、不显示同传 UI |
@@ -72,9 +72,8 @@
 | voice_installed | bool | false |
 | voice_enabled | bool | false |
 | voice_hotkey | String | `"Ctrl+Alt+Space"` |
-| voice_cancel_hotkey | String | `"Ctrl+Alt+Backspace"` |
 | voice_source_language | String | `"auto"` |
-| voice_target_language | String | `"en"` |
+| voice_target_language | String | `"auto"`（新安装；已保存的 `en` / `ja` / `zh` 保持不变。`auto` 在每一句开始时解析成对方正在说的语言） |
 | voice_microphone_device_id | String | `""`（空 = 跟随 MicrophoneDeviceId / 默认） |
 | voice_output_device_id | String | `""`（空 = 自动找 CABLE Input） |
 | voice_monitor_device_id | String | `""`（空 = 不监听） |
@@ -86,6 +85,8 @@
 | voice_max_hold_seconds | u32 | 60 |
 
 validate/normalize：音量 0..=1，pre_roll 0..=1000，min_hold 0..=2000，max_hold 5..=300。
+
+`voice_target_language = "auto"` 时，每一句按键开始才解析目标，不把 `"auto"` 交给百炼、Azure 或流水线。会议进行中用该会议的识别语言；否则 API 模式用 `RecognitionLanguage`，本地模式用 `LocalRecognitionLanguage`。解析结果是 `auto`，或不在 `en` / `ja` / `zh` 里，就用英语。解析出的目标和源语言相同（源语言不是 auto）时仍然送这个代码，不另做替换。旧文件里的 `VoiceCancelHotkey`、`LoadRecentOnStartup` 能读入，保存时不再写回。
 
 ## kiku-audio 设备约定（grok 实现 devices.rs）
 
@@ -107,9 +108,8 @@ pub fn vb_cable_output_present() -> bool;                            // 采集�
 
 **opus：`voice.rs`**
 - `voice_enable() -> VoiceStatus`（要求 installed；写 `voice_enabled=true`，注册热键，启动会话）
-- `voice_disable() -> VoiceStatus`
+- `voice_disable() -> VoiceStatus`（停掉会话，进行中的句子一并取消）
 - `voice_reload() -> VoiceStatus`（设置保存后重新应用；UI 用现有的保存设置命令写配置，再调这个）
-- `voice_cancel() -> ()`（清空队列）
 - `voice_status() -> VoiceStatus`
 - `voice_test(text: Option<String>) -> ()`（合成一句并只放到监听/默认扬声器，用于试听）
 - 事件 `"voice"`，payload = `VoiceStatus`：
@@ -125,8 +125,8 @@ pub fn vb_cable_output_present() -> bool;                            // 采集�
 ## UI 约定（grok）
 
 - 环境页：「按键同传」卡片 —— VB-CABLE 状态、CABLE Output 状态、服务商状态、「安装」按钮（调 `voice_install_vbcable`，完成后刷新并 `voice_set_installed(true)`）、开关（未安装禁用；调 `voice_enable`/`voice_disable`）、「卸载」（`voice_set_installed(false)`，提示 VB-CABLE 驱动需在系统中自行卸载）
-- 设置页：仅 installed 时显示「按键同传」区块：热键录制、取消热键、源/目标语言、麦克风/输出/监听设备、监听音量、原声直通、写入字幕；保存后调 `voice_reload`
-- Home：仅 enabled 时显示卡片：状态、最近一句原文/译文、延迟、取消按钮；订阅 `voice` 事件
+- 设置页：仅 installed 时显示「按键同传」区块：热键录制、源/目标语言（目标语言含「自动」）、麦克风/输出/监听设备、监听音量、原声直通、写入字幕；保存后调 `voice_reload`
+- Home：仅 enabled 时显示卡片：状态、当前生效的目标语言（自动时写成「译为：日本語（自动）」这种形式）、最近一句原文/译文、延迟；订阅 `voice` 事件
 - 设置 → API 设置：多一行「语音同传」，按协议显示模型/音色
 - 安装指引：会议软件麦克风选「CABLE Output」，扬声器**不要**选 CABLE
 

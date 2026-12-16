@@ -338,3 +338,17 @@ DeepSeek 预设移除（旧档案读成 `custom`）；新增 Azure 预设：语�
 - kiku-cli 不读这个设置，`KIKU_SPLIT_SOFT` / `KIKU_SPLIT_HARD` 仍可调（`0` 关闭），默认开。
 
 自动测试：`cargo-ucrt.sh test -p kiku-speech -p kiku-config -p kiku-app` 全部通过（kiku-speech 38、kiku-config 37、kiku-app 26）。新增：关闭时整段原样输出、12 s 时关闭（前面切一刀，后面一整段，首尾相接、总长 20.0 s）、25 s 时在一段 30 s 长句中打开（这段不切，下一段 20 s 照常切）、旧设置文件缺键按开、`SentenceSplitEnabled` 读写。`npm run check` 0 错误 0 警告，`npm run build` 通过，`kiku-cli` 编译通过。未在真实会议里手动切换验证。
+
+## 2026-12-16 去掉同传取消队列、目标语言自动、不再启动时加载最近会议
+
+首页同传卡片不再有「取消队列」。设置里的取消热键不再注册，`voice_cancel` 命令已删除；关闭同传或退出时仍会取消进行中的句子。旧 `settings.json` 里的 `VoiceCancelHotkey`、`LoadRecentOnStartup` 能读入，保存时不再写回。启动时不再打开最近的会议。
+
+按键同传的目标语言新增「自动」（新安装的默认值是 `auto`；已经保存的 `en` / `ja` / `zh` 不变）。每一句开始时解析：会议进行中用该会议的识别语言，否则用当前字幕模式在首页选的语言。解析结果是 `auto` 或不在英语、日语、中文里时用英语。百炼、Azure 和流水线收到的都是具体语言代码。首页卡片显示生效的目标，自动时例如「译为：日本語（自动）」。
+
+没有启动桌面程序点选界面，也没有真实调用百炼或 Azure。没有跑 `kiku-recording` 的屏幕缩略图测试。
+
+| 命令 | 结果 |
+|---|---|
+| `scripts/cargo-ucrt.sh test -p kiku-config -p kiku-voice -p kiku-app -p kiku-core` | 通过。kiku-config 37、kiku-core 36、kiku-voice 49、kiku-app 26；文档测试 0。第一次因未先构建 `rust/ui/dist`，Tauri 的 `frontendDist` 检查失败；构建界面后重跑通过 |
+| `npm run check`（`rust/ui`） | 0 错误，0 警告 |
+| `npm run build`（`rust/ui`） | 成功（JS 316.75 KB / gzip 99.89 KB） |

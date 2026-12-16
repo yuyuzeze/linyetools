@@ -753,8 +753,14 @@ impl VoiceEngine for AzureTranslate {
         "azure"
     }
 
-    async fn run(&self, mut audio: mpsc::UnboundedReceiver<AudioIn>, out: mpsc::UnboundedSender<EngineEvent>) -> Result<EngineOutcome, VoiceError> {
-        let plan = SessionPlan::new(&self.config.source_language, &self.config.target_language, &self.config.voice)?.with_proxy(&self.config.proxy);
+    async fn run(
+        &self,
+        mut audio: mpsc::UnboundedReceiver<AudioIn>,
+        out: mpsc::UnboundedSender<EngineEvent>,
+        target_language: String,
+    ) -> Result<EngineOutcome, VoiceError> {
+        let target = kiku_core::resolve_voice_target(&target_language, "en");
+        let plan = SessionPlan::new(&self.config.source_language, target, &self.config.voice)?.with_proxy(&self.config.proxy);
         let key = self.config.keys.api_key().map_err(VoiceError::Config)?;
         let (feed_tx, feed_rx) = std::sync::mpsc::channel::<Feed>();
         let (native_tx, mut native_rx) = mpsc::unbounded_channel::<Native>();

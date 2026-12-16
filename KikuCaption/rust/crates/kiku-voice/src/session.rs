@@ -218,6 +218,8 @@ struct Running {
     task: JoinHandle<()>,
     audio_tx: mpsc::UnboundedSender<AudioIn>,
     first_audio: Option<Instant>,
+    /// Concrete target resolved when this utterance started.
+    target_language: String,
 }
 
 /// Starts sessions.
@@ -232,14 +234,34 @@ pub enum Io {
 
 pub type EventSink = Arc<dyn Fn(VoiceEvent) + Send + Sync>;
 
+/// The language the other side is speaking, read when an utterance starts. Empty means there is
+/// no meeting language yet (an `auto` target then falls back to English).
+pub type MeetingLanguage = Arc<dyn Fn() -> String + Send + Sync>;
+
 impl Session {
     /// Opens the microphone and outputs and starts the session task. Must be called inside a
-    /// tokio runtime. Device errors are returned here.
-    pub fn start(options: VoiceOptions, engine: Arc<dyn VoiceEngine>, events: EventSink) -> Result<SessionHandle, VoiceError> {
-        Self::start_with(options, engine, events, Io::Devices)
+    /// tokio runtime. Device errors are returned here. `meeting_language` is read again for every
+    /// utterance so a change of recognition language applies without restarting the session.
+    pub fn start(
+        options: VoiceOptions,
+        engine: Arc<dyn VoiceEngine>,
+        events: EventSink,
+        meeting_language: MeetingLanguage,
+    ) -> Result<SessionHandle, VoiceError> {
+        Self::start_with_meeting_language(options, engine, events, Io::Devices, meeting_language)
     }
 
     pub fn start_with(options: VoiceOptions, engine: Arc<dyn VoiceEngine>, events: EventSink, io: Io) -> Result<SessionHandle, VoiceError> {
+        Self::start_with_meeting_language(options, engine, events, io, Arc::new(|| String::new()))
+    }
+
+    pub fn start_with_meeting_language(
+        options: VoiceOptions,
+        engine: Arc<dyn VoiceEngine>,
+        events: EventSink,
+        io: Io,
+        meeting_language: MeetingLanguage,
+    ) -> Result<SessionHandle, VoiceError> {
         let options = options.normalized();
         let runtime = tokio::runtime::Handle::try_current().map_err(|_| VoiceError::Config("内部错误：没有异步运行时。".into()))?;
         let audio: Shared = Arc::new(Mutex::new(Audio {
@@ -314,6 +336,7 @@ impl Session {
         let worker = Worker {
             core: Core::new(options.min_hold(), options.max_hold(), options.max_in_flight),
             options,
+            meeting_language,
             engine,
             events,
             audio: audio.clone(),
@@ -393,6 +416,7 @@ impl Drop for SessionHandle {
 struct Worker {
     core: Core,
     options: VoiceOptions,
+    meeting_language: MeetingLanguage,
     engine: Arc<dyn VoiceEngine>,
     events: EventSink,
     audio: Shared,
@@ -481,6 +505,8 @@ impl Worker {
     }
 
     fn start(&mut self, id: u64) {
+        let meeting = (self.meeting_language)();
+        let target = kiku_core::resolve_voice_target(&self.options.target_language, &meeting).to_string();
         let (audio_tx, audio_rx) = mpsc::unbounded_channel();
         {
             let mut a = lock(&self.audio);
@@ -499,9 +525,10 @@ impl Worker {
         }
         let engine = self.engine.clone();
         let msgs = self.msg_tx.clone();
+        let target_language = target.clone();
         let task = tokio::spawn(async move {
             let (etx, mut erx) = mpsc::unbounded_channel();
-            let fut = engine.run(audio_rx, etx);
+            let fut = engine.run(audio_rx, etx, target_language);
             tokio::pin!(fut);
             let result = loop {
                 tokio::select! {
@@ -515,7 +542,7 @@ impl Worker {
             }
             let _ = msgs.send(Msg::Done(id, result));
         });
-        self.running.insert(id, Running { task, audio_tx, first_audio: None });
+        self.running.insert(id, Running { task, audio_tx, first_audio: None, target_language: target });
     }
 
     fn commit(&mut self, id: u64) {
@@ -594,7 +621,10 @@ impl Worker {
     fn done(&mut self, id: u64, result: Result<EngineOutcome, VoiceError>) {
         let Some(u) = self.core.get(id).cloned() else { return };
         self.core.engine_done(id);
-        let first_audio = self.running.get(&id).and_then(|r| r.first_audio);
+        let recorded = self.running.get(&id).map(|r| (r.first_audio, r.target_language.clone()));
+        let (first_audio, target_language) = recorded.unwrap_or_else(|| {
+            (None, kiku_core::resolve_voice_target(&self.options.target_language, "en").to_string())
+        });
         {
             let mut a = lock(&self.audio);
             if u.phase == Phase::Recording {
@@ -619,7 +649,7 @@ impl Worker {
                     source_text: outcome.source_text,
                     translated_text: outcome.translated_text,
                     source_language: self.options.source_language.clone(),
-                    target_language: self.options.target_language.clone(),
+                    target_language,
                     latency_ms,
                     pressed_at: u.pressed_at,
                     held: released.saturating_duration_since(u.pressed_at),
@@ -762,7 +792,12 @@ mod tests {
         fn name(&self) -> &'static str {
             "echo"
         }
-        async fn run(&self, mut audio: mpsc::UnboundedReceiver<AudioIn>, out: mpsc::UnboundedSender<EngineEvent>) -> Result<EngineOutcome, VoiceError> {
+        async fn run(
+            &self,
+            mut audio: mpsc::UnboundedReceiver<AudioIn>,
+            out: mpsc::UnboundedSender<EngineEvent>,
+            _target: String,
+        ) -> Result<EngineOutcome, VoiceError> {
             let pcm = crate::engine::collect_utterance(&mut audio).await?;
             let _ = out.send(EngineEvent::Audio(vec![42; 3]));
             Ok(EngineOutcome { source_text: pcm.len().to_string(), translated_text: "ok".into(), had_audio: true })
@@ -775,7 +810,7 @@ mod tests {
         fn name(&self) -> &'static str {
             "fails"
         }
-        async fn run(&self, _: mpsc::UnboundedReceiver<AudioIn>, _: mpsc::UnboundedSender<EngineEvent>) -> Result<EngineOutcome, VoiceError> {
+        async fn run(&self, _: mpsc::UnboundedReceiver<AudioIn>, _: mpsc::UnboundedSender<EngineEvent>, _: String) -> Result<EngineOutcome, VoiceError> {
             Err(VoiceError::Auth(401))
         }
     }
@@ -823,6 +858,7 @@ mod tests {
             .expect("utterance reported");
         assert_eq!(utt.source_text, "480", "160 pre-roll + 320 live samples");
         assert_eq!(utt.translated_text, "ok");
+        assert_eq!(utt.target_language, "en");
         assert!(h.status().last.is_some());
         h.shutdown().await;
     }
@@ -868,7 +904,12 @@ mod tests {
         fn name(&self) -> &'static str {
             "early"
         }
-        async fn run(&self, mut audio: mpsc::UnboundedReceiver<AudioIn>, out: mpsc::UnboundedSender<EngineEvent>) -> Result<EngineOutcome, VoiceError> {
+        async fn run(
+            &self,
+            mut audio: mpsc::UnboundedReceiver<AudioIn>,
+            out: mpsc::UnboundedSender<EngineEvent>,
+            _target: String,
+        ) -> Result<EngineOutcome, VoiceError> {
             let _ = out.send(EngineEvent::Audio(vec![9; 4]));
             crate::engine::collect_utterance(&mut audio).await?;
             Ok(EngineOutcome { source_text: "s".into(), translated_text: "t".into(), had_audio: true })
@@ -890,6 +931,57 @@ mod tests {
         assert_eq!(h.render(&mut out), vec![1]);
         settle().await;
         assert_eq!(h.status().state, VoiceState::Idle);
+        h.shutdown().await;
+    }
+
+    /// Records the concrete target each utterance was started with.
+    struct Note(Arc<Mutex<Vec<String>>>);
+    #[async_trait]
+    impl VoiceEngine for Note {
+        fn name(&self) -> &'static str {
+            "note"
+        }
+        async fn run(
+            &self,
+            mut audio: mpsc::UnboundedReceiver<AudioIn>,
+            out: mpsc::UnboundedSender<EngineEvent>,
+            target: String,
+        ) -> Result<EngineOutcome, VoiceError> {
+            self.0.lock().unwrap().push(target.clone());
+            let _ = crate::engine::collect_utterance(&mut audio).await?;
+            let _ = out.send(EngineEvent::Audio(vec![1]));
+            Ok(EngineOutcome { source_text: "s".into(), translated_text: target, had_audio: true })
+        }
+    }
+
+    #[tokio::test]
+    async fn auto_target_is_resolved_again_for_each_utterance() {
+        let noted = Arc::new(Mutex::new(Vec::new()));
+        let (sink, seen) = collector();
+        let step = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let step2 = step.clone();
+        let meeting: MeetingLanguage = Arc::new(move || match step2.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+            0 => "ja".into(),
+            _ => "zh-CN".into(),
+        });
+        let opts = VoiceOptions { min_hold_ms: 0, target_language: "auto".into(), ..VoiceOptions::default() };
+        let h = Session::start_with_meeting_language(opts, Arc::new(Note(noted.clone())), sink, Io::Manual, meeting).unwrap();
+        h.try_send(Command::Press);
+        settle().await;
+        h.try_send(Command::Release);
+        settle().await;
+        h.try_send(Command::Press);
+        settle().await;
+        h.try_send(Command::Release);
+        settle().await;
+        assert_eq!(noted.lock().unwrap().as_slice(), ["ja", "zh"]);
+        let targets: Vec<String> = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|e| if let VoiceEvent::Utterance(u) = e { Some(u.target_language.clone()) } else { None })
+            .collect();
+        assert_eq!(targets, ["ja".to_string(), "zh".to_string()]);
         h.shutdown().await;
     }
 }

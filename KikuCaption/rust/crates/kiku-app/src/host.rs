@@ -38,6 +38,8 @@ pub struct Live {
     pub translate: Arc<AtomicBool>,
     /// Keeps the meeting's models leased until stop finishes.
     _speech: Option<crate::state::SpeechGuard>,
+    /// Recognition language of this meeting (the language the other side is speaking).
+    pub language: String,
 }
 
 /// Per-meeting choices from the start dialog; persisted so the next meeting starts the same way.
@@ -276,6 +278,7 @@ async fn bring_up(
         started_at,
         translate,
         _speech: speech_guard,
+        language: language.to_string(),
     })
 }
 

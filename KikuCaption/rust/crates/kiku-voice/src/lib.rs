@@ -30,7 +30,7 @@ use std::time::Duration;
 
 pub use engine::{AudioIn, EngineEvent, EngineOutcome, VoiceEngine};
 pub use kiku_audio::render::RenderTarget;
-pub use session::{play_once, Command, EventSink, Io, Session, SessionHandle};
+pub use session::{play_once, Command, EventSink, Io, MeetingLanguage, Session, SessionHandle};
 
 /// Microphone capture rate (what engines receive).
 pub const MIC_RATE: u32 = 16_000;
@@ -42,6 +42,7 @@ pub const OUTPUT_RATE: u32 = 24_000;
 pub struct VoiceOptions {
     /// `auto` or a language code.
     pub source_language: String,
+    /// `auto` (resolved per utterance) or a language code. Empty becomes `en` in [`Self::normalized`].
     pub target_language: String,
     /// `None` = the default communications microphone.
     pub microphone_device_id: Option<String>,
