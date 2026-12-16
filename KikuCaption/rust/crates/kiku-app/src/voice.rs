@@ -243,7 +243,7 @@ pub(crate) fn parse_hotkey(s: &str) -> Result<Shortcut, String> {
     Ok(shortcut)
 }
 
-/// Registers the press and cancel hotkeys; returns those that were registered.
+/// Registers the press hotkey; returns those that were registered.
 fn register_hotkeys(app: &AppHandle, vs: &UserSettings, tx: &mpsc::Sender<Command>) -> (Vec<Shortcut>, HotkeyState) {
     let mut registered = Vec::new();
     let mut errors = Vec::new();
@@ -264,24 +264,6 @@ fn register_hotkeys(app: &AppHandle, vs: &UserSettings, tx: &mpsc::Sender<Comman
             }
         }
         Err(e) => errors.push(e),
-    }
-    if !vs.voice_cancel_hotkey.trim().is_empty() {
-        match parse_hotkey(&vs.voice_cancel_hotkey) {
-            Ok(cancel) if registered.contains(&cancel) => errors.push("取消快捷键与按键同传快捷键相同。".into()),
-            Ok(cancel) => {
-                let tx = tx.clone();
-                let r = gs.on_shortcut(cancel, move |_app, _s, ev| {
-                    if ev.state() == ShortcutState::Pressed {
-                        let _ = tx.try_send(Command::Cancel);
-                    }
-                });
-                match r {
-                    Ok(()) => registered.push(cancel),
-                    Err(e) => errors.push(format!("取消快捷键「{}」注册失败：{e}", vs.voice_cancel_hotkey.trim())),
-                }
-            }
-            Err(e) => errors.push(e),
-        }
     }
     let ok = errors.is_empty();
     (registered, HotkeyState { ok, error: (!ok).then(|| errors.join(" ")) })
@@ -307,8 +289,10 @@ async fn start(app: &AppHandle) -> Result<VoiceStatus, String> {
             CaptionTarget { enabled: settings.voice_write_to_captions };
         let events_app = app.clone();
         let sink: kiku_voice::EventSink = Arc::new(move |ev| on_event(&events_app, ev));
+        let app_for_target = app.clone();
+        let meeting_language: kiku_voice::MeetingLanguage = Arc::new(move || meeting_language_now(&app_for_target.state::<AppState>()));
         // Opening devices blocks briefly (thread start-up handshakes).
-        tokio::task::spawn_blocking(move || Session::start(opts, engine, sink))
+        tokio::task::spawn_blocking(move || Session::start(opts, engine, sink, meeting_language))
             .await
             .map_err(|e| e.to_string())?
             .map_err(|e| e.to_string())
@@ -490,11 +474,6 @@ pub async fn voice_reload(app: AppHandle) -> Result<VoiceStatus, String> {
 }
 
 #[tauri::command]
-pub fn voice_cancel(rt: State<'_, VoiceRuntime>) {
-    rt.try_send(Command::Cancel);
-}
-
-#[tauri::command]
 pub fn voice_status(rt: State<'_, VoiceRuntime>) -> VoiceStatus {
     rt.current()
 }
@@ -505,7 +484,8 @@ pub fn voice_status(rt: State<'_, VoiceRuntime>) -> VoiceStatus {
 pub async fn voice_test(app: AppHandle, text: Option<String>) -> Result<(), String> {
     let state = app.state::<AppState>();
     let vs = state.settings();
-    let text = text.filter(|t| !t.trim().is_empty()).unwrap_or_else(|| test_phrase(&vs.voice_target_language).to_string());
+    let target = kiku_core::resolve_voice_target(&vs.voice_target_language, &meeting_language_now(&state));
+    let text = text.filter(|t| !t.trim().is_empty()).unwrap_or_else(|| test_phrase(target).to_string());
     let tts = TtsClient::new(state.tts.clone(), state.feature_keys(Feature::Tts));
     let audio = tts.synthesize(&text).await.map_err(|e| e.message)?;
     if audio.mime != "audio/wav" {
@@ -522,6 +502,20 @@ pub async fn voice_test(app: AppHandle, text: Option<String>) -> Result<(), Stri
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())
+}
+
+/// Recognition language of a running caption session, otherwise the language selected for the
+/// active caption mode. Read at utterance start so a meeting-language change applies immediately.
+fn meeting_language_now(state: &AppState) -> String {
+    let settings = state.settings();
+    let session_language = state.live.lock().unwrap_or_else(|p| p.into_inner()).as_ref().map(|live| live.language.clone());
+    kiku_core::voice_meeting_language(
+        state.machine.is_busy(),
+        session_language.as_deref(),
+        settings.caption_mode,
+        &settings.recognition_language,
+        &settings.local_recognition_language,
+    )
 }
 
 fn test_phrase(target: &str) -> &'static str {

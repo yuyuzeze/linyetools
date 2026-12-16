@@ -45,9 +45,6 @@ class AppStore {
     this.overlayVisible = await api.overlayVisible();
     if (b.live) {
       await timeline.load(b.live.id);
-    } else if (b.settings.LoadRecentOnStartup) {
-      const recent = await api.recentMeetings(1);
-      if (recent[0]) await timeline.load(recent[0].id);
     }
     await history.refresh();
     await this.refreshVoice();

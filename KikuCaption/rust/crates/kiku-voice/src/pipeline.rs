@@ -54,7 +54,8 @@ pub struct Pipeline {
 }
 
 impl Pipeline {
-    async fn process(&self, pcm: Vec<i16>, out: &mpsc::UnboundedSender<EngineEvent>) -> Result<EngineOutcome, VoiceError> {
+    async fn process(&self, pcm: Vec<i16>, target_language: &str, out: &mpsc::UnboundedSender<EngineEvent>) -> Result<EngineOutcome, VoiceError> {
+        let target_language = kiku_core::resolve_voice_target(target_language, "en");
         // Under ~0.2 s there is nothing to recognize.
         if pcm.len() < (MIC_RATE as usize / 5) {
             return Err(VoiceError::NoSpeech);
@@ -67,16 +68,16 @@ impl Pipeline {
         let _ = out.send(EngineEvent::SourceText { text: source_text.clone(), is_final: true });
 
         let src = if kiku_core::is_auto_language(&self.source_language) { "auto".to_string() } else { self.source_language.clone() };
-        let translated_text = if !kiku_core::is_auto_language(&src) && kiku_core::same_language(&src, &self.target_language) {
+        let translated_text = if !kiku_core::is_auto_language(&src) && kiku_core::same_language(&src, target_language) {
             source_text.clone()
         } else {
             let model = self.translation_settings.read().unwrap_or_else(|p| p.into_inner()).model.clone();
             let req = TranslationRequest {
                 text: source_text.clone(),
                 source_language: src.clone(),
-                target_language: self.target_language.clone(),
+                target_language: target_language.to_string(),
                 model,
-                prompt_version: kiku_ai::prompt_version_for(&src, &self.target_language),
+                prompt_version: kiku_ai::prompt_version_for(&src, target_language),
             };
             self.translator.translate(&req).await.map_err(VoiceError::from)?
         };
@@ -99,9 +100,14 @@ impl VoiceEngine for Pipeline {
         "pipeline"
     }
 
-    async fn run(&self, mut audio: mpsc::UnboundedReceiver<AudioIn>, out: mpsc::UnboundedSender<EngineEvent>) -> Result<EngineOutcome, VoiceError> {
+    async fn run(
+        &self,
+        mut audio: mpsc::UnboundedReceiver<AudioIn>,
+        out: mpsc::UnboundedSender<EngineEvent>,
+        target_language: String,
+    ) -> Result<EngineOutcome, VoiceError> {
         let pcm = collect_utterance(&mut audio).await?;
-        self.process(pcm, &out).await.inspect_err(|e| tracing::warn!(code = e.code(), "pipeline translation failed"))
+        self.process(pcm, &target_language, &out).await.inspect_err(|e| tracing::warn!(code = e.code(), "pipeline translation failed"))
     }
 }
 
@@ -151,11 +157,15 @@ mod tests {
     }
 
     async fn run(p: &Pipeline, samples: usize) -> (Result<EngineOutcome, VoiceError>, Vec<EngineEvent>) {
+        run_into(p, samples, &p.target_language).await
+    }
+
+    async fn run_into(p: &Pipeline, samples: usize, target: &str) -> (Result<EngineOutcome, VoiceError>, Vec<EngineEvent>) {
         let (atx, arx) = mpsc::unbounded_channel();
         let (otx, mut orx) = mpsc::unbounded_channel();
         atx.send(AudioIn::Pcm(vec![100; samples])).unwrap();
         atx.send(AudioIn::End).unwrap();
-        let r = p.run(arx, otx).await;
+        let r = p.run(arx, otx, target.to_string()).await;
         let mut evs = vec![];
         while let Ok(e) = orx.try_recv() {
             evs.push(e);
@@ -191,6 +201,26 @@ mod tests {
         assert_eq!(run(&p, 16_000).await.0.unwrap_err(), VoiceError::NoSpeech);
         let (p, _) = pipeline("x", wav, "zh", "en");
         assert_eq!(run(&p, 100).await.0.unwrap_err(), VoiceError::NoSpeech);
+    }
+
+    #[tokio::test]
+    async fn utterance_target_is_concrete_and_overrides_the_stored_language() {
+        let wav = crate::wav::encode_wav(&[0, 1], 24_000);
+        let (p, tr) = pipeline("你好", wav.clone(), "zh", "en");
+        let (r, _) = run_into(&p, 16_000, "ja").await;
+        assert!(r.is_ok());
+        assert_eq!(tr.0.lock().unwrap()[0].target_language, "ja");
+
+        let (p, tr) = pipeline("你好", wav.clone(), "zh", "en");
+        let (r, _) = run_into(&p, 16_000, "auto").await;
+        assert!(r.is_ok());
+        assert_eq!(tr.0.lock().unwrap()[0].target_language, "en", "auto is never sent as the target");
+
+        // A target equal to a concrete source is still accepted (the translation call is skipped).
+        let (p, tr) = pipeline("こんにちは", wav, "ja", "en");
+        let (r, _) = run_into(&p, 16_000, "ja").await;
+        assert_eq!(r.unwrap().translated_text, "こんにちは");
+        assert!(tr.0.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

@@ -35,7 +35,6 @@ export interface Settings {
   ClickThrough: boolean;
   AutoScroll: boolean;
   UiLanguage: string;
-  LoadRecentOnStartup: boolean;
   DefaultShowOverlay: boolean;
   SubtitleFontFamily: string;
   SubtitleMaxLines: number;
@@ -49,7 +48,6 @@ export interface Settings {
   VoiceInstalled: boolean;
   VoiceEnabled: boolean;
   VoiceHotkey: string;
-  VoiceCancelHotkey: string;
   VoiceSourceLanguage: string;
   VoiceTargetLanguage: string;
   VoiceMicrophoneDeviceId: string;
@@ -446,7 +444,6 @@ export const api = {
   voiceEnable: () => invoke<VoiceStatus>("voice_enable"),
   voiceDisable: () => invoke<VoiceStatus>("voice_disable"),
   voiceReload: () => invoke<VoiceStatus>("voice_reload"),
-  voiceCancel: () => invoke<void>("voice_cancel"),
   voiceStatus: () => invoke<VoiceStatus>("voice_status"),
   voiceTest: (text?: string | null) => invoke<void>("voice_test", { text: text ?? null }),
 };

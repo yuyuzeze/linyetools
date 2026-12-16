@@ -43,8 +43,14 @@ pub trait VoiceEngine: Send + Sync {
     /// Short name for logs (`livetranslate`, `pipeline`).
     fn name(&self) -> &'static str;
 
-    /// Processes one utterance.
-    async fn run(&self, audio: mpsc::UnboundedReceiver<AudioIn>, out: mpsc::UnboundedSender<EngineEvent>) -> Result<EngineOutcome, VoiceError>;
+    /// Processes one utterance. `target_language` is the language for this utterance (`en`, `ja`
+    /// or `zh`). An engine must not send `auto` to its service.
+    async fn run(
+        &self,
+        audio: mpsc::UnboundedReceiver<AudioIn>,
+        out: mpsc::UnboundedSender<EngineEvent>,
+        target_language: String,
+    ) -> Result<EngineOutcome, VoiceError>;
 }
 
 /// Reads audio until `End`; `Err(Cancelled)` when the channel closes first.

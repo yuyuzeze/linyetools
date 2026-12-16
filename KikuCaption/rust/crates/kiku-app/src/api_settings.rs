@@ -477,7 +477,15 @@ async fn test_azure_speech_translation(
         _ => format!("AzureRuntime: {e}"),
     })?;
     let keys = state.feature_keys(Feature::SpeechTranslation);
-    let target = s.voice_target_language.clone();
+    let session_language = state.live.lock().unwrap_or_else(|p| p.into_inner()).as_ref().map(|live| live.language.clone());
+    let meeting = kiku_core::voice_meeting_language(
+        state.machine.is_busy(),
+        session_language.as_deref(),
+        s.caption_mode,
+        &s.recognition_language,
+        &s.local_recognition_language,
+    );
+    let target = kiku_core::resolve_voice_target(&s.voice_target_language, &meeting).to_string();
     let (source, phrase) = azure_test_phrase(&s.voice_source_language, &target);
 
     // 1. The sentence, spoken by Azure TTS on the same resource.
@@ -502,7 +510,7 @@ async fn test_azure_speech_translation(
             endpoint,
             keys,
             source_language: source.to_string(),
-            target_language: target,
+            target_language: target.clone(),
             voice: resolved.voice.clone(),
             proxy: provider.proxy.clone(),
         },
@@ -514,7 +522,7 @@ async fn test_azure_speech_translation(
     }
     let _ = audio_tx.send(AudioIn::End);
     let started = std::time::Instant::now();
-    let outcome = engine.run(audio_rx, out_tx).await.map_err(voice_error_code)?;
+    let outcome = engine.run(audio_rx, out_tx, target).await.map_err(voice_error_code)?;
     let elapsed = started.elapsed();
     let mut speech = Vec::new();
     while let Ok(ev) = out_rx.try_recv() {

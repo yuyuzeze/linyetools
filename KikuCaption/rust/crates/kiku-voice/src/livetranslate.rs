@@ -426,8 +426,8 @@ impl LiveTranslate {
         }
     }
 
-    /// Opens a session and waits until it accepts audio.
-    async fn open_session(&self) -> Result<Ws, VoiceError> {
+    /// Opens a session and waits until it accepts audio. `target` is a concrete language code.
+    async fn open_session(&self, target: &str) -> Result<Ws, VoiceError> {
         let mut ws = self.connect().await?;
         let setup = async {
             // `session.created` comes first; then our update must be acknowledged.
@@ -438,7 +438,7 @@ impl LiveTranslate {
                     _ => {}
                 }
             }
-            let update = session_update(self.dialect, &self.cfg.voice, &self.cfg.source_language, &self.cfg.target_language);
+            let update = session_update(self.dialect, &self.cfg.voice, &self.cfg.source_language, target);
             Self::send(&mut ws, &update).await?;
             loop {
                 match Self::next_event(&mut ws).await? {
@@ -459,8 +459,9 @@ impl LiveTranslate {
         input: &mut InputState,
         rx: &mut Receiver,
         out: &mpsc::UnboundedSender<EngineEvent>,
+        target: &str,
     ) -> Result<(), VoiceError> {
-        let mut ws = self.open_session().await?;
+        let mut ws = self.open_session(target).await?;
         // Replay what was spoken while connecting (or before a reconnect).
         for chunk in input.sent.chunks(APPEND_SAMPLES) {
             Self::send(&mut ws, &append_event(chunk)).await?;
@@ -558,13 +559,19 @@ impl VoiceEngine for LiveTranslate {
         "livetranslate"
     }
 
-    async fn run(&self, mut audio: mpsc::UnboundedReceiver<AudioIn>, out: mpsc::UnboundedSender<EngineEvent>) -> Result<EngineOutcome, VoiceError> {
+    async fn run(
+        &self,
+        mut audio: mpsc::UnboundedReceiver<AudioIn>,
+        out: mpsc::UnboundedSender<EngineEvent>,
+        target_language: String,
+    ) -> Result<EngineOutcome, VoiceError> {
+        let target = kiku_core::resolve_voice_target(&target_language, "en").to_string();
         let mut input = InputState { sent: Vec::new(), ended: false };
         let mut attempt = 0;
         loop {
             attempt += 1;
             let mut rx = Receiver::default();
-            match self.attempt(&mut audio, &mut input, &mut rx, &out).await {
+            match self.attempt(&mut audio, &mut input, &mut rx, &out, &target).await {
                 Ok(()) => {
                     let outcome = rx.outcome();
                     if outcome.translated_text.is_empty() && !outcome.had_audio {
@@ -812,7 +819,7 @@ mod tests {
         // Audio sent before the connection is ready is replayed after `session.updated`.
         atx.send(AudioIn::Pcm(vec![1; 4000])).unwrap();
         atx.send(AudioIn::End).unwrap();
-        let result = tokio::time::timeout(Duration::from_secs(10), engine.run(arx, otx)).await.expect("no hang");
+        let result = tokio::time::timeout(Duration::from_secs(10), engine.run(arx, otx, "en".into())).await.expect("no hang");
         let seen = server.await.unwrap();
         let mut audio = 0;
         while let Ok(e) = orx.try_recv() {

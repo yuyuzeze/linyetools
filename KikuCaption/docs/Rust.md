@@ -83,7 +83,7 @@ rust/
 | `commands.rs` | 前端可调用的命令（API 设置页之外） |
 | `api_settings.rs` | API 设置页：服务商增删改、清除密钥、功能选择、预设、服务商与功能的测试（语音同传：百炼实时同传只校验配置、密钥和可达性；流水线复用识别 / 翻译 / 合成测试） |
 | `voice_setup.rs` | 按键同传的安装与检测：`voice_setup_status`、`voice_install_vbcable`、`voice_set_installed`、`render_devices`。不包含热键和会话 |
-| `voice.rs` | 按键同传运行时：`voice_enable` / `voice_disable` / `voice_reload` / `voice_cancel` / `voice_status` / `voice_test`、全局热键、`voice` 事件、托盘提示、会议中写入字幕（说话人 `voice-me`）、退出时 `shutdown` |
+| `voice.rs` | 按键同传运行时：`voice_enable` / `voice_disable` / `voice_reload` / `voice_status` / `voice_test`、全局热键、`voice` 事件、托盘提示、会议中写入字幕（说话人 `voice-me`）、退出时 `shutdown` |
 | `views.rs` | 发给前端的数据形状（camelCase JSON） |
 | `audio_tools.rs` | 音频页工具：系统声音录 WAV、WAV 识别 |
 | `i18n.rs` / `logging.rs` | 托盘菜单文案、日志 |
@@ -395,9 +395,8 @@ Azure 预设的语音同传：协议 `azure-speech-translation`，音色留空 =
 | `VoiceInstalled` | bool | false | 本程序里的安装标记。为 false 时同时把 `VoiceEnabled` 写成 false 并调用 `voice::shutdown` |
 | `VoiceEnabled` | bool | false | 开关。未安装时界面不允许打开 |
 | `VoiceHotkey` | string | `Ctrl+Alt+Space` | 组合键文本 |
-| `VoiceCancelHotkey` | string | `Ctrl+Alt+Backspace` | 同上 |
 | `VoiceSourceLanguage` | string | `auto` | |
-| `VoiceTargetLanguage` | string | `en` | |
+| `VoiceTargetLanguage` | string | `auto` | 新安装的默认。`en` / `ja` / `zh` 原样使用。`auto` 在每一句开始时解析：会议进行中用该会议的识别语言，否则用当前字幕模式在首页选的语言（API 为 `RecognitionLanguage`，本地为 `LocalRecognitionLanguage`）。解析结果是 `auto` 或不在 en/ja/zh 里时用英语。已保存的具体语言不会被改成 `auto`。旧文件里的 `VoiceCancelHotkey` 仍能读入，保存时不再写回 |
 | `VoiceMicrophoneDeviceId` | string | `""` | 空 = 跟随 `MicrophoneDeviceId`，再否则默认麦克风 |
 | `VoiceOutputDeviceId` | string | `""` | 空 = 名称含 “CABLE Input” 的播放设备 |
 | `VoiceMonitorDeviceId` | string | `""` | 空 = 不监听 |
@@ -422,4 +421,4 @@ Azure 预设是 `azure-speech-translation`（Speech SDK 原生语音翻译，运
 | `voice_set_installed` | 写 `VoiceInstalled`；`false` 时同时 `VoiceEnabled=false` 并 `voice::shutdown` |
 | `render_devices` | `Vec<RenderDevice>` |
 
-运行时命令（`voice_enable`、`voice_disable`、`voice_reload`、`voice_cancel`、`voice_status`、`voice_test`）和 `voice` 事件由会话模块注册。界面保存一般设置后会调用 `voice_reload`；命令还不存在时保存仍然成功。
+运行时命令（`voice_enable`、`voice_disable`、`voice_reload`、`voice_status`、`voice_test`）和 `voice` 事件由会话模块注册。界面保存一般设置后会调用 `voice_reload`；命令还不存在时保存仍然成功。关闭同传或退出时取消进行中的句子；没有单独的清空队列命令。`LoadRecentOnStartup` 仍能从旧 `settings.json` 读入，保存时不再写回，启动时也不再打开最近的会议。

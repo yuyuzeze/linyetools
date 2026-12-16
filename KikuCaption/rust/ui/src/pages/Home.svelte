@@ -29,6 +29,8 @@
   const target = $derived(uiTarget(s.UiLanguage));
   const localLang = $derived(localLanguage(s.LocalRecognitionLanguage));
   const source = $derived(running && meeting?.isLive ? meeting.language : apiMode ? s.RecognitionLanguage : localLang);
+  const voiceMeeting = $derived(running && meeting?.isLive && meeting.language ? meeting.language : apiMode ? s.RecognitionLanguage : localLang);
+  const voiceTarget = $derived(resolveVoiceTarget(s.VoiceTargetLanguage || "auto", voiceMeeting));
   const sameLanguage = $derived(!!source && source.toLowerCase() !== "auto" && source.toLowerCase() === target);
   const elapsed = $derived(meeting?.isLive && running ? clock(now - new Date(meeting.startedAt).getTime()) : "");
 
@@ -127,6 +129,26 @@
   function stateLabel(state: string) {
     return t("Session.State." + state);
   }
+
+  const VOICE_TARGETS = ["en", "ja", "zh"];
+
+  /** Same rules as `kiku_core::resolve_voice_target`: a concrete code, never `auto`. */
+  function resolveVoiceTarget(configured: string, meeting: string): { code: string; auto: boolean } {
+    const chosen = voiceLanguageTag(configured);
+    if (VOICE_TARGETS.includes(chosen)) return { code: chosen, auto: false };
+    if (chosen !== "auto") return { code: "en", auto: false };
+    const followed = voiceLanguageTag(meeting);
+    return { code: VOICE_TARGETS.includes(followed) ? followed : "en", auto: true };
+  }
+
+  function voiceLanguageTag(code: string): string {
+    const head = code.trim().toLowerCase().split(/[_-]/)[0] ?? "";
+    if (head === "" || head === "auto") return "auto";
+    if (head === "zh" || head === "cmn") return "zh";
+    if (head === "ja" || head === "jp") return "ja";
+    if (head === "en") return "en";
+    return head;
+  }
 </script>
 
 <div class="home">
@@ -182,8 +204,10 @@
         {#if app.voice}<span class="small muted">{t("Voice.Queue", app.voice.queueLen)}</span>{/if}
         {#if app.voice?.last}<span class="small muted">{t("Voice.Latency", app.voice.last.latencyMs)}</span>{/if}
         <span class="spacer"></span>
-        <button onclick={() => api.voiceCancel().catch(app.fail.bind(app))}>{t("Voice.Cancel")}</button>
       </div>
+      <p class="small muted">
+        {voiceTarget.auto ? t("Voice.EffectiveTargetAuto", langName(voiceTarget.code)) : t("Voice.EffectiveTarget", langName(voiceTarget.code))}
+      </p>
       {#if app.voice?.hotkeyOk === false && app.voice.hotkeyError}
         <p class="notice bad small">{t("Voice.HotkeyError", app.voice.hotkeyError)}</p>
       {/if}

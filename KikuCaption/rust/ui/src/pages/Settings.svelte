@@ -23,9 +23,8 @@
       VoiceInstalled: s.VoiceInstalled === true,
       VoiceEnabled: s.VoiceEnabled === true,
       VoiceHotkey: typeof s.VoiceHotkey === "string" && s.VoiceHotkey.trim() ? s.VoiceHotkey : "Ctrl+Alt+Space",
-      VoiceCancelHotkey: typeof s.VoiceCancelHotkey === "string" && s.VoiceCancelHotkey.trim() ? s.VoiceCancelHotkey : "Ctrl+Alt+Backspace",
       VoiceSourceLanguage: typeof s.VoiceSourceLanguage === "string" && s.VoiceSourceLanguage ? s.VoiceSourceLanguage : "auto",
-      VoiceTargetLanguage: typeof s.VoiceTargetLanguage === "string" && s.VoiceTargetLanguage ? s.VoiceTargetLanguage : "en",
+      VoiceTargetLanguage: typeof s.VoiceTargetLanguage === "string" && s.VoiceTargetLanguage ? s.VoiceTargetLanguage : "auto",
       VoiceMicrophoneDeviceId: typeof s.VoiceMicrophoneDeviceId === "string" ? s.VoiceMicrophoneDeviceId : "",
       VoiceOutputDeviceId: typeof s.VoiceOutputDeviceId === "string" ? s.VoiceOutputDeviceId : "",
       VoiceMonitorDeviceId: typeof s.VoiceMonitorDeviceId === "string" ? s.VoiceMonitorDeviceId : "",
@@ -110,7 +109,7 @@
     return null;
   }
 
-  function captureHotkey(e: KeyboardEvent, field: "VoiceHotkey" | "VoiceCancelHotkey") {
+  function captureHotkey(e: KeyboardEvent) {
     e.preventDefault();
     if (MODIFIER_KEYS.has(e.key)) return;
     const parts: string[] = [];
@@ -124,7 +123,7 @@
       return;
     }
     parts.push(key);
-    draft[field] = parts.join("+");
+    draft.VoiceHotkey = parts.join("+");
     hotkeyWarn = "";
   }
 
@@ -251,7 +250,6 @@
         <span>{t("General.OutputDirectory")}</span>
         <input bind:value={draft.OutputDirectory} placeholder={app.outputRoot} />
       </label>
-      <label class="check"><input type="checkbox" bind:checked={draft.LoadRecentOnStartup} /> {t("General.LoadRecentOnStartup")}</label>
       <label class="check"><input type="checkbox" bind:checked={draft.MinimizeToTray} /> {t("General.MinimizeToTray")}</label>
       <label class="check"><input type="checkbox" bind:checked={draft.CloseToTray} /> {t("General.CloseToTray")}</label>
       <div class="row">
@@ -268,12 +266,8 @@
         <p class="small muted">{t("Voice.Privacy")}</p>
         <label class="field">
           <span>{t("Voice.Hotkey")}</span>
-          <input readonly value={draft.VoiceHotkey} placeholder={t("Voice.HotkeyHint")} onkeydown={(e) => captureHotkey(e, "VoiceHotkey")} />
+          <input readonly value={draft.VoiceHotkey} placeholder={t("Voice.HotkeyHint")} onkeydown={captureHotkey} />
           <span>{t("Voice.HotkeyHint")}</span>
-        </label>
-        <label class="field">
-          <span>{t("Voice.CancelHotkey")}</span>
-          <input readonly value={draft.VoiceCancelHotkey} onkeydown={(e) => captureHotkey(e, "VoiceCancelHotkey")} />
         </label>
         {#if hotkeyWarn}<span class="small bad">{hotkeyWarn}</span>{/if}
         <div class="row">
@@ -289,10 +283,12 @@
           <label class="field">
             <span>{t("Voice.TargetLanguage")}</span>
             <select bind:value={draft.VoiceTargetLanguage}>
+              <option value="auto">{langName("auto")}</option>
               <option value="en">{langName("en")}</option>
               <option value="ja">{langName("ja")}</option>
               <option value="zh">{langName("zh")}</option>
             </select>
+            <span>{t("Voice.TargetAutoHint")}</span>
           </label>
         </div>
         <label class="field">

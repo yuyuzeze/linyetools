@@ -145,7 +145,6 @@ fn main() {
             voice::voice_enable,
             voice::voice_disable,
             voice::voice_reload,
-            voice::voice_cancel,
             voice::voice_status,
             voice::voice_test,
         ])
