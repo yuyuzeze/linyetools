@@ -117,6 +117,8 @@ pub struct AppState {
     pub summary: SharedSettings,
     /// Live settings of the TTS feature.
     pub tts: SharedSettings,
+    /// Live settings of push-to-talk speech translation. The voice session reads them.
+    pub speech: SharedSettings,
     /// `Translation.MaxConcurrency` / `SourceLanguage` from appsettings.json.
     translation_defaults: (usize, String),
     pub live: Mutex<Option<Live>>,
@@ -210,7 +212,13 @@ impl AppState {
             }
             Arc::new(RwLock::new(live))
         };
-        let (api, asr, summary, tts) = (shared(Feature::Translation), shared(Feature::Asr), shared(Feature::Summary), shared(Feature::Tts));
+        let (api, asr, summary, tts, speech) = (
+            shared(Feature::Translation),
+            shared(Feature::Asr),
+            shared(Feature::Summary),
+            shared(Feature::Tts),
+            shared(Feature::SpeechTranslation),
+        );
         let settings = Arc::new(Mutex::new(settings));
         let keys: Arc<dyn KeySource> = Arc::new(FeatureKeys { feature: Feature::Translation, settings: settings.clone(), secrets: secrets.clone() });
         let app: AppSlot = Arc::new(OnceLock::new());
@@ -254,6 +262,7 @@ impl AppState {
             asr,
             summary,
             tts,
+            speech,
             translation_defaults,
             live: Mutex::new(None),
             download_cancel: Mutex::new(CancellationToken::new()),
@@ -324,6 +333,7 @@ impl AppState {
             Feature::Translation => &self.api,
             Feature::Summary => &self.summary,
             Feature::Tts => &self.tts,
+            Feature::SpeechTranslation => &self.speech,
         }
     }
 

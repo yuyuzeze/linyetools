@@ -15,6 +15,10 @@ pub const AUTH_MODES: [&str; 3] = ["Bearer", "ApiKeyHeader", "None"];
 pub const ASR_API_TIMEOUT_SECONDS: std::ops::RangeInclusive<i32> = 5..=600;
 pub const ASR_API_MAX_RETRIES: std::ops::RangeInclusive<i32> = 0..=10;
 pub const ASR_API_MAX_CONCURRENCY: std::ops::RangeInclusive<i32> = 1..=8;
+pub const VOICE_MONITOR_VOLUME: std::ops::RangeInclusive<f32> = 0.0..=1.0;
+pub const VOICE_PRE_ROLL_MS: std::ops::RangeInclusive<u32> = 0..=1000;
+pub const VOICE_MIN_HOLD_MS: std::ops::RangeInclusive<u32> = 0..=2000;
+pub const VOICE_MAX_HOLD_SECONDS: std::ops::RangeInclusive<u32> = 5..=300;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
@@ -89,6 +93,29 @@ pub struct UserSettings {
     pub api_features: crate::api::ApiFeatures,
     /// 0 = the `Translation*` / `AsrApi*` fields have not been migrated into providers yet.
     pub api_settings_version: i32,
+    /// The user finished the VB-CABLE install step in this app. The driver itself is detected separately.
+    pub voice_installed: bool,
+    /// Push-to-talk is running (hotkey registered). Stays false until installed.
+    pub voice_enabled: bool,
+    pub voice_hotkey: String,
+    pub voice_cancel_hotkey: String,
+    /// `auto` or a language id (`ja`, `en`, `zh`, ...).
+    pub voice_source_language: String,
+    pub voice_target_language: String,
+    /// Empty = follow [`Self::microphone_device_id`], then the default microphone.
+    pub voice_microphone_device_id: String,
+    /// Empty = the first render endpoint whose name contains "CABLE Input".
+    pub voice_output_device_id: String,
+    /// Empty = do not monitor.
+    pub voice_monitor_device_id: String,
+    pub voice_monitor_volume: f32,
+    /// While the hotkey is up, copy the microphone through to CABLE Input.
+    pub voice_passthrough: bool,
+    /// Write each interpreted sentence into the meeting captions.
+    pub voice_write_to_captions: bool,
+    pub voice_pre_roll_ms: u32,
+    pub voice_min_hold_ms: u32,
+    pub voice_max_hold_seconds: u32,
 }
 
 impl Default for UserSettings {
@@ -152,6 +179,21 @@ impl Default for UserSettings {
             api_features: crate::api::ApiFeatures::default(),
             // Migration runs once on every install; with no legacy settings it only bumps this.
             api_settings_version: 0,
+            voice_installed: false,
+            voice_enabled: false,
+            voice_hotkey: "Ctrl+Alt+Space".into(),
+            voice_cancel_hotkey: "Ctrl+Alt+Backspace".into(),
+            voice_source_language: "auto".into(),
+            voice_target_language: "en".into(),
+            voice_microphone_device_id: String::new(),
+            voice_output_device_id: String::new(),
+            voice_monitor_device_id: String::new(),
+            voice_monitor_volume: 0.6,
+            voice_passthrough: true,
+            voice_write_to_captions: true,
+            voice_pre_roll_ms: 300,
+            voice_min_hold_ms: 300,
+            voice_max_hold_seconds: 60,
         }
     }
 }
@@ -181,6 +223,18 @@ impl UserSettings {
         }
         if !ASR_API_MAX_CONCURRENCY.contains(&self.asr_api_max_concurrency) {
             e.push("AsrApiMaxConcurrency must be between 1 and 8.");
+        }
+        if !self.voice_monitor_volume.is_finite() || !VOICE_MONITOR_VOLUME.contains(&self.voice_monitor_volume) {
+            e.push("VoiceMonitorVolume must be between 0 and 1.");
+        }
+        if !VOICE_PRE_ROLL_MS.contains(&self.voice_pre_roll_ms) {
+            e.push("VoicePreRollMs must be between 0 and 1000.");
+        }
+        if !VOICE_MIN_HOLD_MS.contains(&self.voice_min_hold_ms) {
+            e.push("VoiceMinHoldMs must be between 0 and 2000.");
+        }
+        if !VOICE_MAX_HOLD_SECONDS.contains(&self.voice_max_hold_seconds) {
+            e.push("VoiceMaxHoldSeconds must be between 5 and 300.");
         }
         e
     }
@@ -213,6 +267,14 @@ impl UserSettings {
             let fs = self.api_features.get_mut(f);
             fs.max_concurrency = clamp(fs.max_concurrency, &crate::api::ASR_MAX_CONCURRENCY);
         }
+        self.voice_monitor_volume = if self.voice_monitor_volume.is_finite() {
+            self.voice_monitor_volume.clamp(*VOICE_MONITOR_VOLUME.start(), *VOICE_MONITOR_VOLUME.end())
+        } else {
+            defaults.voice_monitor_volume
+        };
+        self.voice_pre_roll_ms = self.voice_pre_roll_ms.clamp(*VOICE_PRE_ROLL_MS.start(), *VOICE_PRE_ROLL_MS.end());
+        self.voice_min_hold_ms = self.voice_min_hold_ms.clamp(*VOICE_MIN_HOLD_MS.start(), *VOICE_MIN_HOLD_MS.end());
+        self.voice_max_hold_seconds = self.voice_max_hold_seconds.clamp(*VOICE_MAX_HOLD_SECONDS.start(), *VOICE_MAX_HOLD_SECONDS.end());
     }
 }
 
@@ -456,6 +518,75 @@ mod tests {
         assert_eq!(l.settings, UserSettings::default());
         assert!(!store.path().exists());
         assert!(std::fs::read_dir(dir.path()).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().contains(".corrupt-")));
+    }
+
+    #[test]
+    fn voice_fields_default_round_trip_and_old_files_still_load() {
+        let fresh = UserSettings::default();
+        assert!(!fresh.voice_installed && !fresh.voice_enabled);
+        assert_eq!(fresh.voice_hotkey, "Ctrl+Alt+Space");
+        assert_eq!(fresh.voice_cancel_hotkey, "Ctrl+Alt+Backspace");
+        assert_eq!((fresh.voice_source_language.as_str(), fresh.voice_target_language.as_str()), ("auto", "en"));
+        assert!(fresh.voice_microphone_device_id.is_empty() && fresh.voice_output_device_id.is_empty() && fresh.voice_monitor_device_id.is_empty());
+        assert_eq!(fresh.voice_monitor_volume, 0.6);
+        assert!(fresh.voice_passthrough && fresh.voice_write_to_captions);
+        assert_eq!((fresh.voice_pre_roll_ms, fresh.voice_min_hold_ms, fresh.voice_max_hold_seconds), (300, 300, 60));
+        assert!(fresh.validate().is_empty());
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = UserSettingsStore::new(dir.path(), dir.path()).unwrap();
+        std::fs::write(store.path(), r#"{"RecognitionLanguage":"ja","TranslationModel":"gpt"}"#).unwrap();
+        let old = store.load().settings;
+        assert_eq!(old.recognition_language, "ja");
+        assert_eq!(old.translation_model, "gpt");
+        assert_eq!(old.voice_hotkey, fresh.voice_hotkey);
+        assert!(!old.voice_installed);
+        assert_eq!(old.api_features.speech_translation, crate::api::FeatureSettings::default());
+
+        let mut custom = UserSettings {
+            voice_installed: true,
+            voice_enabled: true,
+            voice_hotkey: "Ctrl+Shift+A".into(),
+            voice_cancel_hotkey: "Ctrl+Alt+K".into(),
+            voice_source_language: "ja".into(),
+            voice_target_language: "zh".into(),
+            voice_microphone_device_id: "mic-1".into(),
+            voice_output_device_id: "cable".into(),
+            voice_monitor_device_id: "spk".into(),
+            voice_monitor_volume: 0.25,
+            voice_passthrough: false,
+            voice_write_to_captions: false,
+            voice_pre_roll_ms: 100,
+            voice_min_hold_ms: 400,
+            voice_max_hold_seconds: 90,
+            ..UserSettings::default()
+        };
+        store.save(&custom).unwrap();
+        let text = std::fs::read_to_string(store.path()).unwrap();
+        assert!(text.contains("\"VoiceHotkey\": \"Ctrl+Shift+A\""), "{text}");
+        assert!(text.contains("\"VoiceInstalled\": true"), "{text}");
+        assert!(text.contains("\"VoiceMonitorVolume\": 0.25"), "{text}");
+        assert!(text.contains("\"VoicePassthrough\": false"), "{text}");
+        let back = store.load().settings;
+        assert_eq!(back.voice_hotkey, "Ctrl+Shift+A");
+        assert_eq!(back.voice_cancel_hotkey, "Ctrl+Alt+K");
+        assert_eq!(back.voice_monitor_volume, 0.25);
+        assert_eq!((back.voice_pre_roll_ms, back.voice_min_hold_ms, back.voice_max_hold_seconds), (100, 400, 90));
+        assert!(back.voice_installed && back.voice_enabled);
+        assert!(!back.voice_passthrough && !back.voice_write_to_captions);
+        assert_eq!(back.voice_output_device_id, "cable");
+
+        custom.voice_monitor_volume = 2.5;
+        custom.voice_pre_roll_ms = 5_000;
+        custom.voice_min_hold_ms = 9_000;
+        custom.voice_max_hold_seconds = 1;
+        assert_eq!(custom.validate().len(), 4);
+        custom.voice_monitor_volume = f32::NAN;
+        assert!(custom.validate().iter().any(|m| m.contains("VoiceMonitorVolume")));
+        custom.normalize();
+        assert_eq!(custom.voice_monitor_volume, 0.6);
+        assert_eq!((custom.voice_pre_roll_ms, custom.voice_min_hold_ms, custom.voice_max_hold_seconds), (1000, 2000, 5));
+        assert!(custom.validate().is_empty());
     }
 
     #[test]

@@ -97,6 +97,9 @@ pub fn settings_for(resolved: &ResolvedFeature, base_url: &str) -> ApiSettings {
         Feature::Asr => Endpoint::for_asr(resolved.asr_protocol),
         Feature::Tts => Endpoint::for_tts(resolved.tts_protocol),
         Feature::Translation | Feature::Summary => Endpoint::Chat,
+        // The live-translate WebSocket URL is opened by the voice engine. Chat keeps a
+        // reachable https address for provider checks until that endpoint exists.
+        Feature::SpeechTranslation => Endpoint::Chat,
     };
     let (url, config_error) = match endpoint_url(base_url, resolved.provider.exact_chat_url, endpoint) {
         Ok(u) => (u, None),

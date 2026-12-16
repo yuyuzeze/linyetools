@@ -113,6 +113,36 @@ pub enum ChatDialect {
     OpenAi,
 }
 
+/// How push-to-talk speech translation talks to a provider.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum VoiceProtocol {
+    /// Alibaba Cloud Bailian live-translate realtime (`qwen3.5` / `qwen3.8` livetranslate).
+    QwenLiveTranslate,
+    /// No live-translate model: speech recognition, then translation, then TTS.
+    #[default]
+    Pipeline,
+}
+
+impl VoiceProtocol {
+    pub const ALL: [Self; 2] = [Self::QwenLiveTranslate, Self::Pipeline];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::QwenLiveTranslate => "qwen-livetranslate",
+            Self::Pipeline => "pipeline",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|p| p.as_str().eq_ignore_ascii_case(s.trim()))
+    }
+
+    /// The speech-translation feature itself names a model. Pipeline uses ASR, translation and TTS.
+    pub fn needs_model(self) -> bool {
+        matches!(self, Self::QwenLiveTranslate)
+    }
+}
+
 /// A cloud feature that uses a provider.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Feature {
@@ -120,10 +150,11 @@ pub enum Feature {
     Translation,
     Summary,
     Tts,
+    SpeechTranslation,
 }
 
 impl Feature {
-    pub const ALL: [Self; 4] = [Self::Asr, Self::Translation, Self::Summary, Self::Tts];
+    pub const ALL: [Self; 5] = [Self::Asr, Self::Translation, Self::Summary, Self::Tts, Self::SpeechTranslation];
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -131,6 +162,7 @@ impl Feature {
             Self::Translation => "translation",
             Self::Summary => "summary",
             Self::Tts => "tts",
+            Self::SpeechTranslation => "speech-translation",
         }
     }
 
@@ -254,6 +286,8 @@ pub struct ApiFeatures {
     pub translation: FeatureSettings,
     pub summary: FeatureSettings,
     pub tts: FeatureSettings,
+    /// Push-to-talk speech translation. `protocol` is a [`VoiceProtocol`] id.
+    pub speech_translation: FeatureSettings,
 }
 
 impl ApiFeatures {
@@ -263,6 +297,7 @@ impl ApiFeatures {
             Feature::Translation => &self.translation,
             Feature::Summary => &self.summary,
             Feature::Tts => &self.tts,
+            Feature::SpeechTranslation => &self.speech_translation,
         }
     }
 
@@ -272,6 +307,7 @@ impl ApiFeatures {
             Feature::Translation => &mut self.translation,
             Feature::Summary => &mut self.summary,
             Feature::Tts => &mut self.tts,
+            Feature::SpeechTranslation => &mut self.speech_translation,
         }
     }
 }
@@ -293,6 +329,11 @@ const fn chat(model: &'static str, models: &'static [&'static str]) -> Option<Fe
     Some(FeaturePreset { protocol: "", model, models, voice: "", voices: &[] })
 }
 
+/// OpenAI, DeepSeek and custom providers have no live-translate model.
+const fn pipeline_voice() -> FeaturePreset {
+    FeaturePreset { protocol: "pipeline", model: "", models: &[], voice: "", voices: &[] }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Preset {
     pub id: &'static str,
@@ -304,6 +345,7 @@ pub struct Preset {
     pub translation: Option<FeaturePreset>,
     pub summary: Option<FeaturePreset>,
     pub tts: Option<FeaturePreset>,
+    pub speech_translation: Option<FeaturePreset>,
     /// Official documentation the values come from (docs/Rust.md lists them with dates).
     pub docs: &'static [&'static str],
 }
@@ -315,6 +357,7 @@ impl Preset {
             Feature::Translation => self.translation.as_ref(),
             Feature::Summary => self.summary.as_ref(),
             Feature::Tts => self.tts.as_ref(),
+            Feature::SpeechTranslation => self.speech_translation.as_ref(),
         }
     }
 
@@ -361,6 +404,13 @@ pub const PRESETS: [Preset; 4] = [
             voice: "Cherry",
             voices: &["Cherry"],
         }),
+        speech_translation: Some(FeaturePreset {
+            protocol: "qwen-livetranslate",
+            model: "qwen3.5-livetranslate-flash-realtime",
+            models: &["qwen3.5-livetranslate-flash-realtime", "qwen3.8-livetranslate-flash-realtime"],
+            voice: "Tina",
+            voices: &["Tina"],
+        }),
         docs: &[
             "https://help.aliyun.com/en/model-studio/base-url",
             "https://help.aliyun.com/en/model-studio/qwen-asr-api-reference",
@@ -388,6 +438,7 @@ pub const PRESETS: [Preset; 4] = [
             voice: "alloy",
             voices: &["alloy", "ash", "ballad", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer", "verse", "marin", "cedar"],
         }),
+        speech_translation: Some(pipeline_voice()),
         docs: &[
             "https://developers.openai.com/api/docs/guides/speech-to-text",
             "https://developers.openai.com/api/docs/guides/text-to-speech",
@@ -403,6 +454,7 @@ pub const PRESETS: [Preset; 4] = [
         translation: chat("deepseek-flash", &["deepseek-flash", "deepseek-v4-pro"]),
         summary: chat("deepseek-flash", &["deepseek-flash", "deepseek-v4-pro"]),
         tts: Some(FeaturePreset { protocol: "deepseek-tts", model: "", models: &[], voice: "stella", voices: &["stella", "tide"] }),
+        speech_translation: Some(pipeline_voice()),
         docs: &[
             "https://api-docs.deepseek.com/",
             "https://api-docs.deepseek.com/guides/asr",
@@ -417,6 +469,7 @@ pub const PRESETS: [Preset; 4] = [
         translation: chat("", &[]),
         summary: chat("", &[]),
         tts: Some(FeaturePreset { protocol: "openai-speech", model: "", models: &[], voice: "", voices: &[] }),
+        speech_translation: Some(pipeline_voice()),
         docs: &[],
     },
 ];
@@ -495,6 +548,8 @@ pub struct ResolvedFeature {
     pub model: String,
     pub asr_protocol: AsrProtocol,
     pub tts_protocol: TtsProtocol,
+    /// Meaningful for [`Feature::SpeechTranslation`]. Other features leave the default.
+    pub voice_protocol: VoiceProtocol,
     pub voice: String,
     pub max_concurrency: i32,
 }
@@ -512,6 +567,9 @@ pub fn resolve_feature(providers: &[ApiProvider], primary_id: &str, features: &A
     let tts_protocol = TtsProtocol::parse(&fs.protocol)
         .or_else(|| preset.and_then(|p| TtsProtocol::parse(p.protocol)))
         .unwrap_or_default();
+    let voice_protocol = VoiceProtocol::parse(&fs.protocol)
+        .or_else(|| preset.and_then(|p| VoiceProtocol::parse(p.protocol)))
+        .unwrap_or_default();
     let voice = if fs.voice.trim().is_empty() { preset.map(|p| p.voice.to_string()).unwrap_or_default() } else { fs.voice.trim().to_string() };
     Some(ResolvedFeature {
         feature,
@@ -519,6 +577,7 @@ pub fn resolve_feature(providers: &[ApiProvider], primary_id: &str, features: &A
         model: fs.model.trim().to_string(),
         asr_protocol,
         tts_protocol,
+        voice_protocol,
         voice,
         max_concurrency: fs.max_concurrency.clamp(*ASR_MAX_CONCURRENCY.start(), *ASR_MAX_CONCURRENCY.end()),
     })
@@ -530,6 +589,7 @@ impl ResolvedFeature {
         match self.feature {
             Feature::Asr if !self.asr_protocol.needs_model() => true,
             Feature::Tts if !self.tts_protocol.needs_model() => true,
+            Feature::SpeechTranslation if !self.voice_protocol.needs_model() => true,
             _ => !self.model.is_empty(),
         }
     }
@@ -921,6 +981,19 @@ mod tests {
         let ds = feature_from_preset(PRESET_DEEPSEEK, Feature::Asr, "p2", &keep);
         assert_eq!((ds.model.as_str(), ds.protocol.as_str()), ("", "deepseek-asr"));
         assert_eq!(feature_from_preset(PRESET_DEEPSEEK, Feature::Translation, "p2", &keep).model, "deepseek-flash");
+        let live = feature_from_preset(PRESET_BAILIAN, Feature::SpeechTranslation, "p1", &keep);
+        assert_eq!(
+            (live.protocol.as_str(), live.model.as_str(), live.voice.as_str()),
+            ("qwen-livetranslate", "qwen3.5-livetranslate-flash-realtime", "Tina")
+        );
+        assert!(preset(PRESET_BAILIAN)
+            .feature(Feature::SpeechTranslation)
+            .unwrap()
+            .models
+            .contains(&"qwen3.8-livetranslate-flash-realtime"));
+        for id in [PRESET_OPENAI, PRESET_DEEPSEEK, PRESET_CUSTOM] {
+            assert_eq!(feature_from_preset(id, Feature::SpeechTranslation, "p", &keep).protocol, "pipeline");
+        }
 
         let p = provider_from_preset(PRESET_BAILIAN, "intl");
         assert!(valid_provider_id(&p.id));
@@ -958,6 +1031,14 @@ mod tests {
         features.asr.protocol = "chat-audio".into();
         assert_eq!(resolve_feature(&providers, "a", &features, Feature::Asr).unwrap().asr_protocol, AsrProtocol::ChatAudio);
         assert!(resolve_feature(&[], "a", &features, Feature::Asr).is_none());
+
+        let speech = resolve_feature(&providers, "a", &features, Feature::SpeechTranslation).unwrap();
+        assert_eq!(speech.voice_protocol, VoiceProtocol::QwenLiveTranslate, "empty protocol uses the Bailian preset");
+        assert!(!speech.model_ok(), "live translate still needs a model name");
+        features.speech_translation.protocol = "pipeline".into();
+        let speech = resolve_feature(&providers, "a", &features, Feature::SpeechTranslation).unwrap();
+        assert_eq!(speech.voice_protocol, VoiceProtocol::Pipeline);
+        assert!(speech.model_ok(), "pipeline does not need its own model");
     }
 
     #[test]
@@ -971,6 +1052,10 @@ mod tests {
         for f in Feature::ALL {
             assert_eq!(Feature::parse(f.as_str()), Some(f));
         }
+        for p in VoiceProtocol::ALL {
+            assert_eq!(VoiceProtocol::parse(p.as_str()), Some(p));
+        }
+        assert_eq!(VoiceProtocol::parse("Qwen-LiveTranslate"), Some(VoiceProtocol::QwenLiveTranslate));
         assert_eq!(AsrProtocol::parse("nope"), None);
         assert!(valid_provider_id("p0a-1") && !valid_provider_id("../x") && !valid_provider_id("") && !valid_provider_id("P1"));
     }

@@ -51,6 +51,7 @@ pub(crate) struct PresetView {
     translation: Option<FeaturePresetView>,
     summary: Option<FeaturePresetView>,
     tts: Option<FeaturePresetView>,
+    speech_translation: Option<FeaturePresetView>,
     docs: &'static [&'static str],
 }
 
@@ -91,6 +92,7 @@ fn presets() -> Vec<PresetView> {
             translation: p.translation.as_ref().map(Into::into),
             summary: p.summary.as_ref().map(Into::into),
             tts: p.tts.as_ref().map(Into::into),
+            speech_translation: p.speech_translation.as_ref().map(Into::into),
             docs: p.docs,
         })
         .collect()
@@ -250,16 +252,20 @@ pub(crate) fn save_api_features(state: State<AppState>, primary_provider_id: Str
 /// service has no model list). Errors are the stable code (`Auth`, `Network`, ...).
 #[tauri::command]
 pub(crate) async fn test_api_provider(state: State<'_, AppState>, id: String) -> Res<String> {
+    probe_provider(&state, &id).await
+}
+
+async fn probe_provider(state: &AppState, id: &str) -> Res<String> {
     let s = state.settings();
     let provider = s.api_providers.iter().find(|p| p.id == id).cloned().ok_or_else(|| "服务商不存在。".to_string())?;
-    let base = state.secrets.read_provider_url(&id).ok().flatten().unwrap_or_default();
+    let base = state.secrets.read_provider_url(id).ok().flatten().unwrap_or_default();
     let live = kiku_ai::probe_settings(&provider, &base);
     if let Some(e) = &live.config_error {
         return Err(format!("InvalidConfig: {e}"));
     }
     let url = kiku_ai::chat::validate_https(&live.endpoint).map_err(|e| e.code.as_str().to_string())?;
     let secrets = state.secrets.clone();
-    let key_id = id.clone();
+    let key_id = id.to_string();
     let keys = std::sync::Arc::new(kiku_ai::FnKeySource::new(move || {
         secrets.read_provider_key(&key_id).map_err(|_| "未配置 API Key。".to_string())
     }));
@@ -289,7 +295,20 @@ fn text_result(message: String) -> FeatureTestResult {
 /// Errors are the stable code (`Auth`, `Timeout`, `InvalidConfig`, ...).
 #[tauri::command]
 pub(crate) async fn test_api_feature(state: State<'_, AppState>, feature: String) -> Res<FeatureTestResult> {
-    let feature = Feature::parse(&feature).ok_or_else(|| "未知的功能。".to_string())?;
+    run_feature_test(&state, &feature).await
+}
+
+async fn run_feature_test(state: &AppState, feature: &str) -> Res<FeatureTestResult> {
+    let feature = Feature::parse(feature).ok_or_else(|| "未知的功能。".to_string())?;
+    if feature == Feature::SpeechTranslation {
+        return test_speech_translation(state).await;
+    }
+    run_basic_feature(state, feature).await
+}
+
+/// ASR, translation, summary and TTS. Kept separate so the speech-translation pipeline can reuse
+/// them without an async recursive call.
+async fn run_basic_feature(state: &AppState, feature: Feature) -> Res<FeatureTestResult> {
     let s = state.settings();
     state.sync_api_settings(&s);
     let shared = state.feature_shared(feature).clone();
@@ -337,6 +356,37 @@ pub(crate) async fn test_api_feature(state: State<'_, AppState>, feature: String
                 mime: Some(audio.mime),
             })
         }
+        Feature::SpeechTranslation => Err("未知的功能。".into()),
+    }
+}
+
+/// Live translate: config, key, then the same reachability probe as the provider test.
+/// Pipeline: the existing ASR, translation and TTS tests, in that order.
+async fn test_speech_translation(state: &AppState) -> Res<FeatureTestResult> {
+    use kiku_config::api::VoiceProtocol;
+    let s = state.settings();
+    let resolved = crate::state::resolve(&s, Feature::SpeechTranslation).ok_or_else(|| "未配置 API 服务商（设置 → API 设置）。".to_string())?;
+    match resolved.voice_protocol {
+        VoiceProtocol::QwenLiveTranslate => {
+            if resolved.model.trim().is_empty() {
+                return Err("InvalidConfig: 未设置同传模型。".into());
+            }
+            if resolved.provider.auth_mode != "None" && !state.secrets.has_provider_key(&resolved.provider.id) {
+                return Err("Auth".into());
+            }
+            let status = probe_provider(state, &resolved.provider.id).await?;
+            Ok(text_result(format!("{} · {status}", resolved.model)))
+        }
+        VoiceProtocol::Pipeline => {
+            let asr = run_basic_feature(state, Feature::Asr).await.map_err(|e| format!("{e}:asr"))?;
+            let translation = run_basic_feature(state, Feature::Translation).await.map_err(|e| format!("{e}:translation"))?;
+            let tts = run_basic_feature(state, Feature::Tts).await.map_err(|e| format!("{e}:tts"))?;
+            Ok(FeatureTestResult {
+                message: format!("asr {} · translation {} · tts {}", asr.message, translation.message, tts.message),
+                audio: tts.audio,
+                mime: tts.mime,
+            })
+        }
     }
 }
 
@@ -367,6 +417,10 @@ mod tests {
         assert_eq!(features.summary.model, "qwen-plus");
         assert!(features.summary.provider_id.is_empty(), "still follows the primary");
         assert_eq!((features.tts.model.as_str(), features.tts.voice.as_str()), ("qwen3-tts-flash", "Cherry"));
+        assert_eq!(
+            (features.speech_translation.protocol.as_str(), features.speech_translation.model.as_str(), features.speech_translation.voice.as_str()),
+            ("qwen-livetranslate", "qwen3.5-livetranslate-flash-realtime", "Tina")
+        );
         assert!(features.asr.protocol.is_empty(), "uses provider b, untouched");
         fill_empty_features(&mut providers, "a", &mut features, "b");
         assert_eq!((features.asr.protocol.as_str(), features.asr.provider_id.as_str(), features.asr.max_concurrency), ("deepseek-asr", "b", 5));
@@ -379,5 +433,9 @@ mod tests {
         assert_eq!(p[0].id, "bailian");
         assert_eq!(p[0].regions.len(), 3);
         assert_eq!(p[2].asr.as_ref().unwrap().protocol, "deepseek-asr");
+        assert_eq!(p[0].speech_translation.as_ref().unwrap().voice, "Tina");
+        assert_eq!(p[0].speech_translation.as_ref().unwrap().model, "qwen3.5-livetranslate-flash-realtime");
+        assert_eq!(p[1].speech_translation.as_ref().unwrap().protocol, "pipeline");
+        assert_eq!(p[3].speech_translation.as_ref().unwrap().protocol, "pipeline");
     }
 }
