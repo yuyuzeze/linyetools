@@ -25,20 +25,28 @@ impl std::fmt::Display for StartupError {
 impl std::error::Error for StartupError {}
 
 fn main() {
-    let base = std::env::current_exe().ok().and_then(|p| p.parent().map(std::path::PathBuf::from)).unwrap_or_else(|| std::path::PathBuf::from("."));
-    let retention = kiku_config::AppConfig::load(&base.join("appsettings.json")).map(|c| c.storage.log_retention_days).unwrap_or(14);
+    let base = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(std::path::PathBuf::from))
+        .unwrap_or_else(|| std::path::PathBuf::from("."));
+    let retention = kiku_config::AppConfig::load(&base.join("appsettings.json"))
+        .map(|c| c.storage.log_retention_days)
+        .unwrap_or(14);
     logging::init(&base, retention);
 
     tauri::Builder::default()
         .setup(move |app| {
             // The translation queue spawns tokio tasks, so state must be built inside Tauri's runtime
             // (setup itself runs on the main thread outside any runtime context).
-            let state = tauri::async_runtime::block_on(async { AppState::open(&base) }).map_err(|e| -> Box<dyn std::error::Error> { StartupError(e).into() })?;
+            let state = tauri::async_runtime::block_on(async { AppState::open(&base) })
+                .map_err(|e| -> Box<dyn std::error::Error> { StartupError(e).into() })?;
             let _ = state.app.set(app.handle().clone());
             app.manage(state);
             tray::install(app.handle())?;
             let handle = app.handle().clone();
-            tauri::async_runtime::spawn_blocking(move || handle.state::<AppState>().recover_on_startup());
+            tauri::async_runtime::spawn_blocking(move || {
+                handle.state::<AppState>().recover_on_startup()
+            });
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -57,7 +65,9 @@ fn main() {
             }
             if let WindowEvent::Resized(_) = event {
                 // Minimizing hides to the tray when MinimizeToTray is on (the tray restores it).
-                if window.is_minimized().unwrap_or(false) && window.state::<AppState>().settings().minimize_to_tray {
+                if window.is_minimized().unwrap_or(false)
+                    && window.state::<AppState>().settings().minimize_to_tray
+                {
                     let _ = window.hide();
                 }
                 return;
@@ -96,6 +106,7 @@ fn main() {
             commands::model_status,
             commands::download_model,
             commands::cancel_download,
+            commands::capture_previews,
             commands::audio_devices,
             commands::meter_start,
             commands::meter_level,

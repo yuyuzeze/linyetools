@@ -2162,7 +2162,9 @@ dependencies = [
 name = "kiku-recording"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "kiku-audio",
+ "png",
  "serde",
  "serde_json",
  "tempfile",

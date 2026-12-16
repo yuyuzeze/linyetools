@@ -7,6 +7,7 @@ pub mod args;
 pub mod job;
 #[cfg(windows)]
 pub mod pipe;
+pub mod preview;
 pub mod probe;
 pub mod process;
 #[cfg(windows)]
@@ -21,7 +22,7 @@ use std::time::Duration;
 
 #[cfg(windows)]
 pub use recorder::{RecorderState, RecordingAudio, ScreenRecorder};
-pub use resolve::{resolve, resolve_ffprobe_beside, FFmpegResolution};
+pub use resolve::{FFmpegResolution, resolve, resolve_ffprobe_beside};
 pub use timeline::{AudioTimeline, AudioTimelineMetrics};
 
 /// A recording failure with a stable code (used by the UI and diagnostics) and a Chinese message.
@@ -34,7 +35,10 @@ pub struct RecordingError {
 
 impl RecordingError {
     pub fn new(code: &'static str, message: impl Into<String>) -> Self {
-        Self { code, message: message.into() }
+        Self {
+            code,
+            message: message.into(),
+        }
     }
 }
 
@@ -49,7 +53,10 @@ pub enum CaptureTargetType {
 pub struct RecordingOptions {
     pub capture_type: CaptureTargetType,
     /// Window title to capture (required for [`CaptureTargetType::Window`]).
+    /// For a screen, a `display:` monitor id (see [`preview::screen_region`]); empty means the whole desktop.
     pub target_title: Option<String>,
+    /// One monitor, in virtual-screen pixels. `None` captures the whole desktop.
+    pub region: Option<preview::CaptureRegion>,
     pub output_path: PathBuf,
     pub ffmpeg_path: PathBuf,
     pub frame_rate: u32,
@@ -61,10 +68,15 @@ pub struct RecordingOptions {
 }
 
 impl RecordingOptions {
-    pub fn new(capture_type: CaptureTargetType, output_path: PathBuf, ffmpeg_path: PathBuf) -> Self {
+    pub fn new(
+        capture_type: CaptureTargetType,
+        output_path: PathBuf,
+        ffmpeg_path: PathBuf,
+    ) -> Self {
         Self {
             capture_type,
             target_title: None,
+            region: None,
             output_path,
             ffmpeg_path,
             frame_rate: 15,

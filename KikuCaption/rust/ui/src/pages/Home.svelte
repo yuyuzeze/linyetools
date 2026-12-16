@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, clock, dateTime, errorText, LOCAL_LANGUAGES, localLanguage, type StartOptions } from "../api";
+  import { api, clock, dateTime, errorText, LOCAL_LANGUAGES, localLanguage, type CapturePreview, type StartOptions } from "../api";
   import { langName, t } from "../i18n.svelte";
   import { app, history, timeline } from "../store.svelte";
   import Timeline from "../components/Timeline.svelte";
@@ -9,6 +9,8 @@
   import Modal from "../components/Modal.svelte";
 
   let showStart = $state(false);
+  let opening = $state(false);
+  let startPreviews = $state<CapturePreview[]>([]);
   let showSummary = $state(false);
   let confirmDelete = $state(false);
   let blocked = $state<string[]>([]);
@@ -50,6 +52,20 @@
     } catch (e) {
       app.fail(e);
     }
+  }
+
+  async function openStart() {
+    if (opening || busy) return;
+    opening = true;
+    try {
+      startPreviews = await api.capturePreviews();
+    } catch (e) {
+      startPreviews = [];
+      app.fail(e);
+    } finally {
+      opening = false;
+    }
+    showStart = true;
   }
 
   async function start(options: StartOptions) {
@@ -154,7 +170,7 @@
     {#if running}
       <button class="danger solid" disabled={busy || app.session === "Stopping"} onclick={stop}>{t("Home.Stop")}</button>
     {:else}
-      <button class="primary" disabled={busy} onclick={() => (showStart = true)}>{t("Home.StartMeeting")}</button>
+      <button class="primary" disabled={busy || opening} onclick={openStart}>{opening ? t("StartDialog.PreviewLoading") : t("Home.StartMeeting")}</button>
     {/if}
   </header>
 
@@ -244,7 +260,7 @@
 </div>
 
 {#if showStart}
-  <StartDialog onstart={start} onclose={() => (showStart = false)} />
+  <StartDialog initial={startPreviews} onstart={start} onclose={() => (showStart = false)} />
 {/if}
 
 {#if showSummary && meeting}

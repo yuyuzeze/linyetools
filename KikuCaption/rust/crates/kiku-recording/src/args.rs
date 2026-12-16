@@ -3,7 +3,10 @@
 
 use crate::{CaptureTargetType, RecordingError, RecordingOptions};
 
-pub fn build(options: &RecordingOptions, audio_pipe: Option<&str>) -> Result<Vec<String>, RecordingError> {
+pub fn build(
+    options: &RecordingOptions,
+    audio_pipe: Option<&str>,
+) -> Result<Vec<String>, RecordingError> {
     if options.output_path.as_os_str().is_empty() {
         return Err(RecordingError::new("no_output", "缺少输出路径。"));
     }
@@ -13,14 +16,34 @@ pub fn build(options: &RecordingOptions, audio_pipe: Option<&str>) -> Result<Vec
 
     push(&["-hide_banner", "-loglevel", "warning", "-y"]);
     let fps = options.frame_rate.to_string();
-    push(&["-thread_queue_size", "1024", "-f", "gdigrab", "-framerate", &fps, "-i"]);
+    push(&[
+        "-thread_queue_size",
+        "1024",
+        "-f",
+        "gdigrab",
+        "-framerate",
+        &fps,
+    ]);
+    // gdigrab treats offset as virtual-screen coordinates, and only when video_size is set.
+    if options.capture_type == CaptureTargetType::Screen
+        && let Some(region) = options.region
+    {
+        let ox = region.x.to_string();
+        let oy = region.y.to_string();
+        let size = format!("{}x{}", region.width, region.height);
+        push(&["-offset_x", &ox, "-offset_y", &oy, "-video_size", &size]);
+    }
+    push(&["-i"]);
     match options.capture_type {
         CaptureTargetType::Window => {
             let title = options.target_title.as_deref().map(str::trim).unwrap_or("");
             if title.is_empty() {
                 return Err(RecordingError::new("no_target", "窗口捕获需要窗口标题。"));
             }
-            a.push(format!("title={}", options.target_title.as_deref().unwrap_or_default()));
+            a.push(format!(
+                "title={}",
+                options.target_title.as_deref().unwrap_or_default()
+            ));
         }
         CaptureTargetType::Screen => a.push("desktop".into()),
     }
@@ -30,7 +53,17 @@ pub fn build(options: &RecordingOptions, audio_pipe: Option<&str>) -> Result<Vec
     let channels = options.audio_channels.to_string();
     if audio {
         // Raw PCM: timestamps derive from the sample rate; sync comes from the continuous timeline.
-        push(&["-thread_queue_size", "1024", "-f", "s16le", "-ar", &rate, "-ac", &channels, "-i"]);
+        push(&[
+            "-thread_queue_size",
+            "1024",
+            "-f",
+            "s16le",
+            "-ar",
+            &rate,
+            "-ac",
+            &channels,
+            "-i",
+        ]);
         a.push(format!(r"\\.\pipe\{}", audio_pipe.unwrap_or_default()));
     }
     let mut push = |items: &[&str]| a.extend(items.iter().map(|s| s.to_string()));
@@ -60,7 +93,11 @@ mod tests {
     use std::path::PathBuf;
 
     fn opts(kind: CaptureTargetType) -> RecordingOptions {
-        RecordingOptions::new(kind, PathBuf::from(r"C:\out dir\rec.mp4"), PathBuf::from("ffmpeg.exe"))
+        RecordingOptions::new(
+            kind,
+            PathBuf::from(r"C:\out dir\rec.mp4"),
+            PathBuf::from("ffmpeg.exe"),
+        )
     }
 
     #[test]
@@ -85,5 +122,21 @@ mod tests {
         assert!(args.contains(&"title=会议 -i evil".to_string()));
         assert!(args.contains(&"-global_quality".to_string()));
         assert!(!args.iter().any(|x| x == "1:a:0"));
+        assert!(!args.iter().any(|x| x == "-offset_x"));
+    }
+
+    #[test]
+    fn screen_region_is_an_offset_before_the_input() {
+        use crate::preview::CaptureRegion;
+        let mut o = opts(CaptureTargetType::Screen);
+        o.include_system_audio = false;
+        o.region = Some(CaptureRegion {
+            x: -1920,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        });
+        let joined = build(&o, None).unwrap().join(" ");
+        assert!(joined.contains("-offset_x -1920 -offset_y 0 -video_size 1920x1080 -i desktop"));
     }
 }

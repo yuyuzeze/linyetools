@@ -245,3 +245,16 @@ Windows 上端到端迁移（DPAPI 写服务商密钥、备份一次、第二次
 Tauri 命令（保存服务商不返回密钥、删除后功能回到主服务商、清除密钥、一般设置保存不覆盖 API 设置）；CLI `--provider`、临时服务商不沿用桌面版协议、内存迁移不写文件、`KIKU_TTS_*`。
 
 需要在程序里手工确认（真实密钥）：百炼 `qwen3-asr-flash` 的 data URL 与 system 上下文写法、`qwen3-tts-flash` 的音色与下载；OpenAI `gpt-transcribe`、`gpt-4o-mini-tts`、`gpt-5.4-mini`；DeepSeek `/v1/tools/asr`、`/v1/tools/tts`、`deepseek-flash`；旧设置迁移后翻译与 API 字幕照常工作。
+
+## 2026-12-16 录制目标缩略图、环境检查精简
+
+开始会议的「整个屏幕 / 指定窗口」现在带缩略图（多屏可选一块或全部）。环境检查去掉始终为通过的「应用运行时」，当前模式用不到的项不再列出；翻译未开启时不出现翻译行。未跑全工作区，也未做界面点击。
+
+| 命令 | 结果 |
+|---|---|
+| `scripts/cargo-ucrt.sh test -p kiku-recording -p kiku-core -p kiku-components -p kiku-app` | 通过。kiku-app 18、kiku-components 30、kiku-core 35、kiku-recording 16 + `real_ffmpeg` 1 |
+| `scripts/cargo-ucrt.sh build -p kiku-app` | 成功（dev） |
+| `npm run check`（`rust/ui`） | 0 错误，0 警告 |
+| `npm run build`（`rust/ui`） | 成功（JS 279 KB / gzip 87 KB） |
+
+本机有显示器时，`previews_include_a_screen_when_a_monitor_exists` 会抓一张屏幕缩略图并确认是 PNG data URL。开始对话框的点选、以及选中单块屏幕后的 gdigrab 偏移，需要在程序里手工看一眼。

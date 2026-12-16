@@ -10,6 +10,7 @@
 | `timeline.rs` | 连续音频时间轴（纯逻辑，可单测） |
 | `pipe.rs` | 仅当前用户可访问的命名管道 |
 | `windows.rs` | 可录制的顶层窗口枚举 |
+| `preview.rs` | 屏幕与窗口的缩略图（GDI），以及单块屏幕的 gdigrab 区域 |
 | `probe.rs` | 编码器探测（真实短编码）、ffprobe 校验 |
 | `resolve.rs` | 定位 ffmpeg/ffprobe（配置路径 → 向上查找 `tools/ffmpeg` → PATH） |
 | `job.rs` | kill-on-close Job Object |
@@ -17,8 +18,11 @@
 ## 桌面与窗口捕获
 
 - **整屏**：`-f gdigrab -framerate 15 -i desktop`。
+- **某一块屏幕**：开始会议时按缩略图点选。命令在 `-i` 前加上 `-offset_x`、`-offset_y`、`-video_size`，
+  坐标是虚拟屏幕坐标（gdigrab 在设置了 `video_size` 时把偏移当作绝对坐标）。只选中一块、且它盖住整个虚拟桌面时，
+  仍用 `desktop`，不传偏移。目标记成 `display:\\.\DISPLAY1` 这种设备名，开录时再查当前矩形。
 - **指定窗口**：`-f gdigrab -framerate 15 -i title=<窗口标题>`。窗口通过 user32 `EnumWindows` 枚举
-  （可见、有标题、排除 shell 窗口），标题在 UI 中展示；开始前复核目标窗口仍存在。
+  （可见、有标题、排除 shell 窗口）。开始对话框里每个窗口有一张缩略图（优先 `PrintWindow`，黑屏时改抓屏幕上该窗口的可见区域）；开始前复核目标窗口仍存在。
 - **参数全部作为独立参数传给进程**（`title=...`、输出路径均为单个 token），**绝不经 cmd/PowerShell 字符串拼接**，
   含空格/特殊字符也不会命令注入。
 

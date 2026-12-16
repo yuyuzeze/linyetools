@@ -173,6 +173,20 @@ export interface Devices {
   windows: Array<{ handle: number; title: string }>;
 }
 
+/** A monitor or window the start dialog can show as a thumbnail. */
+export interface CapturePreview {
+  kind: "screen" | "window";
+  /** `desktop`, `display:\\.\DISPLAY1`, or a window title. */
+  id: string;
+  title: string;
+  primary: boolean;
+  desktop: boolean;
+  width: number;
+  height: number;
+  /** `data:image/png;base64,...` while the grab is still loading or failed. */
+  thumbnail: string | null;
+}
+
 export interface HotwordReplacement {
   hotword: string;
   replacement: string;
@@ -336,6 +350,7 @@ export const api = {
   downloadModel: (which: string) => invoke<void>("download_model", { which }),
   cancelDownload: () => invoke<void>("cancel_download"),
 
+  capturePreviews: () => invoke<CapturePreview[]>("capture_previews"),
   devices: () => invoke<Devices>("audio_devices"),
   meterStart: (deviceId: string | null) => invoke<boolean>("meter_start", { deviceId }),
   meterLevel: () => invoke<number>("meter_level"),

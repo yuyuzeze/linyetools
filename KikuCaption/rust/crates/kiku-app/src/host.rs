@@ -1,21 +1,25 @@
 //! One meeting: preflight, then audio, captions, optional recording and storage. Stop is idempotent.
 
 use crate::state::AppState;
+use crate::views::{CaptionView, MeetingView};
 use kiku_audio::devices::default_output;
 use kiku_audio::mixer::{MixOptions, SessionMixer};
 use kiku_components::{SILERO_VAD, SPEAKER_CAMPPLUS};
+use kiku_core::StoredSession;
+use kiku_core::session::{
+    PreflightInputs, PreflightReport, SessionCapabilities, evaluate_preflight,
+};
 use kiku_core::time::now_local;
-use kiku_core::session::{evaluate_preflight, PreflightInputs, PreflightReport, SessionCapabilities};
-use kiku_core::{id_n, MeetingSession, SessionTranslationOptions, TranscriptSegment, TranscriptStatus};
+use kiku_core::{
+    MeetingSession, SessionTranslationOptions, TranscriptSegment, TranscriptStatus, id_n,
+};
 use kiku_recording::{CaptureTargetType, RecordingAudio, RecordingOptions, ScreenRecorder};
 use kiku_speech::CaptionEvent;
 use kiku_storage::build_session_directory;
-use crate::views::{CaptionView, MeetingView};
-use kiku_core::StoredSession;
 use serde::Deserialize;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 use tokio::sync::mpsc;
@@ -51,10 +55,18 @@ pub struct StartOptions {
 
 impl StartOptions {
     fn apply(&self, s: &mut kiku_config::UserSettings) {
-        if let Some(v) = self.recognition_language.as_ref().filter(|v| !v.trim().is_empty()) {
+        if let Some(v) = self
+            .recognition_language
+            .as_ref()
+            .filter(|v| !v.trim().is_empty())
+        {
             s.recognition_language = v.clone();
         }
-        if let Some(v) = self.local_recognition_language.as_ref().filter(|v| !v.trim().is_empty()) {
+        if let Some(v) = self
+            .local_recognition_language
+            .as_ref()
+            .filter(|v| !v.trim().is_empty())
+        {
             s.local_recognition_language = kiku_core::local_language(v).into();
         }
         if let Some(v) = self.translation_enabled {
@@ -73,12 +85,19 @@ impl StartOptions {
             s.record_microphone = v;
         }
         if self.record_microphone.is_some() {
-            s.microphone_device_id = self.microphone_device_id.clone().filter(|v| !v.trim().is_empty());
+            s.microphone_device_id = self
+                .microphone_device_id
+                .clone()
+                .filter(|v| !v.trim().is_empty());
         }
     }
 }
 
-pub async fn start(state: &AppState, app: &AppHandle, options: Option<StartOptions>) -> Result<PreflightReport, String> {
+pub async fn start(
+    state: &AppState,
+    app: &AppHandle,
+    options: Option<StartOptions>,
+) -> Result<PreflightReport, String> {
     if !state.machine.can_start() {
         return Err("已有会议在进行。".into());
     }
@@ -106,7 +125,10 @@ pub async fn start(state: &AppState, app: &AppHandle, options: Option<StartOptio
         publish_session(state, app);
         return Err("当前设置既不录制也不识别语音，无法开始会议。".into());
     }
-    if !state.machine.try_transition(kiku_core::SessionState::Starting) {
+    if !state
+        .machine
+        .try_transition(kiku_core::SessionState::Starting)
+    {
         publish_session(state, app);
         return Err("无法进入启动状态。".into());
     }
@@ -129,7 +151,14 @@ pub async fn start(state: &AppState, app: &AppHandle, options: Option<StartOptio
         translation_enabled: Some(caps.translation_enabled),
         translation_source: Some(language.clone()),
         translation_target: Some(target),
-        translation_model: Some(state.api.read().unwrap_or_else(|p| p.into_inner()).model.clone()),
+        translation_model: Some(
+            state
+                .api
+                .read()
+                .unwrap_or_else(|p| p.into_inner())
+                .model
+                .clone(),
+        ),
     };
     let root = state.storage_options.resolve_output_root();
     let directory = build_session_directory(&root, &session).map_err(|e| e.to_string())?;
@@ -137,25 +166,43 @@ pub async fn start(state: &AppState, app: &AppHandle, options: Option<StartOptio
     let recording_path = recording.then(|| directory.join("meeting.mp4"));
     session.recording_path = recording_path.as_ref().map(|p| p.display().to_string());
     if let Err(e) = state.storage.start_session(&session, |_| {}) {
-        state.machine.try_transition(kiku_core::SessionState::Faulted);
+        state
+            .machine
+            .try_transition(kiku_core::SessionState::Faulted);
         state.machine.try_transition(kiku_core::SessionState::Idle);
         publish_session(state, app);
         return Err(e.to_string());
     }
 
-    let brought_up = bring_up(state, app, caps, &language, session_id, recording_path.clone()).await;
+    let brought_up = bring_up(
+        state,
+        app,
+        caps,
+        &language,
+        session_id,
+        recording_path.clone(),
+    )
+    .await;
     match brought_up {
         Ok(live) => {
             *state.live.lock().unwrap_or_else(|p| p.into_inner()) = Some(live);
-            state.machine.try_transition(kiku_core::SessionState::Running);
-            let stored = StoredSession { session, state: "Running".into(), segment_count: 0 };
+            state
+                .machine
+                .try_transition(kiku_core::SessionState::Running);
+            let stored = StoredSession {
+                session,
+                state: "Running".into(),
+                segment_count: 0,
+            };
             let _ = app.emit("meeting", MeetingView::from_stored(&stored, true));
             publish_session(state, app);
             Ok(report)
         }
         Err(error) => {
             state.storage.stop_session(now_local());
-            state.machine.try_transition(kiku_core::SessionState::Faulted);
+            state
+                .machine
+                .try_transition(kiku_core::SessionState::Faulted);
             state.machine.try_transition(kiku_core::SessionState::Idle);
             publish_session(state, app);
             Err(error)
@@ -188,20 +235,33 @@ async fn bring_up(
             record_microphone: settings.record_microphone,
             microphone_device_id: settings.microphone_device_id.clone(),
         };
-        let (started, mut receivers) = SessionMixer::start(&options, consumers, 20).map_err(|e| e.to_string())?;
+        let (started, mut receivers) =
+            SessionMixer::start(&options, consumers, 20).map_err(|e| e.to_string())?;
         mixer = Some(started);
         let speech_rx = receivers.remove(0);
         if caps.recording_enabled
             && let (Some(rx), Some(path)) = (receivers.pop(), recording_path.clone())
         {
-            recorder = Some(start_recorder(&state.base, &settings, path, RecordingAudio::Mixed(rx)).await?);
+            recorder = Some(
+                start_recorder(&state.base, &settings, path, RecordingAudio::Mixed(rx)).await?,
+            );
         }
         let (tx, rx) = mpsc::unbounded_channel();
-        let session = engine.start(speech_rx, language, tx).await.map_err(|e| e.to_string())?;
+        let session = engine
+            .start(speech_rx, language, tx)
+            .await
+            .map_err(|e| e.to_string())?;
         captions = Some(session);
-        events = Some(spawn_events(state, app.clone(), rx, session_id, translate.clone()));
+        events = Some(spawn_events(
+            state,
+            app.clone(),
+            rx,
+            session_id,
+            translate.clone(),
+        ));
     } else if let Some(path) = recording_path.clone() {
-        recorder = Some(start_recorder(&state.base, &settings, path, RecordingAudio::OwnLoopback).await?);
+        recorder =
+            Some(start_recorder(&state.base, &settings, path, RecordingAudio::OwnLoopback).await?);
     }
 
     Ok(Live {
@@ -229,9 +289,16 @@ fn spawn_events(
     tokio::spawn(async move {
         while let Some(event) = rx.recv().await {
             match event {
-                CaptionEvent::Partial { partial_text, stable_text } => {
+                CaptionEvent::Partial {
+                    partial_text,
+                    stable_text,
+                } => {
                     // API mode sends both empty: "someone is speaking / being transcribed", not text.
-                    let text = if stable_text.is_empty() { partial_text } else { format!("{stable_text}{partial_text}") };
+                    let text = if stable_text.is_empty() {
+                        partial_text
+                    } else {
+                        format!("{stable_text}{partial_text}")
+                    };
                     let _ = app.emit(
                         "caption",
                         &CaptionView {
@@ -246,8 +313,19 @@ fn spawn_events(
                         },
                     );
                 }
-                CaptionEvent::Final { text, start, end, speaker, language, .. } => {
-                    let language = if language.trim().is_empty() { "und".into() } else { language };
+                CaptionEvent::Final {
+                    text,
+                    start,
+                    end,
+                    speaker,
+                    language,
+                    ..
+                } => {
+                    let language = if language.trim().is_empty() {
+                        "und".into()
+                    } else {
+                        language
+                    };
                     let segment = TranscriptSegment {
                         id: Uuid::new_v4(),
                         session_id,
@@ -279,10 +357,15 @@ fn spawn_events(
                             speaker,
                         },
                     );
-                    if saved.is_ok() && translate.load(Ordering::Relaxed)
+                    if saved.is_ok()
+                        && translate.load(Ordering::Relaxed)
                         && let Some(queue) = &queue
                     {
-                        let ui = settings.lock().unwrap_or_else(|p| p.into_inner()).ui_language.clone();
+                        let ui = settings
+                            .lock()
+                            .unwrap_or_else(|p| p.into_inner())
+                            .ui_language
+                            .clone();
                         let target = kiku_core::ui_target_language(&ui);
                         let model = api.read().unwrap_or_else(|p| p.into_inner()).model.clone();
                         let options = SessionTranslationOptions {
@@ -295,7 +378,12 @@ fn spawn_events(
                         queue.enqueue(&segment, &options);
                     }
                 }
-                CaptionEvent::SegmentFailed { start, end, code, message } => {
+                CaptionEvent::SegmentFailed {
+                    start,
+                    end,
+                    code,
+                    message,
+                } => {
                     // Non-fatal: the pipeline keeps going. `session-fault` is the toast channel.
                     tracing::warn!(
                         code = %code,
@@ -304,7 +392,10 @@ fn spawn_events(
                         %message,
                         "caption segment failed"
                     );
-                    let _ = app.emit("session-fault", format!("有一段语音识别失败（{code}），已跳过。"));
+                    let _ = app.emit(
+                        "session-fault",
+                        format!("有一段语音识别失败（{code}），已跳过。"),
+                    );
                 }
                 CaptionEvent::Faulted { message } => {
                     let _ = app.emit("session-fault", message);
@@ -315,18 +406,44 @@ fn spawn_events(
     })
 }
 
-async fn start_recorder(base: &std::path::Path, settings: &kiku_config::UserSettings, path: PathBuf, audio: RecordingAudio) -> Result<ScreenRecorder, String> {
-    let ffmpeg = kiku_recording::resolve(settings.ffmpeg_path.as_deref(), base).ffmpeg.ok_or_else(|| "未找到 FFmpeg。".to_string())?;
-    let capture_type = if settings.capture_type.eq_ignore_ascii_case("window") { CaptureTargetType::Window } else { CaptureTargetType::Screen };
+async fn start_recorder(
+    base: &std::path::Path,
+    settings: &kiku_config::UserSettings,
+    path: PathBuf,
+    audio: RecordingAudio,
+) -> Result<ScreenRecorder, String> {
+    let ffmpeg = kiku_recording::resolve(settings.ffmpeg_path.as_deref(), base)
+        .ffmpeg
+        .ok_or_else(|| "未找到 FFmpeg。".to_string())?;
+    let capture_type = if settings.capture_type.eq_ignore_ascii_case("window") {
+        CaptureTargetType::Window
+    } else {
+        CaptureTargetType::Screen
+    };
     let mut options = RecordingOptions::new(capture_type, path, ffmpeg.clone());
     options.target_title = settings.capture_target.clone();
+    if capture_type == CaptureTargetType::Screen {
+        options.region = kiku_recording::preview::screen_region(options.target_title.as_deref())
+            .map_err(str::to_string)?;
+    }
     options.frame_rate = settings.frame_rate.max(1) as u32;
-    options.encoder = kiku_recording::probe::probe_capabilities(&ffmpeg).preferred_encoder().into();
-    tokio::task::spawn_blocking(move || ScreenRecorder::start(options, audio)).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
+    options.encoder = kiku_recording::probe::probe_capabilities(&ffmpeg)
+        .preferred_encoder()
+        .into();
+    tokio::task::spawn_blocking(move || ScreenRecorder::start(options, audio))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
 }
 
 pub async fn stop(state: &AppState, app: &AppHandle) -> Result<(), String> {
-    if !state.machine.request_stop() && state.live.lock().unwrap_or_else(|p| p.into_inner()).is_none() {
+    if !state.machine.request_stop()
+        && state
+            .live
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .is_none()
+    {
         publish_session(state, app);
         return Ok(());
     }
@@ -358,7 +475,9 @@ pub async fn stop(state: &AppState, app: &AppHandle) -> Result<(), String> {
         state.storage.stop_session(now_local());
         state.schedule_prewarm();
     }
-    state.machine.try_transition(kiku_core::SessionState::Completed);
+    state
+        .machine
+        .try_transition(kiku_core::SessionState::Completed);
     state.machine.try_transition(kiku_core::SessionState::Idle);
     publish_session(state, app);
     Ok(())
@@ -373,7 +492,14 @@ pub fn preflight(state: &AppState, settings: &kiku_config::UserSettings) -> Pref
     let root = state.storage_options.resolve_output_root();
     let ffmpeg = kiku_recording::resolve(settings.ffmpeg_path.as_deref(), &state.base);
     let window = settings.capture_type.eq_ignore_ascii_case("window");
-    let target_ok = !window || settings.capture_target.as_deref().is_some_and(kiku_recording::windows::window_exists);
+    let target_ok = if window {
+        settings
+            .capture_target
+            .as_deref()
+            .is_some_and(kiku_recording::windows::window_exists)
+    } else {
+        kiku_recording::preview::screen_region(settings.capture_target.as_deref()).is_ok()
+    };
     let sqlite_ok = state.store.initialize().is_ok();
     let writable = std::fs::create_dir_all(&root).is_ok();
     let asr = state.feature_status(settings, kiku_config::api::Feature::Asr);
@@ -411,7 +537,11 @@ fn millis(value: Duration) -> u64 {
 pub fn session_label(state: &AppState) -> String {
     let live = state.live.lock().unwrap_or_else(|p| p.into_inner());
     match live.as_ref() {
-        Some(live) => format!("{} {}", state.machine.state().as_str(), id_n(&live.session_id)),
+        Some(live) => format!(
+            "{} {}",
+            state.machine.state().as_str(),
+            id_n(&live.session_id)
+        ),
         None => state.machine.state().as_str().into(),
     }
 }
@@ -427,7 +557,12 @@ pub fn set_live_translation(state: &AppState, enabled: bool) -> Result<(), Strin
 }
 
 pub fn live_session_id(state: &AppState) -> Option<Uuid> {
-    state.live.lock().unwrap_or_else(|p| p.into_inner()).as_ref().map(|l| l.session_id)
+    state
+        .live
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .as_ref()
+        .map(|l| l.session_id)
 }
 
 #[cfg(test)]
@@ -441,14 +576,24 @@ mod tests {
 
     #[test]
     fn start_options_override_only_what_the_dialog_sent() {
-        let mut s = UserSettings { recognition_language: "ja".into(), record_system_audio: true, ..UserSettings::default() };
+        let mut s = UserSettings {
+            recognition_language: "ja".into(),
+            record_system_audio: true,
+            ..UserSettings::default()
+        };
         s.microphone_device_id = Some("mic-1".into());
         options(r#"{"recognitionLanguage":"zh","translationEnabled":true}"#).apply(&mut s);
         assert_eq!(s.recognition_language, "zh");
         assert_eq!(s.local_recognition_language, "ja");
         assert!(s.translation_enabled);
         options(r#"{"localRecognitionLanguage":"en"}"#).apply(&mut s);
-        assert_eq!((s.local_recognition_language.as_str(), s.recognition_language.as_str()), ("en", "zh"));
+        assert_eq!(
+            (
+                s.local_recognition_language.as_str(),
+                s.recognition_language.as_str()
+            ),
+            ("en", "zh")
+        );
         options(r#"{"localRecognitionLanguage":"ko"}"#).apply(&mut s);
         assert_eq!(s.local_recognition_language, "ja");
         assert!(s.record_system_audio);
@@ -457,7 +602,10 @@ mod tests {
 
     #[test]
     fn blank_values_do_not_clear_the_language_or_keep_stale_targets() {
-        let mut s = UserSettings { recognition_language: "ja".into(), ..UserSettings::default() };
+        let mut s = UserSettings {
+            recognition_language: "ja".into(),
+            ..UserSettings::default()
+        };
         s.capture_target = Some("old window".into());
         s.microphone_device_id = Some("mic-1".into());
         options(r#"{"recognitionLanguage":" ","captureType":"screen","captureTarget":"","recordMicrophone":true,"microphoneDeviceId":""}"#)

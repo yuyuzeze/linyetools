@@ -65,7 +65,7 @@ impl LocalModelType {
 pub enum ComponentKind {
     /// A local recognition model (`LocalCtc` caption mode), one per recognition language.
     LocalAsrModel,
-    /// Voice activity detection (`LlmApi` caption mode).
+    /// Voice activity detection. Local and API caption modes both use it to cut speech.
     VadModel,
     /// Speaker embeddings for speaker labels.
     SpeakerModel,
@@ -83,7 +83,12 @@ pub struct ComponentFile {
 
 impl ComponentFile {
     fn new(name: &str, url: String, sha256: &str, size_bytes: u64) -> Self {
-        Self { name: name.into(), url, sha256: sha256.into(), size_bytes }
+        Self {
+            name: name.into(),
+            url,
+            sha256: sha256.into(),
+            size_bytes,
+        }
     }
 }
 
@@ -130,7 +135,9 @@ impl ModelCatalogEntry {
     }
 
     pub fn parakeet_en() -> Self {
-        let file = |name: &str, sha256: &str, size: u64| ComponentFile::new(name, format!("{PARAKEET_EN_BASE}/{name}"), sha256, size);
+        let file = |name: &str, sha256: &str, size: u64| {
+            ComponentFile::new(name, format!("{PARAKEET_EN_BASE}/{name}"), sha256, size)
+        };
         Self {
             component_id: PARAKEET_EN.into(),
             kind: ComponentKind::LocalAsrModel,
@@ -139,18 +146,40 @@ impl ModelCatalogEntry {
             model_type: Some(LocalModelType::NemoTransducer),
             language: Some("en".into()),
             files: vec![
-                file("encoder.int8.onnx", "269c3819b33395c9a85b68afa6378d76cb52ccb2f38cb9e657285c23e0a1ebe8", 653_312_901),
-                file("decoder.int8.onnx", "0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f030937c0b5", 11_845_274),
-                file("joiner.int8.onnx", "cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98", 6_355_277),
-                file("tokens.txt", "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d", 93_939),
+                file(
+                    "encoder.int8.onnx",
+                    "269c3819b33395c9a85b68afa6378d76cb52ccb2f38cb9e657285c23e0a1ebe8",
+                    653_312_901,
+                ),
+                file(
+                    "decoder.int8.onnx",
+                    "0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f030937c0b5",
+                    11_845_274,
+                ),
+                file(
+                    "joiner.int8.onnx",
+                    "cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98",
+                    6_355_277,
+                ),
+                file(
+                    "tokens.txt",
+                    "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d",
+                    93_939,
+                ),
                 // The model's SentencePiece vocabulary: sherpa-onnx encodes hotwords with it.
-                file("bpe.vocab", "41d5e71b3591642eff088151efd7acd4e750124cc0054c8ba9fa3245187a4804", 117_408),
+                file(
+                    "bpe.vocab",
+                    "41d5e71b3591642eff088151efd7acd4e750124cc0054c8ba9fa3245187a4804",
+                    117_408,
+                ),
             ],
         }
     }
 
     pub fn xasr_zh() -> Self {
-        let file = |name: &str, remote: &str, sha256: &str, size: u64| ComponentFile::new(name, format!("{XASR_ZH_BASE}/{remote}"), sha256, size);
+        let file = |name: &str, remote: &str, sha256: &str, size: u64| {
+            ComponentFile::new(name, format!("{XASR_ZH_BASE}/{remote}"), sha256, size)
+        };
         Self {
             component_id: XASR_ZH.into(),
             kind: ComponentKind::LocalAsrModel,
@@ -159,10 +188,30 @@ impl ModelCatalogEntry {
             model_type: Some(LocalModelType::Transducer),
             language: Some("zh".into()),
             files: vec![
-                file("encoder.int8.onnx", "encoder-epoch-99-avg-1.int8.onnx", "fe0198b52626f2a1012ebb6d6a7259c5137c4c964f3a524135e353f4687b5d14", 161_744_450),
-                file("decoder.onnx", "decoder-epoch-99-avg-1.onnx", "a9fe7c320337e6f510809c028a8accf074d45f42aab852e2d29830babc41a3f9", 11_309_084),
-                file("joiner.int8.onnx", "joiner-epoch-99-avg-1.int8.onnx", "aedb7fa697b2ab43f20499826fff7c997eea7d67db77be97769aeeeb726e63b3", 2_581_422),
-                file("tokens.txt", "tokens.txt", "b818a60878b9aae978cbb8ad594acbd403d76d1af2e31ef4197c84e2dbdba27c", 58_806),
+                file(
+                    "encoder.int8.onnx",
+                    "encoder-epoch-99-avg-1.int8.onnx",
+                    "fe0198b52626f2a1012ebb6d6a7259c5137c4c964f3a524135e353f4687b5d14",
+                    161_744_450,
+                ),
+                file(
+                    "decoder.onnx",
+                    "decoder-epoch-99-avg-1.onnx",
+                    "a9fe7c320337e6f510809c028a8accf074d45f42aab852e2d29830babc41a3f9",
+                    11_309_084,
+                ),
+                file(
+                    "joiner.int8.onnx",
+                    "joiner-epoch-99-avg-1.int8.onnx",
+                    "aedb7fa697b2ab43f20499826fff7c997eea7d67db77be97769aeeeb726e63b3",
+                    2_581_422,
+                ),
+                file(
+                    "tokens.txt",
+                    "tokens.txt",
+                    "b818a60878b9aae978cbb8ad594acbd403d76d1af2e31ef4197c84e2dbdba27c",
+                    58_806,
+                ),
             ],
         }
     }
@@ -195,7 +244,9 @@ impl ModelCatalogEntry {
             files: vec![ComponentFile::new(
                 "3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx",
                 // "recongition" is the release tag's actual spelling.
-                format!("{SHERPA_RELEASES}/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"),
+                format!(
+                    "{SHERPA_RELEASES}/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
+                ),
                 "e6af4d4c444f3dab01d991bb9b7d5af98eb979e329f6c8880a19d5553561ed25",
                 28_281_139,
             )],
@@ -246,19 +297,31 @@ impl ModelCatalog {
 
     /// The entries of one kind (e.g. the choices for the local model selector).
     pub fn entries_of(kind: ComponentKind) -> Vec<ModelCatalogEntry> {
-        Self::entries().into_iter().filter(|e| e.kind == kind).collect()
+        Self::entries()
+            .into_iter()
+            .filter(|e| e.kind == kind)
+            .collect()
     }
 
     /// Looks an entry up by its catalog id (case-insensitive, surrounding spaces ignored).
     pub fn find(component_id: &str) -> Option<ModelCatalogEntry> {
         let id = component_id.trim();
-        Self::entries().into_iter().find(|e| e.component_id.eq_ignore_ascii_case(id))
+        Self::entries()
+            .into_iter()
+            .find(|e| e.component_id.eq_ignore_ascii_case(id))
     }
 
     /// The directory the entry's files go into.
     pub fn install_dir(&self, entry: &ModelCatalogEntry) -> Option<PathBuf> {
-        let base = self.model_directory.as_ref().filter(|d| !d.as_os_str().is_empty())?;
-        Some(if entry.install_dir.is_empty() { base.clone() } else { base.join(&entry.install_dir) })
+        let base = self
+            .model_directory
+            .as_ref()
+            .filter(|d| !d.as_os_str().is_empty())?;
+        Some(if entry.install_dir.is_empty() {
+            base.clone()
+        } else {
+            base.join(&entry.install_dir)
+        })
     }
 
     /// Where one file of the entry is (or will be) stored.
@@ -273,7 +336,10 @@ impl ModelCatalog {
         entry
             .files
             .iter()
-            .map(|f| self.file_path(entry, f).filter(|p| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() > 0)))
+            .map(|f| {
+                self.file_path(entry, f)
+                    .filter(|p| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() > 0))
+            })
             .collect()
     }
 
@@ -304,10 +370,26 @@ mod tests {
 
     #[test]
     fn catalog_ids_are_stable_and_every_file_is_pinned() {
-        let ids: Vec<String> = ModelCatalog::entries().into_iter().map(|e| e.component_id).collect();
-        assert_eq!(ids, [PARAKEET_JA, PARAKEET_EN, XASR_ZH, SILERO_VAD, SPEAKER_CAMPPLUS]);
+        let ids: Vec<String> = ModelCatalog::entries()
+            .into_iter()
+            .map(|e| e.component_id)
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                PARAKEET_JA,
+                PARAKEET_EN,
+                XASR_ZH,
+                SILERO_VAD,
+                SPEAKER_CAMPPLUS
+            ]
+        );
         for entry in ModelCatalog::entries() {
-            assert!(entry.install_dir.is_empty() || is_safe_relative_install_path(&entry.install_dir), "{}", entry.install_dir);
+            assert!(
+                entry.install_dir.is_empty() || is_safe_relative_install_path(&entry.install_dir),
+                "{}",
+                entry.install_dir
+            );
             for file in &entry.files {
                 assert!(is_allowed_url(&file.url, false), "{}", file.url);
                 assert!(is_valid_sha256(&file.sha256), "{}", file.name);
@@ -315,9 +397,18 @@ mod tests {
                 assert!(is_safe_relative_install_path(&file.name), "{}", file.name);
             }
         }
-        assert_eq!(ModelCatalogEntry::parakeet_ja().total_bytes(), 655_542_604 + 28_557);
-        assert_eq!(ModelCatalogEntry::parakeet_en().total_bytes(), 653_312_901 + 11_845_274 + 6_355_277 + 93_939 + 117_408);
-        assert_eq!(ModelCatalogEntry::xasr_zh().total_bytes(), 161_744_450 + 11_309_084 + 2_581_422 + 58_806);
+        assert_eq!(
+            ModelCatalogEntry::parakeet_ja().total_bytes(),
+            655_542_604 + 28_557
+        );
+        assert_eq!(
+            ModelCatalogEntry::parakeet_en().total_bytes(),
+            653_312_901 + 11_845_274 + 6_355_277 + 93_939 + 117_408
+        );
+        assert_eq!(
+            ModelCatalogEntry::xasr_zh().total_bytes(),
+            161_744_450 + 11_309_084 + 2_581_422 + 58_806
+        );
     }
 
     #[test]
@@ -329,34 +420,87 @@ mod tests {
                 .collect();
             assert_eq!(models.len(), 1, "{lang}");
             let entry = &models[0];
-            assert_eq!(ModelCatalog::local_model_for(lang).component_id, entry.component_id);
+            assert_eq!(
+                ModelCatalog::local_model_for(lang).component_id,
+                entry.component_id
+            );
             let needed: &[&str] = match entry.model_type.unwrap() {
-                LocalModelType::NemoCtc | LocalModelType::SenseVoice | LocalModelType::FireRedCtc => &["model.int8.onnx", "tokens.txt"],
-                LocalModelType::NemoTransducer => &["encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"],
-                LocalModelType::Transducer => &["encoder.int8.onnx", "decoder.onnx", "joiner.int8.onnx", "tokens.txt"],
+                LocalModelType::NemoCtc
+                | LocalModelType::SenseVoice
+                | LocalModelType::FireRedCtc => &["model.int8.onnx", "tokens.txt"],
+                LocalModelType::NemoTransducer => &[
+                    "encoder.int8.onnx",
+                    "decoder.int8.onnx",
+                    "joiner.int8.onnx",
+                    "tokens.txt",
+                ],
+                LocalModelType::Transducer => &[
+                    "encoder.int8.onnx",
+                    "decoder.onnx",
+                    "joiner.int8.onnx",
+                    "tokens.txt",
+                ],
             };
             for name in needed {
                 assert!(entry.file(name).is_some(), "{lang}: {name}");
             }
         }
-        assert_eq!(ModelCatalog::local_model_for("ja").component_id, PARAKEET_JA);
-        assert_eq!(ModelCatalog::local_model_for("en").component_id, PARAKEET_EN);
+        assert_eq!(
+            ModelCatalog::local_model_for("ja").component_id,
+            PARAKEET_JA
+        );
+        assert_eq!(
+            ModelCatalog::local_model_for("en").component_id,
+            PARAKEET_EN
+        );
         assert_eq!(ModelCatalog::local_model_for("zh-CN").component_id, XASR_ZH);
-        assert_eq!(ModelCatalog::local_model_for("auto").component_id, PARAKEET_JA);
-        assert!(ModelCatalogEntry::parakeet_ja().model_type.unwrap().supports_hotwords());
-        assert!(ModelCatalogEntry::parakeet_en().model_type.unwrap().supports_hotwords());
-        assert!(ModelCatalogEntry::xasr_zh().model_type.unwrap().supports_hotwords());
-        assert!(!LocalModelType::SenseVoice.supports_hotwords() && !LocalModelType::FireRedCtc.supports_hotwords());
+        assert_eq!(
+            ModelCatalog::local_model_for("auto").component_id,
+            PARAKEET_JA
+        );
+        assert!(
+            ModelCatalogEntry::parakeet_ja()
+                .model_type
+                .unwrap()
+                .supports_hotwords()
+        );
+        assert!(
+            ModelCatalogEntry::parakeet_en()
+                .model_type
+                .unwrap()
+                .supports_hotwords()
+        );
+        assert!(
+            ModelCatalogEntry::xasr_zh()
+                .model_type
+                .unwrap()
+                .supports_hotwords()
+        );
+        assert!(
+            !LocalModelType::SenseVoice.supports_hotwords()
+                && !LocalModelType::FireRedCtc.supports_hotwords()
+        );
         assert!(ModelCatalogEntry::silero_vad().language.is_none());
     }
 
     #[test]
     fn find_is_by_id_and_kind_filters() {
-        assert_eq!(ModelCatalog::find(" Parakeet-TDT_CTC-0.6b-ja ").unwrap().kind, ComponentKind::LocalAsrModel);
-        assert_eq!(ModelCatalog::find("silero-vad").unwrap().files[0].name, "silero_vad.onnx");
+        assert_eq!(
+            ModelCatalog::find(" Parakeet-TDT_CTC-0.6b-ja ")
+                .unwrap()
+                .kind,
+            ComponentKind::LocalAsrModel
+        );
+        assert_eq!(
+            ModelCatalog::find("silero-vad").unwrap().files[0].name,
+            "silero_vad.onnx"
+        );
         assert!(ModelCatalog::find("whisper-small").is_none());
         assert!(ModelCatalog::find("").is_none());
-        let local: Vec<String> = ModelCatalog::entries_of(ComponentKind::LocalAsrModel).into_iter().map(|e| e.component_id).collect();
+        let local: Vec<String> = ModelCatalog::entries_of(ComponentKind::LocalAsrModel)
+            .into_iter()
+            .map(|e| e.component_id)
+            .collect();
         assert_eq!(local, [PARAKEET_JA, PARAKEET_EN, XASR_ZH]);
     }
 
@@ -369,9 +513,15 @@ mod tests {
         assert_eq!(model_directory(base, Some("D:/m")), Path::new("D:/m"));
         let catalog = ModelCatalog::new(Some(dir.clone()));
         let parakeet = ModelCatalogEntry::parakeet_ja();
-        assert_eq!(catalog.file_path(&parakeet, &parakeet.files[1]).unwrap(), dir.join("parakeet-tdt_ctc-0.6b-ja-int8").join("tokens.txt"));
+        assert_eq!(
+            catalog.file_path(&parakeet, &parakeet.files[1]).unwrap(),
+            dir.join("parakeet-tdt_ctc-0.6b-ja-int8").join("tokens.txt")
+        );
         let vad = ModelCatalogEntry::silero_vad();
-        assert_eq!(catalog.file_path(&vad, &vad.files[0]).unwrap(), dir.join("silero_vad.onnx"));
+        assert_eq!(
+            catalog.file_path(&vad, &vad.files[0]).unwrap(),
+            dir.join("silero_vad.onnx")
+        );
         let spk = ModelCatalogEntry::speaker_campplus();
         assert_eq!(catalog.install_dir(&spk).unwrap(), dir.join("speaker"));
         assert!(ModelCatalog::new(None).install_dir(&vad).is_none());
@@ -390,8 +540,14 @@ mod tests {
         assert!(!catalog.is_installed(&entry));
         std::fs::write(folder.join("tokens.txt"), b"<blk> 0").unwrap();
         let files = catalog.installed_files(&entry).unwrap();
-        assert_eq!(files, [folder.join("model.int8.onnx"), folder.join("tokens.txt")]);
-        assert_eq!(catalog.installed_file(&entry, "tokens.txt").unwrap(), folder.join("tokens.txt"));
+        assert_eq!(
+            files,
+            [folder.join("model.int8.onnx"), folder.join("tokens.txt")]
+        );
+        assert_eq!(
+            catalog.installed_file(&entry, "tokens.txt").unwrap(),
+            folder.join("tokens.txt")
+        );
         assert!(catalog.installed_file(&entry, "nope.txt").is_none());
     }
 }
