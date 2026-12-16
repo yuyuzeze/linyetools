@@ -254,10 +254,6 @@
       <label class="check"><input type="checkbox" bind:checked={draft.LoadRecentOnStartup} /> {t("General.LoadRecentOnStartup")}</label>
       <label class="check"><input type="checkbox" bind:checked={draft.MinimizeToTray} /> {t("General.MinimizeToTray")}</label>
       <label class="check"><input type="checkbox" bind:checked={draft.CloseToTray} /> {t("General.CloseToTray")}</label>
-      <label class="field narrow">
-        <span>{t("General.LogRetentionDays")}</span>
-        <input type="number" min="1" max="365" bind:value={draft.LogRetentionDays} />
-      </label>
       <div class="row">
         {#if status}<span class="small {status.kind === 'bad' ? 'bad' : 'muted'}">{status.text}</span>{/if}
         <span class="spacer"></span>
@@ -430,9 +426,6 @@
     display: grid;
     gap: 14px;
     max-width: 760px;
-  }
-  .narrow {
-    max-width: 200px;
   }
   .subtitle {
     display: grid;

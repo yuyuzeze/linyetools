@@ -30,14 +30,12 @@ export interface Settings {
   EnableSpeechRecognition: boolean;
   SummaryOutputLanguage: string | null;
   TranslationEnabled: boolean;
-  TranslationTargetLanguage: string;
   SubtitleFontSize: number;
   SubtitleOpacity: number;
   ClickThrough: boolean;
   AutoScroll: boolean;
   UiLanguage: string;
   LoadRecentOnStartup: boolean;
-  LogRetentionDays: number;
   DefaultShowOverlay: boolean;
   SubtitleFontFamily: string;
   SubtitleMaxLines: number;

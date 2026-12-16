@@ -1,6 +1,10 @@
 //! Per-user speech dictionaries (`dictionaries.json`): named prompt + hotword profiles per
-//! recognition language, two read-only built-ins seeded from appsettings, and one active profile per
-//! language. File shape matches the .NET `SpeechDictionaryStore` (camelCase, schemaVersion 1).
+//! recognition language, and one active profile per language. File shape matches the .NET
+//! `SpeechDictionaryStore` (camelCase, schemaVersion 1).
+//!
+//! New installs pass an empty seed map, so the file starts with no profiles. A non-empty seed still
+//! creates that language's read-only built-in (tests, and any caller that still supplies one).
+//! Opening with empty seeds does not add, rewrite or delete profiles that are already on disk.
 
 use crate::user::write_atomic;
 use kiku_core::hotwords::{self, Replacement};
@@ -41,7 +45,8 @@ fn built_in_name(lang: &str) -> &'static str {
     }
 }
 
-/// Seed for a built-in profile (from appsettings `Speech:Contexts`).
+/// Optional content for a built-in profile. The app no longer ships seeds; an empty value does not
+/// create or overwrite a profile.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SpeechContext {
     pub initial_prompt: Option<String>,
@@ -216,10 +221,15 @@ impl DictionaryStore {
         self.persist(&s).map_err(|e| e.to_string())
     }
 
-    /// Re-seeds every built-in from appsettings (user profiles are untouched).
+    /// Re-seeds built-ins that have seed content. User profiles are untouched. With no seeds this
+    /// is a no-op, so an existing built-in (and every user profile) stays as stored.
     pub fn restore_built_in_defaults(&self) -> std::io::Result<()> {
         let mut s = self.state.lock().unwrap();
+        let mut changed = false;
         for lang in SUPPORTED_LANGUAGES {
+            if !self.seeds.get(lang).is_some_and(seed_has_content) {
+                continue;
+            }
             let mut seeded = self.build_built_in(lang, now_utc());
             match s.profiles.iter().position(|p| Some(p.id) == built_in_id(lang)) {
                 Some(i) => {
@@ -228,8 +238,9 @@ impl DictionaryStore {
                 }
                 None => s.profiles.push(seeded),
             }
+            changed = true;
         }
-        self.persist(&s)
+        if changed { self.persist(&s) } else { Ok(()) }
     }
 
     fn resolve_active(&self, s: &State, language: &str) -> DictionaryProfile {
@@ -246,12 +257,13 @@ impl DictionaryStore {
         let mut changed = false;
         for lang in SUPPORTED_LANGUAGES {
             let id = built_in_id(lang).expect("supported");
-            if !s.profiles.iter().any(|p| p.id == id) {
+            // Empty seeds must not invent a built-in, and must not delete profiles already stored.
+            if self.seeds.get(lang).is_some_and(seed_has_content) && !s.profiles.iter().any(|p| p.id == id) {
                 s.profiles.push(self.build_built_in(lang, now_utc()));
                 changed = true;
             }
             let valid = s.active.get(lang).is_some_and(|a| s.profiles.iter().any(|p| p.id == *a));
-            if !valid {
+            if !valid && s.profiles.iter().any(|p| p.id == id) {
                 s.active.insert(lang.to_string(), id);
                 changed = true;
             }
@@ -309,6 +321,10 @@ fn load_or_recover(path: &Path) -> (BTreeMap<String, Uuid>, Vec<DictionaryProfil
     }
 }
 
+fn seed_has_content(seed: &SpeechContext) -> bool {
+    seed.initial_prompt.as_deref().is_some_and(|p| !p.trim().is_empty()) || seed.hotwords.iter().any(|h| !h.trim().is_empty())
+}
+
 fn null_as_default<'de, D: Deserializer<'de>, T: Default + Deserialize<'de>>(d: D) -> Result<T, D::Error> {
     Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
 }
@@ -362,11 +378,46 @@ mod tests {
         let active = store.active_profile("ja");
         assert_eq!(active.name, "営業");
         assert_eq!(active.hotwords, vec!["見積"]);
-        // Built-ins were added (all missing in the file) and the bad row dropped.
-        assert_eq!(store.profiles(None).len(), 4);
-        assert_eq!(store.active_id("en"), BUILT_IN_EN);
-        assert_eq!(store.get(BUILT_IN_EN).unwrap().name, "默认英语技术词典");
+        // Only the seeded language grows a built-in. The bad row is dropped. en/zh are not invented.
+        assert_eq!(store.profiles(None).len(), 2);
+        assert!(store.get(BUILT_IN_EN).is_none());
         assert_eq!(store.get(BUILT_IN_JA).unwrap().hotwords, vec!["施策"]);
+    }
+
+    #[test]
+    fn empty_seeds_start_empty_and_keep_an_existing_dictionary() {
+        let fresh = tempfile::tempdir().unwrap();
+        let store = DictionaryStore::open(fresh.path(), BTreeMap::new()).unwrap();
+        assert!(store.profiles(None).is_empty(), "a new dictionary has no built-in seed");
+        assert!(!store.path().exists(), "nothing to write when there is no seed and no file");
+        let spoken = store.active_profile("ja");
+        assert!(spoken.initial_prompt.is_none() && spoken.hotwords.is_empty());
+        assert!(!store.path().exists(), "reading the active profile must not create a built-in");
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("dictionaries.json");
+        let original = r#"{
+  "schemaVersion": 1,
+  "activeByLanguage": { "ja": "5f0c6b1e-1111-4222-8333-444455556666" },
+  "profiles": [
+    { "id": "5f0c6b1e-1111-4222-8333-444455556666", "name": "営業", "languageCode": "ja",
+      "initialPrompt": "ユーザー", "hotwords": ["見積"], "isBuiltIn": false,
+      "createdAt": "2026-01-02T03:04:05+00:00", "updatedAt": "2026-01-02T03:04:05+00:00" },
+    { "id": "a1b2c3d4-0000-4000-8000-00000000000a", "name": "默认日语技术词典", "languageCode": "ja",
+      "initialPrompt": "DMOの施策活用推進", "hotwords": ["施策", "DMO"], "isBuiltIn": true,
+      "createdAt": "2026-01-02T03:04:05+00:00", "updatedAt": "2026-01-02T03:04:05+00:00" }
+  ]
+}"#;
+        std::fs::write(&path, original).unwrap();
+        let kept = DictionaryStore::open(dir.path(), BTreeMap::new()).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original, "empty seeds must not rewrite the file");
+        assert_eq!(kept.profiles(None).len(), 2);
+        assert_eq!(kept.active_profile("ja").name, "営業");
+        let builtin = kept.get(BUILT_IN_JA).unwrap();
+        assert_eq!(builtin.hotwords, vec!["施策".to_string(), "DMO".to_string()]);
+        assert_eq!(builtin.initial_prompt.as_deref(), Some("DMOの施策活用推進"));
+        kept.restore_built_in_defaults().unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original, "restore with no seeds must not wipe stored profiles");
     }
 
     #[test]

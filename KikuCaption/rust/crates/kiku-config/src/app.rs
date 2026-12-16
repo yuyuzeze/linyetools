@@ -1,8 +1,11 @@
 //! `appsettings.json` next to the executable: PascalCase keys, every field optional, validated at
 //! startup like the .NET `KikuCaptionOptionsValidator`.
+//!
+//! Unknown keys are ignored (`AppConfig` has no `deny_unknown_fields`), so an older file that still
+//! has `Speech.Language`, `Speech.Contexts`, `Recording`, `Subtitle`, `RemoteResources`, `Updates`
+//! or the retired translation knobs still loads. Only the fields below are read.
 
 use serde::Deserialize;
-use std::collections::BTreeMap;
 use std::path::Path;
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -10,8 +13,6 @@ use std::path::Path;
 pub struct AppConfig {
     pub speech: SpeechSettings,
     pub translation: TranslationSettings,
-    pub recording: RecordingSettings,
-    pub subtitle: SubtitleSettings,
     pub storage: StorageSettings,
     pub model_download: ModelDownloadSettings,
 }
@@ -19,19 +20,8 @@ pub struct AppConfig {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
 pub struct SpeechSettings {
-    pub language: String,
     /// How often local mode re-decodes the VAD segment that is still open.
     pub partial_interval_ms: i32,
-    /// Kept so older appsettings.json files still load. The VAD pipeline does not read it.
-    pub silence_final_ms: i32,
-    /// Kept so older appsettings.json files still load. The VAD pipeline does not read it.
-    pub stable_repeat_count: i32,
-    /// Kept so older appsettings.json files still load. The VAD pipeline does not read it.
-    pub max_sentence_seconds: f64,
-    /// Kept so older appsettings.json files still load. The VAD pipeline does not read it.
-    pub max_wait_seconds: f64,
-    /// Per-language decoding context ("ja"/"zh"), seeding the built-in dictionaries.
-    pub contexts: BTreeMap<String, SpeechContextSettings>,
     /// Empty = `<app>/models/sherpa`; a relative path is resolved against the app directory.
     pub model_directory: Option<String>,
     /// Silero VAD speech probability threshold (0–1).
@@ -50,13 +40,7 @@ pub struct SpeechSettings {
 impl Default for SpeechSettings {
     fn default() -> Self {
         Self {
-            language: "ja".into(),
             partial_interval_ms: 1000,
-            silence_final_ms: 700,
-            stable_repeat_count: 2,
-            max_sentence_seconds: 12.0,
-            max_wait_seconds: 20.0,
-            contexts: BTreeMap::new(),
             model_directory: None,
             vad_threshold: 0.5,
             vad_min_silence_ms: 500,
@@ -94,13 +78,10 @@ impl SpeechSettings {
     }
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(rename_all = "PascalCase", default)]
-pub struct SpeechContextSettings {
-    pub initial_prompt: String,
-    pub hotwords: Vec<String>,
-}
-
+/// What the app still reads from `Translation`. `endpoint` / `model` / `api_version` are only the
+/// one-time legacy migration defaults (`LegacyDefaults` in `kiku-app`); the shipped file omits
+/// them (empty). Authentication, proxy, timeout, retries and the target language live on the
+/// provider profile and the UI language, not here.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
 pub struct TranslationSettings {
@@ -108,17 +89,8 @@ pub struct TranslationSettings {
     pub endpoint: String,
     pub model: String,
     pub api_version: String,
-    /// Bearer | ApiKeyHeader | None.
-    pub authentication_mode: String,
-    pub header_name: String,
-    pub proxy: String,
-    pub timeout_seconds: i32,
-    pub max_retries: i32,
-    pub max_queue_length: i32,
     pub max_concurrency: i32,
-    pub max_input_characters: i32,
     pub source_language: String,
-    pub target_language: String,
 }
 
 impl Default for TranslationSettings {
@@ -128,56 +100,11 @@ impl Default for TranslationSettings {
             endpoint: String::new(),
             model: String::new(),
             api_version: String::new(),
-            authentication_mode: "Bearer".into(),
-            header_name: "Authorization".into(),
-            proxy: String::new(),
-            timeout_seconds: 30,
-            max_retries: 3,
-            max_queue_length: 100,
             // Independent captions do not share context, so the default queue runs two at once.
+            // The shipped appsettings.json sets 1; an absent file uses this.
             max_concurrency: 2,
-            max_input_characters: 4000,
             source_language: "ja".into(),
-            target_language: "zh".into(),
         }
-    }
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "PascalCase", default)]
-pub struct RecordingSettings {
-    pub frame_rate: i32,
-    pub preferred_encoder: String,
-    pub fallback_encoder: String,
-    pub audio_sample_rate: i32,
-    #[serde(rename = "FFmpegPath")]
-    pub ffmpeg_path: Option<String>,
-}
-
-impl Default for RecordingSettings {
-    fn default() -> Self {
-        Self {
-            frame_rate: 15,
-            preferred_encoder: "h264_qsv".into(),
-            fallback_encoder: "libx264".into(),
-            audio_sample_rate: 48000,
-            ffmpeg_path: None,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "PascalCase", default)]
-pub struct SubtitleSettings {
-    pub font_size: f64,
-    pub opacity: f64,
-    pub max_lines: i32,
-    pub click_through: bool,
-}
-
-impl Default for SubtitleSettings {
-    fn default() -> Self {
-        Self { font_size: 26.0, opacity: 0.85, max_lines: 4, click_through: false }
     }
 }
 
@@ -236,21 +163,6 @@ impl AppConfig {
 
     pub fn validate(&self) -> Result<(), ConfigError> {
         let mut e = self.speech.problems();
-        if !(1..=60).contains(&self.recording.frame_rate) {
-            e.push("Recording.FrameRate must be between 1 and 60.");
-        }
-        if self.recording.audio_sample_rate <= 0 {
-            e.push("Recording.AudioSampleRate must be positive.");
-        }
-        if self.subtitle.font_size <= 0.0 {
-            e.push("Subtitle.FontSize must be positive.");
-        }
-        if !(0.0..=1.0).contains(&self.subtitle.opacity) {
-            e.push("Subtitle.Opacity must be between 0 and 1.");
-        }
-        if self.subtitle.max_lines < 1 {
-            e.push("Subtitle.MaxLines must be at least 1.");
-        }
         if self.storage.minimum_free_space_gb < 0.0 {
             e.push("Storage.MinimumFreeSpaceGb cannot be negative.");
         }
@@ -259,18 +171,6 @@ impl AppConfig {
         }
         if self.storage.output_directory.trim().is_empty() {
             e.push("Storage.OutputDirectory is required.");
-        }
-        if self.translation.timeout_seconds <= 0 {
-            e.push("Translation.TimeoutSeconds must be positive.");
-        }
-        if self.translation.max_retries < 0 {
-            e.push("Translation.MaxRetries cannot be negative.");
-        }
-        if self.translation.max_queue_length < 1 {
-            e.push("Translation.MaxQueueLength must be at least 1.");
-        }
-        if self.translation.enabled && self.translation.endpoint.trim().is_empty() {
-            e.push("Translation.Endpoint is required when translation is enabled.");
         }
         if e.is_empty() { Ok(()) } else { Err(ConfigError::Invalid(e.join("\n"))) }
     }
@@ -281,15 +181,37 @@ mod tests {
     use super::*;
 
     #[test]
-    fn shipped_appsettings_parses() {
+    fn shipped_appsettings_parses_and_validates() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("appsettings.json");
+        let text = std::fs::read_to_string(&path).unwrap();
+        for gone in [
+            "SilenceFinalMs",
+            "StableRepeatCount",
+            "MaxSentenceSeconds",
+            "MaxWaitSeconds",
+            "Contexts",
+            "AuthenticationMode",
+            "MaxQueueLength",
+            "MaxInputCharacters",
+            "TargetLanguage",
+            "Recording",
+            "Subtitle",
+            "RemoteResources",
+            "Updates",
+        ] {
+            assert!(!text.contains(gone), "{gone} is still in the shipped file");
+        }
         let cfg = AppConfig::load(&path).unwrap();
+        assert_eq!(cfg.speech.partial_interval_ms, 1000);
         assert_eq!(cfg.speech.vad_threshold, 0.5);
         assert_eq!((cfg.speech.vad_min_silence_ms, cfg.speech.vad_min_speech_ms), (500, 250));
         assert_eq!(cfg.speech.vad_max_speech_seconds, 15.0);
         assert_eq!((cfg.speech.speaker_threshold, cfg.speech.max_speakers, cfg.speech.num_threads), (0.6, 8, 4));
         assert!(cfg.speech.model_directory.as_deref().unwrap_or("").is_empty());
-        assert!(cfg.speech.contexts["ja"].hotwords.contains(&"施策".to_string()));
+        assert!(!cfg.translation.enabled);
+        assert!(cfg.translation.endpoint.is_empty() && cfg.translation.model.is_empty() && cfg.translation.api_version.is_empty());
+        assert_eq!((cfg.translation.max_concurrency, cfg.translation.source_language.as_str()), (1, "ja"));
+        assert_eq!(cfg.storage.log_retention_days, 14);
         assert!(cfg.model_download.enabled);
     }
 
@@ -306,14 +228,68 @@ mod tests {
     }
 
     #[test]
+    fn old_appsettings_with_removed_keys_still_loads() {
+        let cfg: AppConfig = serde_json::from_str(
+            r#"{
+                "Speech": {
+                    "Language": "zh",
+                    "PartialIntervalMs": 800,
+                    "SilenceFinalMs": 1,
+                    "StableRepeatCount": 9,
+                    "MaxSentenceSeconds": 99,
+                    "MaxWaitSeconds": 99,
+                    "ModelDirectory": "models\\sherpa",
+                    "VadThreshold": 0.4,
+                    "Contexts": {"ja": {"InitialPrompt": "DMOの施策", "Hotwords": ["施策"]}}
+                },
+                "Translation": {
+                    "Enabled": true,
+                    "Endpoint": "https://old.example/v1/chat/completions",
+                    "Model": "gpt-x",
+                    "ApiVersion": "2024-01-01",
+                    "AuthenticationMode": "Bearer",
+                    "HeaderName": "Authorization",
+                    "Proxy": "http://proxy",
+                    "TimeoutSeconds": 0,
+                    "MaxRetries": -1,
+                    "MaxQueueLength": 0,
+                    "MaxConcurrency": 3,
+                    "MaxInputCharacters": 10,
+                    "SourceLanguage": "en",
+                    "TargetLanguage": "ja"
+                },
+                "Recording": {"FrameRate": 0, "PreferredEncoder": "x", "FallbackEncoder": "libx264", "AudioSampleRate": -1, "FFmpegPath": "ffmpeg.exe"},
+                "Subtitle": {"FontSize": 0, "Opacity": 2, "MaxLines": 0, "ClickThrough": true},
+                "Storage": {"OutputDirectory": "Meetings", "MinimumFreeSpaceGb": 2, "LogRetentionDays": 30},
+                "RemoteResources": {"Enabled": true, "ManifestUrl": "http://x", "AllowInsecureHttp": true},
+                "Updates": {"Enabled": true, "Channel": "beta", "CheckOnStartup": true},
+                "ModelDownload": {"Enabled": false, "BaseUrl": "https://example.invalid/"}
+            }"#,
+        )
+        .unwrap();
+        cfg.validate().unwrap();
+        assert_eq!(cfg.speech.partial_interval_ms, 800);
+        assert_eq!(cfg.speech.model_directory.as_deref(), Some(r"models\sherpa"));
+        assert_eq!(cfg.speech.vad_threshold, 0.4);
+        assert!(cfg.translation.enabled);
+        assert_eq!(cfg.translation.endpoint, "https://old.example/v1/chat/completions");
+        assert_eq!(cfg.translation.model, "gpt-x");
+        assert_eq!(cfg.translation.api_version, "2024-01-01");
+        assert_eq!((cfg.translation.max_concurrency, cfg.translation.source_language.as_str()), (3, "en"));
+        assert!(!cfg.model_download.enabled);
+        assert_eq!(cfg.storage.log_retention_days, 30);
+    }
+
+    #[test]
     fn invalid_values_are_reported() {
         let cfg: AppConfig = serde_json::from_str(
-            r#"{"Subtitle":{"Opacity":2},"Recording":{"FrameRate":0},"Speech":{"VadThreshold":1.5,"SpeakerThreshold":0,"MaxSpeakers":0,"NumThreads":0}}"#,
+            r#"{"Subtitle":{"Opacity":2},"Recording":{"FrameRate":0},"Speech":{"VadThreshold":1.5,"SpeakerThreshold":0,"MaxSpeakers":0,"NumThreads":0},"Storage":{"LogRetentionDays":0,"OutputDirectory":"","MinimumFreeSpaceGb":-1}}"#,
         )
         .unwrap();
         let err = cfg.validate().unwrap_err().to_string();
-        for field in ["Opacity", "FrameRate", "VadThreshold", "SpeakerThreshold", "MaxSpeakers", "NumThreads"] {
+        for field in ["VadThreshold", "SpeakerThreshold", "MaxSpeakers", "NumThreads", "LogRetentionDays", "OutputDirectory", "MinimumFreeSpaceGb"] {
             assert!(err.contains(field), "{field}: {err}");
         }
+        assert!(!err.contains("Opacity") && !err.contains("FrameRate"), "{err}");
     }
 }

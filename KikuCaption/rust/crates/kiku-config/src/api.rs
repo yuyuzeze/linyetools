@@ -7,8 +7,8 @@
 //! like the endpoints and keys before them (an address can embed a credential).
 //!
 //! Older settings (`Translation*` and `AsrApi*` fields plus `translation.*` / `asr.*` secrets) are
-//! turned into providers once by [`plan_migration`] / [`migrate_legacy`]; the old fields and
-//! secret files are left untouched so nothing is lost and an older build still runs.
+//! turned into providers once by [`plan_migration`] / [`migrate_legacy`]. The secret files stay so
+//! an older build can still read them. The legacy fields are not written back into `settings.json`.
 
 use serde::{Deserialize, Serialize};
 
@@ -965,7 +965,7 @@ pub fn apply_plan(settings: &mut crate::UserSettings, plan: &MigrationPlan) {
 
 /// Migrates once (`ApiSettingsVersion` 0 → 1): writes the provider secrets, backs up
 /// `settings.json` as `settings.json.pre-api-providers.bak` (first time only) and saves the new
-/// settings. The legacy fields and secret files stay as they were.
+/// settings. Legacy secret files stay. Legacy `Translation*` / `AsrApi*` fields are not written back.
 pub fn migrate_legacy(
     store: &crate::UserSettingsStore,
     settings: &mut crate::UserSettings,
@@ -1216,7 +1216,8 @@ mod tests {
         assert_eq!(loaded.api_providers[0].timeout_seconds, 600);
         assert_eq!(loaded.primary_provider_id, "p1");
         assert_eq!(loaded.api_features.asr.max_concurrency, 8);
-        assert_eq!(loaded.translation_model, "gpt-x", "legacy fields are kept");
+        assert_eq!(s.translation_model, "gpt-x", "legacy fields still load");
+        assert!(loaded.translation_model.is_empty() && !text.contains("TranslationModel"), "legacy fields are not written back: {text}");
     }
 
     #[test]
@@ -1367,11 +1368,16 @@ mod tests {
         assert_eq!(s.api_features.asr.model, "qwen-omni");
         assert_eq!(s.api_features.translation.model, "qwen-plus");
         assert_eq!(s.api_features.asr.max_concurrency, 3);
-        // Legacy secrets and fields stay for older builds.
+        // Legacy secret files stay. The settings file no longer contains the legacy keys.
         assert_eq!(secrets.read_api_key().unwrap(), "same-key");
+        let saved = std::fs::read_to_string(store.path()).unwrap();
+        assert!(!saved.contains("AsrApiModel") && !saved.contains("TranslationModel"), "{saved}");
         let reloaded = store.load().settings;
-        assert_eq!(reloaded, s);
-        assert_eq!(reloaded.asr_api_model, "qwen-omni");
+        assert_eq!(reloaded.api_providers, s.api_providers);
+        assert_eq!(reloaded.api_features, s.api_features);
+        assert_eq!(reloaded.api_settings_version, s.api_settings_version);
+        assert!(reloaded.asr_api_model.is_empty(), "legacy fields are not written back");
+        assert_eq!(s.asr_api_model, "qwen-omni");
 
         // Second run: nothing happens, the backup is not overwritten.
         std::fs::write(&backup, "first").unwrap();
