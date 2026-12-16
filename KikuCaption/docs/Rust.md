@@ -46,7 +46,7 @@ KikuCaption 由 Rust（Tauri 2）后端与 Svelte 5 前端组成，源码位于 
 | 会议输出与数据库 | 默认 `<程序目录>\Meetings\`，数据库 `kikucaption.db` |
 | 模型 | `<程序目录>\models\sherpa\`（日语 `parakeet-tdt_ctc-0.6b-ja-int8\`、英语 `parakeet-tdt-0.6b-v3-int8\`、中文 `x-asr-zh-en-punct-int8\`、`silero_vad.onnx`、说话人模型） |
 | sherpa-onnx 运行库 | `<程序目录>\tools\sherpa-onnx\` |
-| 日志 | `<程序目录>\logs\app-YYYYMMDD.log`（按 `LogRetentionDays` 清理） |
+| 日志 | `<程序目录>\logs\app-YYYYMMDD.log`（按 `appsettings.json` 的 `Storage.LogRetentionDays` 清理，不是用户设置） |
 
 另外产生：WebView2 用户数据目录 `%LOCALAPPDATA%\com.linye.kikucaption\`（界面缓存，可删除）。
 
@@ -219,9 +219,9 @@ cd rust/ui && npm run check      # svelte-check（TypeScript + Svelte）
 ## 9. 已知限制与待办
 
 - **本地模式每次只识别一种语言**（日语、英语或中文，需事先选择），不做自动语种识别；其他语言或多语混说请用 LLM API 模式。中文模型 X-ASR 能识别句中夹杂的英语。
-- **Parakeet CTC 导出在约 25 秒以上的缓冲区上会变差**。实时与文件转写都按 Silero VAD 切段（`VadMaxSpeechSeconds` 默认 15 秒），不会把整段会议一次送进模型。本地模式预检因此也要求 VAD 模型。`Speech.PartialIntervalMs`（默认 1000）是未结束语音段的重识别间隔；`SilenceFinalMs`、`StableRepeatCount`、`MaxSentenceSeconds`、`MaxWaitSeconds` 仍能从旧的 `appsettings.json` 读入，但不再影响管线。
+- **Parakeet CTC 导出在约 25 秒以上的缓冲区上会变差**。实时与文件转写都按 Silero VAD 切段（`VadMaxSpeechSeconds` 默认 15 秒），不会把整段会议一次送进模型。本地模式预检因此也要求 VAD 模型。`Speech.PartialIntervalMs`（默认 1000）是未结束语音段的重识别间隔。旧文件里的 `Language`、`SilenceFinalMs`、`StableRepeatCount`、`MaxSentenceSeconds`、`MaxWaitSeconds`、`Contexts` 会被忽略，不再进入配置结构。
 - **WAV 识别没有文件选择对话框**：音频页可输入路径、把文件拖进窗口或使用刚录的 WAV（未引入 dialog 插件以控制体积）。
-- **窗口位置不保存**：只保存时间线宽度。
+- **窗口位置和时间线宽度都不保存**。`TimelineWidth` 已从 `settings.json` 删除；旧文件里的这个键会被忽略。
 
 ## 10. 命令行 kiku-cli
 
@@ -333,12 +333,12 @@ Base URL 本身以 `/chat/completions` 结尾（旧版迁移来的完整地址�
 
 **迁移**（`kiku_config::api::migrate_legacy`，启动时执行一次，`ApiSettingsVersion` 0 → 1）：
 
-1. 读取旧的翻译设置（`translation.endpoint` / `translation.key`，没有保存过地址时用 `appsettings.json` 的 `Translation.Endpoint`、`Model`、`ApiVersion`）和 ASR 设置（`asr.endpoint` / `asr.key` 与 `AsrApi*` 字段）。
+1. 读取旧的翻译设置（`translation.endpoint` / `translation.key`，没有保存过地址时用 `appsettings.json` 里仍可能存在的 `Translation.Endpoint`、`Model`、`ApiVersion`；随包样例不再写这三项）和 ASR 设置（`asr.endpoint` / `asr.key` 与 `AsrApi*` 字段）。
 2. 两者地址（忽略末尾 `/` 和大小写）、密钥、认证方式与请求头、代理、api-version 都相同 → 合成一个服务商，超时和重试取两者较大值；否则各建一个。地址按域名识别预设（百炼并识别地域）；
    地址不以 `/chat/completions` 结尾时设 `ExactChatUrl`。
 3. 翻译和会议要点用翻译的服务商与模型（会议要点以前就用翻译的 API），语音识别用 ASR 的服务商、模型、并发，协议固定 `chat-audio`（与旧版行为相同）；主服务商是翻译的（没有时是 ASR 的）。
 4. 写 `provider-<id>.url/.key`，第一次迁移时把 `settings.json` 复制为 `settings.json.pre-api-providers.bak`（已存在则不覆盖），再保存新设置。
-   **旧字段和旧密钥文件不删除**，旧版本仍能读取；解不开的旧密钥文件保留原样，对应服务商没有密钥，日志记下文件名。迁移失败时不改动任何设置，下次启动再试。
+   保存时不再写回 `Translation*`（除仍在用的 `TranslationEnabled`）和 `AsrApi*`，所以迁移后的 `settings.json` 里这些键消失。备份文件仍是迁移前的原文。旧密钥文件不删除，旧版本可以从备份和密钥文件读取；解不开的旧密钥文件保留原样，对应服务商没有密钥，日志记下文件名。迁移失败时不改动任何设置，下次启动再试。
 5. `kiku-cli --use-app-settings` 遇到未迁移的设置只在内存中迁移。
 
 **测试按钮**：服务商「测试」= 带密钥 `GET {base}/models`（404/405 视为可达）；功能「测试」先保存当前选择，然后：语音识别发 1 秒 440 Hz 测试音、

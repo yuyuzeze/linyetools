@@ -28,9 +28,9 @@
 
 ## 定位顺序（运行时）
 
-`Recording:FFmpegPath`（appsettings 配置） → 从应用运行目录**向上查找** `tools/ffmpeg/ffmpeg.exe` → PATH。
+`settings.json` 的 `FFmpegPath`（设置页里的路径） → 从应用运行目录**向上查找** `tools/ffmpeg/ffmpeg.exe` → PATH。
 `ffprobe.exe` 优先取 `ffmpeg.exe` 同目录。开发时（在仓库内运行）向上查找会命中仓库的 `tools/ffmpeg`；
-**部署时**请将 `tools/ffmpeg` 随应用一同发布，或用 `Recording:FFmpegPath` 指定绝对路径。
+**部署时**请将 `tools/ffmpeg` 随应用一同发布，或在设置里填写 `FFmpegPath` 的绝对路径。`appsettings.json` 不再有 `Recording` 段。
 
 ## 编码器能力探测
 

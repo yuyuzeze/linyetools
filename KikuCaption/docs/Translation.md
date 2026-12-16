@@ -19,27 +19,18 @@
 ```json
 "Translation": {
   "Enabled": false,
-  "Endpoint": "",
-  "Model": "",
-  "ApiVersion": "",
-  "AuthenticationMode": "Bearer",
-  "HeaderName": "Authorization",
-  "Proxy": "",
-  "TimeoutSeconds": 30,
-  "MaxRetries": 3,
-  "MaxQueueLength": 100,
   "MaxConcurrency": 1,
-  "MaxInputCharacters": 4000,
-  "SourceLanguage": "ja",
-  "TargetLanguage": "zh"
+  "SourceLanguage": "ja"
 }
 ```
 
-- `Endpoint`：**完整请求地址**。`ApiVersion` 非空时追加 `?api-version=<v>`（兼容 Azure 风格），为空则原样 POST。
+随包样例只留这三项。`Endpoint`、`Model`、`ApiVersion` 仍能从旧的 `appsettings.json` 读入，并且只在第一次把旧设置迁到服务商时，作为「用户没存过地址」的默认值；样例里不再写它们。认证方式、Header、代理、超时、重试在服务商档案里。`TargetLanguage` 不再是配置项，目标语言是当前界面语言。
+
+- `Endpoint`（服务商地址，或旧文件里的迁移默认值）：**完整请求地址**。`ApiVersion` 非空时追加 `?api-version=<v>`（兼容 Azure 风格），为空则原样 POST。
 - `Endpoint` 必须为 **HTTPS**，否则拒绝（`InvalidConfig`）。
 - `Model`：模型或 deployment 名，写入请求体 `model` 字段。
-- `MaxConcurrency`：同时进行的翻译请求数，程序内默认 2（重叠下一条字幕的网络往返），有效范围 1–8。
-- 来源语言是这一句字幕的语言（本地模式为日语；API 模式为检测到的语言）。目标语言是当前界面语言。两者相同时不翻译。界面语言改变后，之后的新字幕使用新的目标语言。命令行 `kiku-cli translate` 仍使用显式的 `--from` / `--to`。
+- `MaxConcurrency`：同时进行的翻译请求数。样例为 1；缺文件时程序内默认 2（重叠下一条字幕的网络往返），使用时至少为 1。
+- 来源语言是这一句字幕的语言（本地模式为日语；API 模式为检测到的语言）。`SourceLanguage` 是管理端默认来源。目标语言是当前界面语言。两者相同时不翻译。界面语言改变后，之后的新字幕使用新的目标语言。命令行 `kiku-cli translate` 仍使用显式的 `--from` / `--to`。
 
 ## 认证模式
 
@@ -69,7 +60,7 @@ Content-Type: application/json
 
 - system 与原文**分离在不同 message**；原文**绝不拼进 system prompt**。
 - 对输出做去空白、非空、长度、大小（≤ 512 KB）与 JSON 结构校验；空/非 JSON/错误 HTML/超大响应一律视为失败。
-- 输入超过 `MaxInputCharacters` 直接拒绝（`InputTooLong`），不发送。
+- 输入超过 4000 字（代码常量，不再读 `MaxInputCharacters`）直接拒绝（`InputTooLong`），不发送。
 - Prompt 带版本号。`prompt_version_for(source, target)` 决定写入任务的版本：只有日语→中文用版本 1（固定的日中会议 Prompt）；
   其他语言对用 `PROMPT_VERSION = 2`（按来源/目标语言生成，不总结、不解释、不添加信息，保留产品名与技术术语，只输出译文）。
   调用方不要写死 `1`，否则中→日或日→英会仍要求输出中文。任务记录创建时的 Prompt 版本，未知版本不会被静默升级。
@@ -83,7 +74,7 @@ Content-Type: application/json
 ## 队列与并发
 
 final 原文 →（立即保存 + 界面立即显示）→ 写入 `TranslationJob(Pending)`（**SQLite 是可靠的待处理队列**）→
-有界通道（容量 `MaxQueueLength`）+ 每秒一次的补漏轮询 → 后台翻译任务（并发 `MaxConcurrency`）→ 公司 API →
+有界通道（容量 100，代码默认，不再读 `MaxQueueLength`）+ 每秒一次的补漏轮询 → 后台翻译任务（并发 `MaxConcurrency`）→ 公司 API →
 保存译文 → 事件 `translation` 按字幕段 ID 原地更新时间线与浮窗 → 刷新 `translation.srt`。
 
 - 不阻塞识别、音频采集、录屏和原文写入。
@@ -113,7 +104,7 @@ final 原文 →（立即保存 + 界面立即显示）→ 写入 `TranslationJo
 
 「设置 → API 设置」：翻译与会议要点各自选择服务商（默认主服务商）和模型；服务商档案里是 Base URL、API Version、认证模式、Header 名、代理、超时、
 最大重试次数和 API Key 安全输入（保存/清除，只显示是否已保存）；**测试**按钮。启用开关在「设置 → 常用」，目标语言跟随界面语言。
-（上面 `appsettings.json` 的 `Translation` 段现在只在第一次迁移旧设置时作为默认值使用。）
+（上面 `appsettings.json` 的 `Translation.Enabled` 是管理员强制开关，`MaxConcurrency` / `SourceLanguage` 是队列默认值。`Endpoint` / `Model` / `ApiVersion` 只在第一次迁移旧设置、且用户没存过地址时作为默认值。）
 
 - **测试连接**：发送固定的非敏感示例句（日语 `本日の会議を始めます。` 或中文 `今天的会议现在开始。`），
   **绝不发送真实会议字幕**，按错误类别显示本地化结果，不回显密钥。
