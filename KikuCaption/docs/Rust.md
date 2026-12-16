@@ -213,7 +213,7 @@ cd rust/ui && npm run check      # svelte-check（TypeScript + Svelte）
 
 脚本依次构建前端和 `kiku-app`（`--target x86_64-pc-windows-gnu`），组装
 `publish\KikuCaption-<版本>-<edition>-rust-x86_64-pc-windows-gnu\` 与 zip、SHA-256。包内含 `KikuCaption.exe`、
-`WebView2Loader.dll`、`tools/ffmpeg`、`tools/sherpa-onnx`、README、用户文档与许可证；不含模型、`appsettings.json`、
+`WebView2Loader.dll`、`tools/ffmpeg`、`tools/sherpa-onnx`、`tools/azure-speech`（Azure 语音 SDK 的 `Microsoft.CognitiveServices.Speech.core.dll`，由 `scripts/fetch-azure-speech.sh` 从官方 NuGet 包取出，约 2.0 MB，压缩后约 0.85 MB）、README、用户文档与许可证；不含模型、`appsettings.json`、
 会议、日志、设置和密钥。模型在「环境」页下载到 `models/sherpa`。WebView2 Runtime 由 Windows 11 自带。
 
 ## 9. 已知限制与待办
@@ -240,6 +240,7 @@ kiku-cli transcribe clip.wav --mode local --no-speakers --format srt
 # ASR API（按 VAD 切段）。--use-app-settings 用桌面版为每个功能选的服务商、模型和 DPAPI 密钥
 kiku-cli transcribe clip.wav --mode api --language ja --use-app-settings
 kiku-cli test-api --use-app-settings --provider openai       # 所有功能临时改用某个服务商（ID、名称或预设 id）
+kiku-cli transcribe clip.wav --mode api --use-app-settings --provider azure   # Azure 语音（只有识别和合成；翻译报“不提供这个功能”）
 
 # 不读桌面版设置时，环境变量就是一个临时服务商：ENDPOINT 是该协议的完整请求 URL
 KIKU_ASR_ENDPOINT=https://example/v1/chat/completions \
@@ -256,13 +257,16 @@ kiku-cli translate "本日の会議を始めます。" --from ja --to zh
 kiku-cli tts "这是语音合成测试。" --out speech.wav --use-app-settings
 KIKU_TTS_ENDPOINT=https://api.openai.com/v1/audio/speech KIKU_TTS_MODEL=gpt-4o-mini-tts KIKU_TTS_API_KEY=... \
   kiku-cli tts "Hello" --out hello.wav --voice alloy
+# 临时 Azure 服务商：azure-* 协议自动用 Ocp-Apim-Subscription-Key 请求头，模型可不填
+KIKU_TTS_ENDPOINT=https://japaneast.tts.speech.microsoft.com/cognitiveservices/v1 KIKU_TTS_PROTOCOL=azure-tts KIKU_TTS_API_KEY=... \
+  kiku-cli tts "こんにちは" --out hello.wav --voice ja-JP-NanamiNeural
 ```
 
 路径默认：运行库 `<exe 目录>/tools/sherpa-onnx`（没有则 `./tools/sherpa-onnx`），模型 `<exe 目录>/models/sherpa`。
 可用 `--runtime-dir`、`--model-dir`，以及 `--model` / `--tokens` / `--vad` / `--speaker-model` 单独覆盖。
 翻译的环境变量是 `KIKU_TRANSLATION_ENDPOINT`、`KIKU_TRANSLATION_MODEL`、`KIKU_TRANSLATION_API_KEY`（可选 `KIKU_TRANSLATION_AUTH_MODE`）；
-ASR 另有 `KIKU_ASR_PROTOCOL`（`chat-audio` | `qwen-asr` | `openai-transcriptions`，参数 `--asr-protocol`）；
-语音合成是 `KIKU_TTS_ENDPOINT`、`KIKU_TTS_MODEL`、`KIKU_TTS_API_KEY`、`KIKU_TTS_PROTOCOL`（`openai-speech` | `dashscope-tts`）、
+ASR 另有 `KIKU_ASR_PROTOCOL`（`chat-audio` | `qwen-asr` | `openai-transcriptions` | `azure-fast-transcription` | `azure-short-audio`，参数 `--asr-protocol`）；
+语音合成是 `KIKU_TTS_ENDPOINT`、`KIKU_TTS_MODEL`、`KIKU_TTS_API_KEY`、`KIKU_TTS_PROTOCOL`（`openai-speech` | `dashscope-tts` | `azure-tts`）、
 `KIKU_TTS_VOICE`（参数 `--tts-endpoint`、`--tts-model`、`--tts-api-key`、`--tts-protocol`、`--voice`）。
 参数优先于环境变量，环境变量优先于 `--use-app-settings`。给了 ENDPOINT 的功能是临时服务商，不沿用桌面版该功能的协议（没给协议时 ASR 用 `chat-audio`、TTS 用 `openai-speech`，与旧版一致）。
 `--use-app-settings` 遇到还没迁移的旧设置时只在内存里迁移，不写桌面版的文件。标准错误会打印每个功能用的服务商名称（不打印地址和密钥）。
@@ -274,8 +278,8 @@ ASR 另有 `KIKU_ASR_PROTOCOL`（`chat-audio` | `qwen-asr` | `openai-transcripti
 设置页「API 设置」一处配置所有云端 API。模型在 `kiku-config::api`（数据、预设、解析、迁移），请求在 `kiku-ai`
 （`providers.rs` 拼 URL，`transcription.rs` / `tts.rs` 按协议组请求、解析响应），界面在 `ui/src/components/ApiSettings.svelte`。
 
-**服务商档案**（`settings.json` 的 `ApiProviders`）：`Id`、`Preset`（`bailian` / `openai` / `custom`）、`Name`、
-`Region` 与 `WorkspaceId`（百炼用来生成地址）、`AuthMode`（Bearer / ApiKeyHeader / None）与 `HeaderName`、`Proxy`、`ApiVersion`（只加在聊天请求上）、
+**服务商档案**（`settings.json` 的 `ApiProviders`）：`Id`、`Preset`（`bailian` / `openai` / `azure` / `custom`）、`Name`、
+`Region` 与 `WorkspaceId`（百炼用来生成地址；Azure 的 `Region` 是资源区域，如 `japaneast`，小写字母和数字，不是机密）、`AuthMode`（Bearer / ApiKeyHeader / None）与 `HeaderName`、`Proxy`、`ApiVersion`（只加在聊天请求上）、
 `TimeoutSeconds`（5–600）、`MaxRetries`（0–10）、`ExactChatUrl`。**地址和 API Key 不进 settings.json**：分别是 DPAPI 密文
 `secrets\provider-<id>.url` 与 `provider-<id>.key`（entropy 含服务商 id，文件改名后不能解密）。界面保存后只显示「已保存 / 未保存」与「清除密钥」。
 `PrimaryProviderId` 是主服务商。
@@ -289,6 +293,22 @@ DashScope 语音合成用 `/compatible-mode` 之前的部分 + `/api/v1/services
 Base URL 本身以 `/chat/completions` 结尾（旧版迁移来的完整地址，可带查询串）也可以：聊天直接用它，其他接口去掉这个后缀。
 `ExactChatUrl` 表示地址是网关的完整聊天 URL（不以 `/chat/completions` 结尾），只能用于翻译和会议要点，其他功能报配置错误。
 
+Azure 语音（`kiku_ai::azure::azure_url`）的地址由区域生成；DPAPI 里保存了资源终结点（`https://<资源名>.cognitiveservices.azure.com`，可选）时改用它的主机名：
+
+| 用途 | 按区域 | 按资源终结点 |
+|---|---|---|
+| 快速转写 | `https://{region}.api.cognitive.microsoft.com/speechtotext/transcriptions:transcribe?api-version=2025-10-15` | `https://{host}/speechtotext/transcriptions:transcribe?api-version=2025-10-15` |
+| 短音频识别 | `https://{region}.stt.speech.microsoft.com/speech/recognition/conversation/cognitiveservices/v1` | `https://{host}/stt/speech/recognition/conversation/cognitiveservices/v1` |
+| 语音合成 | `https://{region}.tts.speech.microsoft.com/cognitiveservices/v1` | `https://{host}/tts/cognitiveservices/v1` |
+| 服务商测试（音色列表） | `https://{region}.tts.speech.microsoft.com/cognitiveservices/voices/list` | `https://{host}/tts/cognitiveservices/voices/list` |
+| 语音同传（Speech SDK） | `wss://{region}.stt.speech.microsoft.com/speech/universal/v2` | `wss://{host}/stt/speech/universal/v2` |
+
+Azure 预设固定用 `Ocp-Apim-Subscription-Key: <密钥>` 认证（`kiku_ai::provider_auth`，认证方式为 None 时除外）；不发 `api-version` 以外的聊天参数，也没有 `ExactChatUrl`。
+
+**功能与服务商的匹配**：每个预设声明自己能提供哪些功能（`Preset::supports`）。Azure 只提供语音识别、语音合成和语音同传，**不提供翻译和会议要点**。
+`resolve_feature` 的顺序是：功能自己选的服务商 → 主服务商（若能提供该功能）→ 第一个能提供该功能的服务商 → 主服务商 → 第一个服务商；最后两步得到的服务商不能提供该功能时，
+设置为「不可用」并提示另选服务商。功能里保存的协议属于别的服务商类型时（例如换成 Azure 后仍是 `qwen-asr`），回到该预设的默认协议。界面的服务商下拉框只列出能提供该功能的服务商。
+
 **协议**
 
 | 功能 | 协议 id | 请求 | 词典 / 提示 |
@@ -298,6 +318,10 @@ Base URL 本身以 `/chat/completions` 结尾（旧版迁移来的完整地址�
 | 语音识别 | `openai-transcriptions` | multipart：`file`（segment.wav）、`model`、`response_format=json`、`language`（非 auto 且模型不是 `gpt-transcribe*`）、`prompt`；返回 `{"text"}` | `prompt` |
 | 语音合成 | `openai-speech` | JSON `{model, input, voice, response_format: "wav"}` → 音频 | — |
 | 语音合成 | `dashscope-tts` | JSON `{model, input: {text, voice}}` → `output.audio.url`（有效 24 小时，**不带密钥**下载，同一代理）；`output.audio.data` 非空时直接用 | — |
+| 语音识别 | `azure-fast-transcription` | multipart：`audio`（segment.wav）+ `definition`（JSON）：语言非 auto 时 `locales: ["ja-JP"]`，auto 时不写 `locales`（多语言语种识别）；`profanityFilterMode: "None"`；返回 `combinedPhrases[].text` | `definition.phraseList.phrases`（最多 500 条） |
+| 语音识别 | `azure-short-audio` | 原始 WAV，`Content-Type: audio/wav; codecs=audio/pcm; samplerate=16000`，查询串 `language=ja-JP&format=simple`；返回 `RecognitionStatus` / `DisplayText`；**最长 60 秒，必须指定语言**（auto 报配置错误） | 不支持 |
+| 语音合成 | `azure-tts` | SSML `<speak><voice name="…">文本</voice></speak>`（文本做 XML 转义，`xml:lang` 取音色名的前缀），`X-Microsoft-OutputFormat: riff-24khz-16bit-mono-pcm`、`User-Agent: KikuCaption` → WAV | — |
+| 语音同传 | `azure-speech-translation` | Speech SDK 原生语音翻译（`TranslationRecognizer`），见 §12 与 [PushToTalk.md](PushToTalk.md) | — |
 
 聊天请求的体有两种：OpenAI 预设用 `max_completion_tokens` 且不发 `temperature`/`top_p`（GPT-5 系列拒绝 `max_tokens` 与非默认采样）；其他服务商与旧版相同。
 所有协议都要求 HTTPS、响应大小上限、错误只记 de-identified 的 code；字幕段最长 120 秒（16 kHz WAV 120 秒约 3.8 MB）。
@@ -309,10 +333,23 @@ Base URL 本身以 `/chat/completions` 结尾（旧版迁移来的完整地址�
 |---|---|---|---|---|---|
 | 阿里云百炼（通义） | 北京 `https://dashscope.aliyuncs.com/compatible-mode/v1`；新加坡 `https://dashscope-intl.aliyuncs.com/compatible-mode/v1`；弗吉尼亚 `https://dashscope-us.aliyuncs.com/compatible-mode/v1`；填业务空间 ID 时 `https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1` / `…ap-southeast-1.maas…` | `qwen-asr`，`qwen3-asr-flash` | `qwen-flash`（备选 qwen-plus、qwen-turbo、qwen3-max） | `qwen-plus` | `dashscope-tts`，`qwen3-tts-flash`，音色 `Cherry` |
 | OpenAI (ChatGPT) | `https://api.openai.com/v1` | `openai-transcriptions`，`gpt-transcribe`（备选 gpt-4o-mini-transcribe、gpt-4o-transcribe） | `gpt-5.4-mini` | `gpt-5.4-mini` | `openai-speech`，`gpt-4o-mini-tts`，音色 `alloy`（共 13 个：alloy、ash、ballad、coral、echo、fable、nova、onyx、sage、shimmer、verse、marin、cedar） |
+| Azure AI Speech | 由区域生成（见上表），或填资源终结点 | `azure-fast-transcription`（备选 `azure-short-audio`），不需要模型 | 不提供 | 不提供 | `azure-tts`，音色 `en-US-AvaMultilingualNeural`（可改任意神经音色名） |
 | 自定义 OpenAI 兼容 | 自填 | `chat-audio`，模型自填 | 自填 | 自填 | `openai-speech`，自填 |
+
+Azure 预设的语音同传：协议 `azure-speech-translation`，音色留空 = 按目标语言选默认音色（ja → `ja-JP-NanamiNeural`、en → `en-US-AvaNeural`、zh → `zh-CN-XiaoxiaoNeural`，其他见 `kiku_ai::azure::default_voice`）。
+语言映射（`azure_locale`）：`ja` → `ja-JP`、`en` → `en-US`、`zh` → `zh-CN`、`zh-Hant` → `zh-TW` 等；同传的翻译目标用 Translator 代码（`zh` → `zh-Hans`）。
 
 来源与说明：
 
+- Azure AI Speech（2026-12-16 访问）：
+  <https://learn.microsoft.com/en-us/azure/ai-services/speech-service/fast-transcription-create>（`transcriptions:transcribe`、`api-version=2025-10-15`、multipart `audio` + `definition`、不写 `locales` 时做语种识别、`phraseList`、`combinedPhrases`）、
+  <https://learn.microsoft.com/en-us/azure/ai-services/speech-service/rest-speech-to-text-short>（短音频接口、60 秒上限、不支持语种识别、`format=simple` 的字段）、
+  <https://learn.microsoft.com/en-us/azure/ai-services/speech-service/rest-text-to-speech>（SSML、`X-Microsoft-OutputFormat`、必须带 `User-Agent`、音色列表接口）、
+  <https://learn.microsoft.com/en-us/azure/ai-services/speech-service/language-support?tabs=tts>（默认音色名）、
+  <https://learn.microsoft.com/en-us/azure/ai-services/speech-service/speech-translation>、<https://learn.microsoft.com/en-us/azure/ai-services/speech-service/how-to-translate-speech>
+  （`SpeechTranslationConfig` 的目标语言与 `VoiceName` 合成、语种识别需要 `wss://{region}.stt.speech.microsoft.com/speech/universal/v2`，用 `FromEndpoint`）、
+  <https://learn.microsoft.com/en-us/azure/ai-services/speech-service/speech-sdk>。Speech SDK 的 C API 签名取自 NuGet 包 `Microsoft.CognitiveServices.Speech` 1.53.1 的
+  `build/native/include/c_api` 头文件。**本机没有 Azure 密钥，以上请求都没有做过真实调用**，只有请求构造与解析的单元测试；请用「测试」按钮确认。
 - **DeepSeek 预设已移除**（2026-12-16，用户决定）。旧版保存的 `Preset: "deepseek"` 档案在读取时改成 `custom`（地址和密钥不变；名称为空时填 “DeepSeek”）：
   DeepSeek 的聊天接口兼容 OpenAI，翻译和会议要点照常可用。`deepseek-asr` / `deepseek-tts` 协议 id 在读取时清空（TTS 同时清空音色），
   该功能回到自定义预设的默认协议（`chat-audio` / `openai-speech`），因为没有模型而显示「未就绪」，需要用户另选服务商或填写模型
@@ -343,7 +380,9 @@ Base URL 本身以 `/chat/completions` 结尾（旧版迁移来的完整地址�
 
 **测试按钮**：服务商「测试」= 带密钥 `GET {base}/models`（404/405 视为可达）；功能「测试」先保存当前选择，然后：语音识别发 1 秒 440 Hz 测试音、
 翻译翻一句固定例句、会议要点发一行固定提示、语音合成合成一句固定短句并在界面播放。都不发送会议内容。
-语音同传：协议 `qwen-livetranslate` 时只检查已保存的模型和非空密钥（认证方式不是 None），再用上面的服务商探测看地址是否可达，不发送语音；协议 `pipeline` 时按识别、翻译、语音合成的顺序复用那三项测试。
+语音同传：协议 `qwen-livetranslate` 时只检查已保存的模型和非空密钥（认证方式不是 None），再用上面的服务商探测看地址是否可达，不发送语音；协议 `pipeline` 时按识别、翻译、语音合成的顺序复用那三项测试；
+协议 `azure-speech-translation` 时先加载 Speech SDK（缺少时报 `AzureComponent`，加载失败报 `AzureRuntime`），用同一个 Azure 资源的语音合成把一句固定例句（源语言）合成出来，
+再送进按键同传用的同一个引擎，返回识别文字 → 译文和合成的译文语音并在界面播放。Azure 服务商的「测试」是带密钥 `GET voices/list`。
 
 ## 12. 按键同传（配置与安装命令）
 
@@ -369,7 +408,8 @@ Base URL 本身以 `/chat/completions` 结尾（旧版迁移来的完整地址�
 | `VoiceMinHoldMs` | number | 300 | 0..=2000 |
 | `VoiceMaxHoldSeconds` | number | 60 | 5..=300 |
 
-`ApiFeatures.SpeechTranslation` 仍是普通的 `FeatureSettings`（`ProviderId` / `Model` / `Protocol` / `Voice`）。`Protocol` 是 `qwen-livetranslate` 或 `pipeline`（`VoiceProtocol`）。百炼预设：模型 `qwen3.5-livetranslate-flash-realtime`，候选再加 `qwen3.8-livetranslate-flash-realtime`，音色 `Tina`。OpenAI、自定义预设的协议是 `pipeline`。空的 `ProviderId` 回落主服务商。`ApiSettingsVersion` 仍是 1，不因此再迁移一次。
+`ApiFeatures.SpeechTranslation` 仍是普通的 `FeatureSettings`（`ProviderId` / `Model` / `Protocol` / `Voice`）。`Protocol` 是 `qwen-livetranslate`、`pipeline` 或 `azure-speech-translation`（`VoiceProtocol`）。百炼预设：模型 `qwen3.5-livetranslate-flash-realtime`，候选再加 `qwen3.8-livetranslate-flash-realtime`，音色 `Tina`。OpenAI、自定义预设的协议是 `pipeline`。
+Azure 预设是 `azure-speech-translation`（Speech SDK 原生语音翻译，运行库 `<exe 目录>/tools/azure-speech`，见 `kiku_voice::azure`）；**Azure 没有流水线回退**，缺少运行库时环境页显示 `azure-component`。空的 `ProviderId` 回落主服务商。`ApiSettingsVersion` 仍是 1，不因此再迁移一次。
 
 **播放设备**（`kiku-audio`，`RenderDevice`，camelCase）：`render_devices()` 列出已启用的输出端点；`find_vb_cable_input()` 找名称含 “CABLE Input” 的那个；`vb_cable_output_present()` 看采集端点里有没有 “CABLE Output”。
 
@@ -377,7 +417,7 @@ Base URL 本身以 `/chat/completions` 结尾（旧版迁移来的完整地址�
 
 | 命令 | 作用 |
 |---|---|
-| `voice_setup_status` | `{ installed, enabled, vbCableInstalled, vbCableDeviceName, cableOutputPresent, providerReady, providerMessage }`。`providerMessage` 在未就绪时是 `no-provider` / `no-key` / `no-model` / `bad-config` / `pipeline-asr` / `pipeline-translation` / `pipeline-tts` |
+| `voice_setup_status` | `{ installed, enabled, vbCableInstalled, vbCableDeviceName, cableOutputPresent, providerReady, providerMessage }`。`providerMessage` 在未就绪时是 `no-provider` / `no-key` / `no-model` / `bad-config` / `azure-component` / `pipeline-asr` / `pipeline-translation` / `pipeline-tts` |
 | `voice_install_vbcable` | 从 `https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack46.zip` 下载（页面 [vb-audio.com/Cable](https://vb-audio.com/Cable/) 上的 “New Package”，2026-12-16 核对；只接受仍落在 `download.vb-audio.com` 的 HTTPS），解压到临时目录，用 `ShellExecuteW` 的 `runas` 启动 `VBCABLE_Setup_x64.exe`。不打包驱动。临时目录留给安装程序，不在命令返回时删除 |
 | `voice_set_installed` | 写 `VoiceInstalled`；`false` 时同时 `VoiceEnabled=false` 并 `voice::shutdown` |
 | `render_devices` | `Vec<RenderDevice>` |

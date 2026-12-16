@@ -13,6 +13,8 @@
 |---|---|
 | 默认引擎 | 百炼 `qwen3.5-livetranslate-flash-realtime` 手动模式（`turn_detection:null` + `input_audio_buffer.commit`），同时支持 `qwen3.8-livetranslate-flash-realtime`（每句新连接，松键 `session.finish`） |
 | 备用 | 无同传模型的服务商：ASR → 翻译 → TTS（复用 kiku-ai 现有接口），WAV 用 hound 解码 |
+| Azure 引擎（2026-12-16，用户决定） | **Azure 原生语音翻译**：Speech SDK 的 `TranslationRecognizer`（C API，libloading 运行时加载 `tools/azure-speech/Microsoft.CognitiveServices.Speech.core.dll`），一个连接完成识别 + 翻译 + 译文合成（`TranslationVoice`）。**Azure 不走 ASR → 翻译 → TTS 流水线，也没有回退**：缺少 SDK 时环境页显示 `azure-component`，引擎拒绝启动 |
+| Azure SDK 分发 | 随发布包附带（与 `tools/ffmpeg`、`tools/sherpa-onnx` 一样，只有模型才下载）：`scripts/fetch-azure-speech.sh` 从官方 NuGet 包 `Microsoft.CognitiveServices.Speech` 1.53.1 取 core DLL（包和 DLL 都固定 SHA-256），`publish-rust.ps1` 打包。该 DLL 在 SDK 的 REDIST 清单里，许可见 THIRD_PARTY_NOTICES.md。约 2.0 MB，压缩后约 0.85 MB |
 | 监听 | 默认关闭；会议字幕运行中自动静音监听 |
 | 写入字幕 | 会议进行中，每句同传的原文 + 译文直接写进字幕，说话人标签「我（同传）」（i18n），不经过音频识别 |
 | 连续按键 | 排队播放，最多 2 句在途；另有「取消」快捷键清空队列 |
@@ -27,7 +29,8 @@
 全局热键 Pressed/Released ─mpsc─► kiku-voice::Session（tokio 任务，状态机）
   麦克风 Capture(16k i16) ─► PreRoll 环形缓冲(300ms) ─► VoiceEngine::push_pcm
      ├ LiveTranslate（百炼 WS，3.5 manual / 3.8 finish 两种方言）
-     └ Pipeline（ASR → translate → TTS）
+     ├ Pipeline（ASR → translate → TTS；百炼 / Azure 以外的服务商）
+     └ AzureTranslate（Speech SDK TranslationRecognizer：push stream 16 kHz → 原文/译文 + 译文语音）
   ─► 译音 PCM + 文字事件 ─► PlaybackQueue ─► render 线程 ─► CABLE Input (+ 监听设备)
   未按键且直通开启：麦克风 PCM ─► CABLE Input（播放译音时切换/闪避，回声保护）
   VoiceEvent ─► kiku-app emit("voice") / 托盘 / 会议字幕写入
@@ -133,9 +136,18 @@ pub fn vb_cable_output_present() -> bool;                            // 采集�
   `voice_enable` 要求 `voice_installed` 并持久化 `voice_enabled=true`；`voice_disable` 持久化 `false`；
   `voice_set_installed(false)` 置 `enabled=false` 并调用 `voice::shutdown`。一般的「保存设置」（`save_settings`）保留
   当前的 `VoiceInstalled` / `VoiceEnabled`，这两个只由上述命令修改；UI 保存后调 `voice_reload`。
-- 引擎由 `Feature::SpeechTranslation` 解析：服务商（空则主服务商）、协议 `qwen-livetranslate` | `pipeline`、模型、音色
+- 引擎由 `Feature::SpeechTranslation` 解析：服务商（空则主服务商）、协议 `qwen-livetranslate` | `pipeline` | `azure-speech-translation`、模型、音色
   （空则预设）；密钥 `feature_keys(SpeechTranslation)`。`qwen-livetranslate` 未填模型时报错（与环境页 `no-model` 一致）。
   `pipeline` 使用 ASR / 翻译 / TTS 三项功能的设置与密钥。`AppState.speech` 是该功能唯一的 live settings。
+- Azure（`kiku_voice::azure`）：为什么用 SDK——Azure 的一步式语音翻译只通过 Speech SDK 提供（其 WebSocket 协议没有公开文档，不宜自行实现），
+  用户要求一步、低延迟、不做流水线。每句一个 `TranslationRecognizer`，连续识别模式：按键期间把 16 kHz PCM 边录边写进 push stream，
+  松键关闭流，等会话结束（`session_stopped` / `canceled(EndOfStream)`，空闲超时 20 秒）。源语言 auto 时用连续语种识别
+  （`LanguageIdMode=Continuous`，候选 ja-JP、en-US、zh-CN、ko-KR、zh-TW、fr-FR、de-DE、es-ES），地址为
+  `wss://{region}.stt.speech.microsoft.com/speech/universal/v2`（或资源终结点的 `/stt/speech/universal/v2`）。译文语音来自
+  `Synthesizing` 事件（WAV 或裸 16 kHz PCM，重采样到 24 kHz），原文/译文的中间与最终结果照常发 `SourceText` / `TranslatedText`。
+  取消码映射为 `VoiceError`（认证 401/403、限流、网络、超时、服务不可用、请求无效）。服务商代理（`http://host:port`）传给 SDK 的
+  `ProxyHostName` / `ProxyPort`。DLL 第一次使用时加载并保留；加载失败不缓存（装好 VC++ 运行库后重试即可）。
+  **本机没有 Azure 密钥，真实调用未验证**；单元测试覆盖配置、语言/音色选择、取消码映射、音频块解码，以及 SDK 的全部符号能从附带的 DLL 解析。
 - 设备：输出用 kiku-audio `render_devices()` / `find_vb_cable_input()`；render.rs 中重复的 `active_render_endpoints` 已删除。
 - 写入字幕的说话人存稳定 id `voice-me`（与 `S1` 一样存标识），界面 `speaker.ts` 本地化为「我（同传）」/ Me (interpreted) /
   自分（通訳）；导出文件里写作 `voice-me`。

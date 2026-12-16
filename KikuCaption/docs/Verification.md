@@ -288,3 +288,27 @@ Tauri 命令（保存服务商不返回密钥、删除后功能回到主服务�
 
 需要在程序里手工确认：百炼 `qwen3.5` / `qwen3.8-livetranslate-flash-realtime` 的真实连接与译音；译音确实从 CABLE Output
 传到会议软件；原声直通与回声保护；热键被占用时的提示；会议中写入字幕与导出；pipeline（OpenAI / DeepSeek）路径。
+
+## 2026-12-16 移除 DeepSeek，新增 Azure AI Speech（识别、合成、原生语音同传）
+
+DeepSeek 预设移除（旧档案读成 `custom`）；新增 Azure 预设：语音识别（快速转写 / 短音频）、语音合成（SSML → RIFF PCM）、
+按键同传用 Speech SDK 原生语音翻译（`TranslationRecognizer`，C API 运行时加载随包的 `tools/azure-speech`）。Azure 不提供翻译和会议要点，
+也不走识别 → 翻译 → 合成流水线。**本机没有 Azure 密钥：快速转写、短音频、语音合成、音色列表和语音翻译都没有做过真实调用**；
+没有启动桌面程序点选，也没有在 VB-CABLE 上听 Azure 的译音。
+
+| 命令 | 结果 |
+|---|---|
+| `scripts/cargo-ucrt.sh test --workspace --no-fail-fast` | 400 通过，1 失败，1 忽略。失败的是 kiku-recording `preview::tests::previews_include_a_screen_when_a_monitor_exists`（屏幕缩略图依赖当前桌面会话，本次未改动 kiku-recording）。kiku-voice 47、kiku-ai 55 + 7、kiku-config 33、kiku-app 26、kiku-cli 26 + 1 |
+| `scripts/cargo-ucrt.sh clippy --no-deps --workspace --exclude kiku-recording --tests -- -D warnings` | 无告警 |
+| `scripts/cargo-ucrt.sh build -p kiku-app` | 成功（dev） |
+| `npm run check` / `npm run build`（`rust/ui`） | 0 错误 0 警告 / 成功（JS 317 KB / gzip 100 KB） |
+| `scripts/fetch-azure-speech.sh` | 成功：NuGet `Microsoft.CognitiveServices.Speech` 1.53.1 的包与 `Microsoft.CognitiveServices.Speech.core.dll` 均通过 SHA-256 校验 |
+| 体积（`tools/azure-speech`：core DLL 2,077,496 B + LICENSE.txt + REDIST.txt） | 解压 2,096,544 B（约 2.0 MB，另有发布脚本写的 LICENSE-NOTES.txt），`Compress-Archive` 压缩后 893,282 B（约 0.85 MB） |
+
+新增测试：旧 settings.json 的 DeepSeek 档案迁移；Azure 预设只提供语音功能、功能跳过不能提供它的服务商；Azure 各接口地址（区域 / 资源终结点）、
+快速转写 `definition`、短音频查询串与 60 秒 / auto 限制、SSML 转义、响应解析、`Ocp-Apim-Subscription-Key`；CLI 临时 Azure 协议的请求头；
+同传：语言 / 音色选择、代理拆分、取消码映射、合成音频块（WAV / 裸 PCM）重采样、短语拼接、缺少 DLL 与非 DLL 文件的提示，
+以及从附带的 DLL 解析全部 39 个 C API 符号（只加载，不联网）。
+
+需要在程序里手工确认（需要 Azure Speech 资源的密钥和区域）：服务商「测试」；语音识别（快速转写，auto 与指定语言）与语音合成「测试」；
+语音同传「测试」（播放译文语音）；按住热键说话时的延迟、源语言 auto 的语种识别、自定义音色、资源终结点与代理；缺少 VC++ 运行库时的提示。
