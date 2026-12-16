@@ -491,6 +491,15 @@ pub fn validate_https(url: &str) -> Result<reqwest::Url, ApiError> {
     Ok(url)
 }
 
+/// An absolute secure WebSocket URL (`wss://`, realtime APIs).
+pub fn validate_wss(url: &str) -> Result<reqwest::Url, ApiError> {
+    let url = reqwest::Url::parse(url.trim()).map_err(|_| ApiError::new(TranslationErrorCode::InvalidConfig, "实时 API 地址未配置或无效。"))?;
+    if url.scheme() != "wss" {
+        return Err(ApiError::new(TranslationErrorCode::InvalidConfig, "实时 API 地址必须使用 WSS（加密 WebSocket）。"));
+    }
+    Ok(url)
+}
+
 /// A one-line connection test for a text model: a fixed prompt, no meeting data.
 pub async fn test_chat(client: &ChatClient, model: &str) -> Result<String, ApiError> {
     if model.trim().is_empty() {
@@ -566,6 +575,14 @@ pub fn safe_error_detail(body: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wss_is_required_for_realtime() {
+        assert!(validate_wss("wss://dashscope.aliyuncs.com/api-ws/v1/realtime?model=m").is_ok());
+        assert!(validate_wss("ws://x.example").is_err());
+        assert!(validate_wss("https://x.example").is_err());
+        assert!(validate_wss("").is_err());
+    }
 
     #[test]
     fn status_classification_and_backoff() {

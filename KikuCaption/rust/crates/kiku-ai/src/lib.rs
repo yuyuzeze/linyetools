@@ -12,8 +12,8 @@ pub mod tts;
 
 pub use coordinator::{build_request, can_generate, confirmed_segments, summary_exists, SummaryContext};
 
-pub use chat::{test_chat, ApiError, ApiSettings, AuthMode, ChatClient, FnKeySource, KeySource, SharedSettings};
-pub use providers::{endpoint_url, probe_settings, settings_for, Endpoint};
+pub use chat::{test_chat, validate_wss, ApiError, ApiSettings, AuthMode, ChatClient, FnKeySource, KeySource, SharedSettings};
+pub use providers::{endpoint_url, probe_settings, realtime_url, settings_for, Endpoint};
 pub use tts::{test_tts, SynthesizedAudio, TtsClient};
 pub use transcription::{error_code, test_asr_api, ApiSegmentTranscriber, AsrTestReport};
 pub use translation::{prompt_version_for, TranslationOutcome, TranslationQueue, TranslationRequest, Translator};
