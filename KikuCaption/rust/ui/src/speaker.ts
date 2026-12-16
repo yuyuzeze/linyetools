@@ -17,7 +17,7 @@ export function speakerColor(label: string | null | undefined): string {
   return COLORS[n == null ? 0 : (n - 1) % COLORS.length];
 }
 
-/** Stable id the voice runtime may write. The three literals are already-localized fallbacks. */
+/** Stable id the voice runtime writes for interpreted lines (voice.rs `VOICE_SPEAKER_ID`). The three literals are already-localized fallbacks. */
 const VOICE_ME = new Set(["voice-me", "我（同传）", "自分（通訳）", "Me (interpreted)"]);
 
 /** "S1" → 说话人1 / Speaker 1 / 話者1. The interpreted-self label is localized. Other labels are shown as stored. */

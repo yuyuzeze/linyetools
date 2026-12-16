@@ -436,7 +436,7 @@ export const api = {
   voiceInstallVbcable: () => invoke<void>("voice_install_vbcable"),
   voiceSetInstalled: (installed: boolean) => invoke<void>("voice_set_installed", { installed }),
   renderDevices: () => invoke<RenderDevice[]>("render_devices"),
-  /** The session commands below are provided by the voice runtime. They reject until that module is linked. */
+  /** Push-to-talk session (kiku-app voice.rs). `voice_test` plays on the monitor device / default speakers only. */
   voiceEnable: () => invoke<VoiceStatus>("voice_enable"),
   voiceDisable: () => invoke<VoiceStatus>("voice_disable"),
   voiceReload: () => invoke<VoiceStatus>("voice_reload"),

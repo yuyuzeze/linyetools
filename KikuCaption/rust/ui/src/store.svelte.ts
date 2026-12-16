@@ -53,7 +53,7 @@ class AppStore {
     await this.refreshVoice();
   }
 
-  /** Reads the voice session when it is enabled. A missing command (runtime not linked yet) is ignored. */
+  /** Reads the voice session when it is enabled. Errors are ignored (the `voice` event follows). */
   async refreshVoice() {
     if (!this.settings?.VoiceEnabled) {
       this.voice = null;
@@ -62,7 +62,7 @@ class AppStore {
     try {
       this.voice = await api.voiceStatus();
     } catch {
-      // voice_status arrives with the voice runtime.
+      // The next `voice` event updates it.
     }
   }
 

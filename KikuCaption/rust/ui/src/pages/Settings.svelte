@@ -128,6 +128,20 @@
     hotkeyWarn = "";
   }
 
+  let testing = $state(false);
+
+  /** Plays one synthesized sentence on the monitor device (or the default speakers), never into CABLE Input. */
+  async function testVoice() {
+    testing = true;
+    try {
+      await api.voiceTest();
+    } catch (e) {
+      status = { text: errorText(e), kind: "bad" };
+    } finally {
+      testing = false;
+    }
+  }
+
   async function saveSettings() {
     saving = true;
     status = null;
@@ -135,15 +149,17 @@
       const next = withCaptionDefaults(draft);
       draft = next;
       await api.saveSettings(next);
-      app.settings = { ...next };
+      // The backend keeps VoiceInstalled / VoiceEnabled (owned by the environment page's commands).
+      const installed = app.settings?.VoiceInstalled ?? next.VoiceInstalled;
+      const enabled = app.settings?.VoiceEnabled ?? next.VoiceEnabled;
+      app.settings = { ...next, VoiceInstalled: installed, VoiceEnabled: enabled };
       setLang(draft.UiLanguage);
-      if (next.VoiceInstalled) {
+      if (installed) {
         try {
-          app.voice = await api.voiceReload();
+          app.voice = enabled ? await api.voiceReload() : null;
           status = { text: t("Settings.Saved"), kind: "ok" };
         } catch (reloadError) {
-          const text = errorText(reloadError);
-          status = { text: text.toLowerCase().includes("not found") ? t("Voice.ReloadSkipped") : `${t("Settings.Saved")} ${text}`, kind: "ok" };
+          status = { text: `${t("Settings.Saved")} ${errorText(reloadError)}`, kind: "bad" };
         }
       } else {
         status = { text: t("Settings.Saved"), kind: "ok" };
@@ -310,6 +326,10 @@
         </label>
         <label class="check"><input type="checkbox" bind:checked={draft.VoicePassthrough} /> {t("Voice.Passthrough")}</label>
         <label class="check"><input type="checkbox" bind:checked={draft.VoiceWriteToCaptions} /> {t("Voice.WriteCaptions")}</label>
+        <div class="row">
+          <button disabled={testing} onclick={testVoice}>{t("Voice.Test")}</button>
+          <span class="small muted">{t("Voice.TestHint")}</span>
+        </div>
         <div class="row">
           {#if status}<span class="small {status.kind === 'bad' ? 'bad' : 'muted'}">{status.text}</span>{/if}
           <span class="spacer"></span>
