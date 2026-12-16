@@ -40,6 +40,8 @@ struct Script {
     complete_delay: Duration,
     /// Never answer `Finish`.
     ignore_finish: bool,
+    /// The first successful connection goes silent (without closing) after this many samples.
+    stall_after: Option<u64>,
     log: Vec<Vec<Seen>>,
 }
 
@@ -54,7 +56,7 @@ impl StreamingRecognizer for Fake {
     async fn connect(&self, context: &TranscribeContext) -> Result<StreamConnection, SpeechError> {
         assert_eq!(context.language, "ja");
         self.attempts.fetch_add(1, Ordering::SeqCst);
-        let (drop_after, delay, ignore_finish, index) = {
+        let (drop_after, stall_after, delay, ignore_finish, index) = {
             let mut s = lock(&self.script);
             if !s.fail_connects.is_empty() {
                 let code = s.fail_connects.remove(0);
@@ -62,7 +64,8 @@ impl StreamingRecognizer for Fake {
             }
             let first = s.log.is_empty();
             s.log.push(Vec::new());
-            (if first { s.drop_after } else { None }, s.complete_delay, s.ignore_finish, s.log.len() - 1)
+            let (drop_after, stall_after) = if first { (s.drop_after, s.stall_after) } else { (None, None) };
+            (drop_after, stall_after, s.complete_delay, s.ignore_finish, s.log.len() - 1)
         };
         let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel();
         let (ev_tx, ev_rx) = mpsc::unbounded_channel();
@@ -82,6 +85,9 @@ impl StreamingRecognizer for Fake {
                     StreamCommand::Finish => Seen::Finish,
                 };
                 lock(&script).log[index].push(seen);
+                if stall_after.is_some_and(|n| total >= n) {
+                    continue;
+                }
                 match cmd {
                     StreamCommand::Audio(pcm) => {
                         audio_in_item = true;
@@ -268,6 +274,18 @@ async fn a_dropped_connection_replays_the_unfinished_audio() {
     // The whole unfinished item is sent again; its emitted sentence is not repeated.
     assert!(matches!(log[1][0], Seen::Audio(1, _)), "{:?}", log[1]);
     assert_eq!(t.iter().filter(|s| s.as_str() == "あいいあ。").count(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_silent_server_is_treated_as_a_lost_connection() {
+    let fake = Fake::default();
+    lock(&fake.script).stall_after = Some(11 * CHUNK as u64);
+    let opts = StreamOptions { commit_min_item: Duration::from_secs(1), ..options() };
+    let r = run(&fake, opts, vec![speech(&[1, 2, 2, 1, 3, 5, 2, 5, 1, 1, 2, 3]), silence(1.0)], &[(1, Duration::from_secs(20))], false).await;
+    let t = texts(&r.events);
+    assert_eq!(t.concat(), "あいいあ。ういうああい。", "{t:?}");
+    assert_eq!(lock(&fake.script).log.len(), 2, "reconnected after the stall");
+    assert!(!r.events.iter().any(|e| matches!(e, CaptionEvent::SegmentFailed { .. })));
 }
 
 #[tokio::test(start_paused = true)]

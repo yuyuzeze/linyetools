@@ -117,6 +117,9 @@ pub struct StreamOptions {
     pub drain_timeout: Duration,
     /// How long stop waits for the server.
     pub stop_timeout: Duration,
+    /// A connection that leaves a commit unanswered this long (or audio unanswered for
+    /// `max_item` plus this) is treated as lost: the server went silent without closing.
+    pub stall_timeout: Duration,
 }
 
 impl Default for StreamOptions {
@@ -132,6 +135,7 @@ impl Default for StreamOptions {
             rotate_force: Duration::from_secs(28 * 60),
             drain_timeout: Duration::from_secs(8),
             stop_timeout: Duration::from_secs(10),
+            stall_timeout: Duration::from_secs(15),
         }
     }
 }
@@ -362,11 +366,38 @@ struct Conn {
     items: VecDeque<Item>,
     /// Set when the connection is finishing (stop, rotation).
     deadline: Option<Instant>,
+    /// Since when a commit has been waiting for its result (reset by every server event).
+    commit_wait: Option<Instant>,
+    /// Since when audio has been sent without any server event.
+    unanswered: Option<Instant>,
 }
 
 impl Conn {
     fn new(c: StreamConnection) -> Self {
-        Self { commands: c.commands, events: c.events, opened_at: Instant::now(), sent: 0, runs: Vec::new(), items: VecDeque::new(), deadline: None }
+        Self {
+            commands: c.commands,
+            events: c.events,
+            opened_at: Instant::now(),
+            sent: 0,
+            runs: Vec::new(),
+            items: VecDeque::new(),
+            deadline: None,
+            commit_wait: None,
+            unanswered: None,
+        }
+    }
+
+    /// The server answered: restart the stall clocks.
+    fn heard(&mut self) {
+        let now = Instant::now();
+        self.unanswered = None;
+        self.commit_wait = self.items.iter().any(|i| i.committed).then_some(now);
+    }
+
+    /// The server has gone quiet on a commit or on a long stretch of audio.
+    fn stalled(&self, opts: &StreamOptions) -> bool {
+        self.commit_wait.is_some_and(|t| t.elapsed() >= opts.stall_timeout)
+            || self.unanswered.is_some_and(|t| t.elapsed() >= opts.max_item + opts.stall_timeout)
     }
 
     fn open_item(&self) -> Option<&Item> {
@@ -396,6 +427,7 @@ impl Conn {
             });
         }
         self.sent += n;
+        self.unanswered.get_or_insert_with(Instant::now);
         let item = self.items.back_mut().expect("open item");
         item.sent_end = self.sent;
         item.orig_end = orig + n;
@@ -409,6 +441,7 @@ impl Conn {
             return true;
         }
         item.committed = true;
+        self.commit_wait.get_or_insert_with(Instant::now);
         self.commands.send(StreamCommand::Commit).is_ok()
     }
 
@@ -515,7 +548,7 @@ impl StreamWorker {
                     }
                     break;
                 }
-                _ = tick.tick() => self.housekeeping(),
+                _ = tick.tick() => self.housekeeping().await,
             }
         }
         drop(audio);
@@ -596,6 +629,7 @@ impl StreamWorker {
             Signal::Active(Some(Ok(ev))) => {
                 let Slot::Ready(mut conn) = std::mem::replace(&mut self.active, Slot::Idle) else { return };
                 self.apply(&mut conn, ev).await;
+                conn.heard();
                 self.active = Slot::Ready(conn);
             }
             Signal::Active(Some(Err(e))) => self.connection_lost(e, true).await,
@@ -872,7 +906,13 @@ impl StreamWorker {
         self.retry_at = Some(Instant::now() + backoff(self.failures));
     }
 
-    fn housekeeping(&mut self) {
+    async fn housekeeping(&mut self) {
+        if let Slot::Ready(conn) = &self.active
+            && conn.stalled(&self.opts)
+        {
+            self.connection_lost(SpeechError::new("timeout", "流式识别服务长时间没有响应。"), true).await;
+            return;
+        }
         if matches!(self.active, Slot::Idle)
             && let Some(t) = self.retry_at
             && Instant::now() >= t
