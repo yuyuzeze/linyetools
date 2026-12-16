@@ -59,12 +59,13 @@ rust/
 │  ├─ kiku-core            # 领域模型：会话、字幕段、翻译任务、状态机、时间
 │  ├─ kiku-config          # appsettings.json、settings.json、词典、DPAPI 密钥
 │  ├─ kiku-storage         # SQLite、导出（txt/srt/json）、崩溃恢复、安全删除、会话记录器
-│  ├─ kiku-audio           # WASAPI 采集（回环/麦克风）、混音分发、电平表、WAV 读写
+│  ├─ kiku-audio           # WASAPI 采集（回环/麦克风）、按端点播放（render）、输出设备枚举、混音分发、电平表、WAV 读写
 │  ├─ kiku-recording       # FFmpeg 录屏，音频经私有命名管道送入
 │  ├─ kiku-speech          # 两种字幕模式（本地 VAD+CTC、分段 API）、说话人聚类、文件转写
 │  ├─ kiku-sherpa          # sherpa-onnx C API（运行时加载）：CTC、transducer（可带热词）、Silero VAD、说话人嵌入
 │  ├─ kiku-ctc             # 本地热词识别：ort + fbank + CTC 前缀束搜索 + 热词图（Aho-Corasick）
 │  ├─ kiku-ai              # 云端 API：翻译队列、会议要点、分段转写（4 种协议）、语音合成、按服务商拼 URL
+│  ├─ kiku-voice           # 按键同传会话：预录、百炼实时同传 WebSocket / 识别→翻译→合成、播放队列、原声直通
 │  ├─ kiku-components      # 环境检查、sherpa 模型目录与下载
 │  ├─ kiku-cli             # 命令行 kiku-cli（转写 / 测试 ASR API / 翻译 / 语音合成）
 │  └─ kiku-app             # Tauri 2 桌面程序 KikuCaption.exe
@@ -82,7 +83,7 @@ rust/
 | `commands.rs` | 前端可调用的命令（API 设置页之外） |
 | `api_settings.rs` | API 设置页：服务商增删改、清除密钥、功能选择、预设、服务商与功能的测试（语音同传：百炼实时同传只校验配置、密钥和可达性；流水线复用识别 / 翻译 / 合成测试） |
 | `voice_setup.rs` | 按键同传的安装与检测：`voice_setup_status`、`voice_install_vbcable`、`voice_set_installed`、`render_devices`。不包含热键和会话 |
-| `voice.rs` | 会话占位。集成时整文件换成运行时模块（`voice_enable` / `voice_disable` / `voice_reload` / `voice_cancel` / `voice_status` / `voice_test` 与 `voice` 事件）。目前只有 `shutdown` |
+| `voice.rs` | 按键同传运行时：`voice_enable` / `voice_disable` / `voice_reload` / `voice_cancel` / `voice_status` / `voice_test`、全局热键、`voice` 事件、托盘提示、会议中写入字幕（说话人 `voice-me`）、退出时 `shutdown` |
 | `views.rs` | 发给前端的数据形状（camelCase JSON） |
 | `audio_tools.rs` | 音频页工具：系统声音录 WAV、WAV 识别 |
 | `i18n.rs` / `logging.rs` | 托盘菜单文案、日志 |
@@ -348,7 +349,7 @@ Base URL 本身以 `/chat/completions` 结尾（旧版迁移来的完整地址�
 
 ## 12. 按键同传（配置与安装命令）
 
-会话、热键和播放在 `kiku-voice` 与 `kiku-app/src/voice.rs`（集成前该文件只有占位的 `shutdown`）。这一侧负责配置、设备枚举和安装。设计见 [PushToTalk.md](PushToTalk.md)。
+会话、热键和播放在 `kiku-voice` 与 `kiku-app/src/voice.rs`。这一侧负责配置、设备枚举和安装。设计见 [PushToTalk.md](PushToTalk.md)。
 
 **`settings.json`（PascalCase，缺字段用默认值，旧文件仍能读）**
 
