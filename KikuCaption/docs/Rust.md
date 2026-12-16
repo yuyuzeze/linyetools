@@ -77,10 +77,12 @@ rust/
 |---|---|
 | `main.rs` | Tauri 启动、窗口事件（关闭/最小化到托盘、浮窗关闭时同步可见状态）、退出前停止会议 |
 | `tray.rs` | 托盘菜单：主窗口、浮窗、鼠标穿透、开始/停止（随状态启用） |
-| `state.rs` | `AppState`：设置（启动时迁移旧 API 设置）、存储、翻译队列、识别管线与工厂、四个功能的实时 API 设置与按功能取密钥、启动恢复 |
+| `state.rs` | `AppState`：设置（启动时迁移旧 API 设置）、存储、翻译队列、识别管线与工厂、五个功能的实时 API 设置（含语音同传）与按功能取密钥、启动恢复 |
 | `host.rs` | 会议生命周期：开始（预检、建会话、启动采集/录屏/识别）、停止、实时翻译开关 |
 | `commands.rs` | 前端可调用的命令（API 设置页之外） |
-| `api_settings.rs` | API 设置页：服务商增删改、清除密钥、功能选择、预设、服务商与功能的测试 |
+| `api_settings.rs` | API 设置页：服务商增删改、清除密钥、功能选择、预设、服务商与功能的测试（语音同传：百炼实时同传只校验配置、密钥和可达性；流水线复用识别 / 翻译 / 合成测试） |
+| `voice_setup.rs` | 按键同传的安装与检测：`voice_setup_status`、`voice_install_vbcable`、`voice_set_installed`、`render_devices`。不包含热键和会话 |
+| `voice.rs` | 会话占位。集成时整文件换成运行时模块（`voice_enable` / `voice_disable` / `voice_reload` / `voice_cancel` / `voice_status` / `voice_test` 与 `voice` 事件）。目前只有 `shutdown` |
 | `views.rs` | 发给前端的数据形状（camelCase JSON） |
 | `audio_tools.rs` | 音频页工具：系统声音录 WAV、WAV 识别 |
 | `i18n.rs` / `logging.rs` | 托盘菜单文案、日志 |
@@ -156,7 +158,8 @@ chatgpt = ChatGPT
 
 `caption`、`translation`、`session`、`meeting`、`meeting-deleted`、`session-fault`、`preflight`、`settings-changed`、
 `overlay-visible`、`model-progress`、`summary-progress`、`playback-open`。类型定义见 `api.ts` 的 `Events`。
-`caption` 与历史/时间线字幕可以带 `speaker`（`"S1"` 等）。
+`caption` 与历史/时间线字幕可以带 `speaker`（`"S1"` 等；按键同传写入的句子用 `"voice-me"`，界面显示「我（同传）」/ “Me (interpreted)” / 「自分（通訳）」）。
+另有 `voice`：按键同传状态（`state`、`queueLen`、`hotkeyOk`、`last`、`error` 等），见 `api.ts` 的 `VoiceStatus`。
 
 ## 6. 构建与运行
 
@@ -276,7 +279,7 @@ ASR 另有 `KIKU_ASR_PROTOCOL`（`chat-audio` | `qwen-asr` | `openai-transcripti
 `secrets\provider-<id>.url` 与 `provider-<id>.key`（entropy 含服务商 id，文件改名后不能解密）。界面保存后只显示「已保存 / 未保存」与「清除密钥」。
 `PrimaryProviderId` 是主服务商。
 
-**功能**（`ApiFeatures.Asr / Translation / Summary / Tts`）：`ProviderId`（空 = 主服务商；指向已删除的服务商时也回到主服务商）、`Model`、
+**功能**（`ApiFeatures.Asr / Translation / Summary / Tts / SpeechTranslation`）：`ProviderId`（空 = 主服务商；指向已删除的服务商时也回到主服务商）、`Model`、
 `Protocol`（ASR / TTS；空 = 该服务商预设的默认协议）、`Voice`（TTS）、`MaxConcurrency`（ASR，1–8）。请求时按功能解析出服务商，
 密钥按功能在每次请求时读取（`FeatureKeys`），换服务商后下一次请求就生效。一般设置页保存时不会覆盖这些字段（`save_settings` 保留当前的 API 设置）。
 
@@ -341,3 +344,43 @@ Base URL 本身以 `/chat/completions` 结尾（旧版迁移来的完整地址�
 
 **测试按钮**：服务商「测试」= 带密钥 `GET {base}/models`（404/405 视为可达）；功能「测试」先保存当前选择，然后：语音识别发 1 秒 440 Hz 测试音、
 翻译翻一句固定例句、会议要点发一行固定提示、语音合成合成一句固定短句并在界面播放。都不发送会议内容。
+语音同传：协议 `qwen-livetranslate` 时只检查已保存的模型和非空密钥（认证方式不是 None），再用上面的服务商探测看地址是否可达，不发送语音；协议 `pipeline` 时按识别、翻译、语音合成的顺序复用那三项测试。
+
+## 12. 按键同传（配置与安装命令）
+
+会话、热键和播放在 `kiku-voice` 与 `kiku-app/src/voice.rs`（集成前该文件只有占位的 `shutdown`）。这一侧负责配置、设备枚举和安装。设计见 [PushToTalk.md](PushToTalk.md)。
+
+**`settings.json`（PascalCase，缺字段用默认值，旧文件仍能读）**
+
+| 字段 | 类型 | 默认 | 校验 |
+|---|---|---|---|
+| `VoiceInstalled` | bool | false | 本程序里的安装标记。为 false 时同时把 `VoiceEnabled` 写成 false 并调用 `voice::shutdown` |
+| `VoiceEnabled` | bool | false | 开关。未安装时界面不允许打开 |
+| `VoiceHotkey` | string | `Ctrl+Alt+Space` | 组合键文本 |
+| `VoiceCancelHotkey` | string | `Ctrl+Alt+Backspace` | 同上 |
+| `VoiceSourceLanguage` | string | `auto` | |
+| `VoiceTargetLanguage` | string | `en` | |
+| `VoiceMicrophoneDeviceId` | string | `""` | 空 = 跟随 `MicrophoneDeviceId`，再否则默认麦克风 |
+| `VoiceOutputDeviceId` | string | `""` | 空 = 名称含 “CABLE Input” 的播放设备 |
+| `VoiceMonitorDeviceId` | string | `""` | 空 = 不监听 |
+| `VoiceMonitorVolume` | number | 0.6 | 0..=1；非有限值在读取时回到 0.6 |
+| `VoicePassthrough` | bool | true | 未按键时原声直通 |
+| `VoiceWriteToCaptions` | bool | true | 写入会议字幕，说话人 id `voice-me` |
+| `VoicePreRollMs` | number | 300 | 0..=1000 |
+| `VoiceMinHoldMs` | number | 300 | 0..=2000 |
+| `VoiceMaxHoldSeconds` | number | 60 | 5..=300 |
+
+`ApiFeatures.SpeechTranslation` 仍是普通的 `FeatureSettings`（`ProviderId` / `Model` / `Protocol` / `Voice`）。`Protocol` 是 `qwen-livetranslate` 或 `pipeline`（`VoiceProtocol`）。百炼预设：模型 `qwen3.5-livetranslate-flash-realtime`，候选再加 `qwen3.8-livetranslate-flash-realtime`，音色 `Tina`。OpenAI、DeepSeek、自定义预设的协议是 `pipeline`。空的 `ProviderId` 回落主服务商。`ApiSettingsVersion` 仍是 1，不因此再迁移一次。
+
+**播放设备**（`kiku-audio`，`RenderDevice`，camelCase）：`render_devices()` 列出已启用的输出端点；`find_vb_cable_input()` 找名称含 “CABLE Input” 的那个；`vb_cable_output_present()` 看采集端点里有没有 “CABLE Output”。
+
+**本侧 Tauri 命令**（`voice_setup.rs`，camelCase）：
+
+| 命令 | 作用 |
+|---|---|
+| `voice_setup_status` | `{ installed, enabled, vbCableInstalled, vbCableDeviceName, cableOutputPresent, providerReady, providerMessage }`。`providerMessage` 在未就绪时是 `no-provider` / `no-key` / `no-model` / `bad-config` / `pipeline-asr` / `pipeline-translation` / `pipeline-tts` |
+| `voice_install_vbcable` | 从 `https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack46.zip` 下载（页面 [vb-audio.com/Cable](https://vb-audio.com/Cable/) 上的 “New Package”，2026-12-16 核对；只接受仍落在 `download.vb-audio.com` 的 HTTPS），解压到临时目录，用 `ShellExecuteW` 的 `runas` 启动 `VBCABLE_Setup_x64.exe`。不打包驱动。临时目录留给安装程序，不在命令返回时删除 |
+| `voice_set_installed` | 写 `VoiceInstalled`；`false` 时同时 `VoiceEnabled=false` 并 `voice::shutdown` |
+| `render_devices` | `Vec<RenderDevice>` |
+
+运行时命令（`voice_enable`、`voice_disable`、`voice_reload`、`voice_cancel`、`voice_status`、`voice_test`）和 `voice` 事件由会话模块注册。界面保存一般设置后会调用 `voice_reload`；命令还不存在时保存仍然成功。

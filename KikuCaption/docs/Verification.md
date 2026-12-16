@@ -258,3 +258,16 @@ Tauri 命令（保存服务商不返回密钥、删除后功能回到主服务�
 | `npm run build`（`rust/ui`） | 成功（JS 279 KB / gzip 87 KB） |
 
 本机有显示器时，`previews_include_a_screen_when_a_monitor_exists` 会抓一张屏幕缩略图并确认是 PNG data URL。开始对话框的点选、以及选中单块屏幕后的 gdigrab 偏移，需要在程序里手工看一眼。
+
+## 2026-12-16 按键同传：配置、安装流程与界面
+
+只做了配置、VB-CABLE 安装/检测命令和界面。会话、热键、播放不在这次（`kiku-app/src/voice.rs` 仍是空的 `shutdown` 占位）。没有启动桌面程序点选界面，也没有下载后真的点完 VB-CABLE 安装程序。`KIKU_REAL_AUDIO` 未设置，真实设备测试直接返回。
+
+| 命令 | 结果 |
+|---|---|
+| `scripts/cargo-ucrt.sh test -p kiku-config -p kiku-audio -p kiku-app -p kiku-cli` | 通过。kiku-config 30、kiku-audio 5 + `real_devices` 2、kiku-app 19、kiku-cli 26 + `local_transcribe` 1 |
+| `scripts/cargo-ucrt.sh build -p kiku-app` | 成功（dev，2m 11s，无告警） |
+| `npm run check`（`rust/ui`） | 0 错误，0 警告 |
+| `npm run build`（`rust/ui`） | 成功（JS 307 KB / gzip 97 KB） |
+
+新增测试：语音字段默认值、往返、旧 settings.json 不含这些字段仍能读并在读入时修好超范围的音量和时长；同传预设与协议回落；解压安装包能找到 `VBCABLE_Setup_x64.exe`，拒绝 `../` 路径。没有对官网 zip 发请求。
