@@ -1,6 +1,6 @@
 # 按键同传（Push-to-talk speech translation）— 设计与分工约定
 
-状态：开发中（分支 `feat/ptt-translate`）。本文件是两个并行开发者之间的**接口约定**，改动约定前先改这里。
+状态：两条分支已在 `feat/ptt-translate` 合并集成（见文末「集成状态」）；自动测试通过，真实百炼调用与 VB-CABLE 端到端**尚未人工验证**。本文件仍是接口约定，改动约定前先改这里。
 
 ## 功能
 
@@ -19,7 +19,7 @@
 | 代理 | MVP 不支持系统代理（WebSocket 直连）；文档注明 |
 | 原声直通 | 进 MVP：未按键时真实麦克风直通到 CABLE Input；按键/播放译音时切换为译音；回声保护 |
 | 功能分离 | 代码内置、默认不运行。环境设置里「安装」= 检测 VB-CABLE（未装则从官网下载并启动安装程序）+ 检测服务商；安装后才能打开开关；开关关闭时不注册热键、不开麦克风、不联网、不显示同传 UI |
-| 热键 | `tauri-plugin-global-shortcut` 2.3.x（Pressed/Released），Rust 侧注册，不改 capabilities；MVP 只支持组合键 |
+| 热键 | `tauri-plugin-global-shortcut` 2.x（锁定 2.4.1，Pressed/Released），Rust 侧注册，不改 capabilities；MVP 只支持组合键 |
 
 ## 架构
 
@@ -126,3 +126,17 @@ pub fn vb_cable_output_present() -> bool;                            // 采集�
 - Home：仅 enabled 时显示卡片：状态、最近一句原文/译文、延迟、取消按钮；订阅 `voice` 事件
 - 设置 → API 设置：多一行「语音同传」，按协议显示模型/音色
 - 安装指引：会议软件麦克风选「CABLE Output」，扬声器**不要**选 CABLE
+
+## 集成状态（2026-12-16）
+
+- `voice.rs` 直接读写 `UserSettings.voice_*`（`AppState::settings()` / `store_settings()`），不再另读 settings.json。
+  `voice_enable` 要求 `voice_installed` 并持久化 `voice_enabled=true`；`voice_disable` 持久化 `false`；
+  `voice_set_installed(false)` 置 `enabled=false` 并调用 `voice::shutdown`。一般的「保存设置」（`save_settings`）保留
+  当前的 `VoiceInstalled` / `VoiceEnabled`，这两个只由上述命令修改；UI 保存后调 `voice_reload`。
+- 引擎由 `Feature::SpeechTranslation` 解析：服务商（空则主服务商）、协议 `qwen-livetranslate` | `pipeline`、模型、音色
+  （空则预设）；密钥 `feature_keys(SpeechTranslation)`。`qwen-livetranslate` 未填模型时报错（与环境页 `no-model` 一致）。
+  `pipeline` 使用 ASR / 翻译 / TTS 三项功能的设置与密钥。`AppState.speech` 是该功能唯一的 live settings。
+- 设备：输出用 kiku-audio `render_devices()` / `find_vb_cable_input()`；render.rs 中重复的 `active_render_endpoints` 已删除。
+- 写入字幕的说话人存稳定 id `voice-me`（与 `S1` 一样存标识），界面 `speaker.ts` 本地化为「我（同传）」/ Me (interpreted) /
+  自分（通訳）；导出文件里写作 `voice-me`。
+- 设置页「按键同传」区块增加「试听」（`voice_test`，只播到监听设备或默认扬声器）。

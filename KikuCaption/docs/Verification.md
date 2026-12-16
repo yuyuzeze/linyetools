@@ -271,3 +271,20 @@ Tauri 命令（保存服务商不返回密钥、删除后功能回到主服务�
 | `npm run build`（`rust/ui`） | 成功（JS 307 KB / gzip 97 KB） |
 
 新增测试：语音字段默认值、往返、旧 settings.json 不含这些字段仍能读并在读入时修好超范围的音量和时长；同传预设与协议回落；解压安装包能找到 `VBCABLE_Setup_x64.exe`，拒绝 `../` 路径。没有对官网 zip 发请求。
+
+## 2026-12-16 按键同传：两条分支集成
+
+把会话后端（`t3/push-to-talk-translation`：kiku-voice、WASAPI 输出、热键、`voice` 事件、写入字幕）合并进
+`feat/ptt-translate`（配置、安装、界面），并完成 `TODO(integrate)`：设置改用 `UserSettings.voice_*`，引擎按
+「语音同传」功能解析，设备改用 kiku-audio 的枚举，说话人统一为 `voice-me`，一般设置保存不再覆盖同传的安装/启用标记。
+没有启动桌面程序点选，没有真实调用百炼，也没有在 VB-CABLE 上听译音。
+
+| 命令 | 结果 |
+|---|---|
+| `scripts/cargo-ucrt.sh test --workspace` | 377 通过，0 失败，1 忽略（kiku-audio 的真机播放测试）。kiku-app 23、kiku-voice 39、kiku-ai 45 + 7、kiku-config 30、kiku-audio 6 + `real_devices` 2 |
+| `scripts/cargo-ucrt.sh clippy --no-deps --workspace --exclude kiku-recording --tests -- -D warnings` | 无告警（修正 voice_setup.rs 1 处）。kiku-recording 的 `preview.rs` 有 2 处 `chunks_exact` 告警，来自之前的缩略图提交，本次未动 |
+| `scripts/cargo-ucrt.sh build -p kiku-app` | 成功（dev） |
+| `npm run check` / `npm run build`（`rust/ui`） | 0 错误 0 警告 / 成功（JS 307 KB / gzip 97 KB） |
+
+需要在程序里手工确认：百炼 `qwen3.5` / `qwen3.8-livetranslate-flash-realtime` 的真实连接与译音；译音确实从 CABLE Output
+传到会议软件；原声直通与回声保护；热键被占用时的提示；会议中写入字幕与导出；pipeline（OpenAI / DeepSeek）路径。

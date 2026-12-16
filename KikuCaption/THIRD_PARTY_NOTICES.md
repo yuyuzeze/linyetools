@@ -19,10 +19,15 @@ KikuCaption 使用以下第三方组件。各组件版权归其作者所有，�
 | realfft / rustfft（本地热词识别的 fbank 前端） | 3.5.1 / 6.4.1 | MIT / MIT OR Apache-2.0 |
 | Svelte（前端，编译后嵌入 exe） | 5.60.2 | MIT |
 | @tauri-apps/api | 2.13.0 | MIT OR Apache-2.0 |
-| zip（下载后解压 VB-CABLE 安装包；不随包携带驱动。`deflate` 特性带上 zopfli 0.8.4，Apache-2.0） | 2.6.1 | MIT（crates.io `license`，2026-12-16） |
-| tauri-plugin-global-shortcut（按键同传热键，会话侧；2.3.x / 当前 2.x 稳定版 2.4.1） | 2.3.x–2.4.1 | MIT OR Apache-2.0（crates.io 写作 Apache-2.0 OR MIT） |
-| tokio-tungstenite（实时同传 WebSocket，`native-tls`，会话侧） | 0.x（核对 0.30.0） | MIT（该版本 `Cargo.toml` 的 `license`） |
-| futures-util（会话侧） | 0.3（核对 0.3.34） | MIT OR Apache-2.0（该版本 `Cargo.toml` 的 `license`） |
+| zip（下载后解压 VB-CABLE 安装包；不随包携带驱动） | 2.6.1 | MIT |
+| zopfli（zip 的 `deflate` 特性带入） | 0.8.4 | Apache-2.0 |
+| tauri-plugin-global-shortcut（按键同传热键） | 2.4.1 | Apache-2.0 OR MIT |
+| global-hotkey（global-shortcut 插件的底层实现） | 0.8.0 | Apache-2.0 OR MIT |
+| tokio-tungstenite（实时同传 WebSocket，`native-tls`） | 0.30.0 | MIT |
+| tungstenite（tokio-tungstenite 的协议实现） | 0.30.0 | MIT OR Apache-2.0 |
+| futures-util（WebSocket 读写分离） | 0.3.34 | MIT OR Apache-2.0 |
+
+按键同传新增依赖的版本取自 `rust/Cargo.lock`，许可证取自各版本 `Cargo.toml` 的 `license` 字段（2026-12-16 核对）。
 
 VB-CABLE（VB-Audio Virtual Cable）是 VB-Audio 的捐赠软件（donationware）。用户在环境页点「安装」时，程序从 <https://vb-audio.com/Cable/> 指向的官方地址下载 `VBCABLE_Driver_Pack46.zip` 并启动其安装程序。**本程序不附带、不修改该驱动**，许可证与捐赠条款以 VB-Audio 为准。从本程序移除按键同传不会卸载该驱动。
 
