@@ -1,8 +1,9 @@
 //! From a provider profile and a feature choice to the live [`ApiSettings`] of that feature:
 //! which URL each protocol calls, with which model, auth, proxy, timeout and retries.
 
-use crate::chat::ApiSettings;
-use kiku_config::api::{AsrProtocol, ApiProvider, Feature, ResolvedFeature, TtsProtocol};
+use crate::azure::{azure_url, AzureEndpoint};
+use crate::chat::{ApiSettings, AuthMode};
+use kiku_config::api::{AsrProtocol, ApiProvider, Feature, ResolvedFeature, TtsProtocol, AZURE_KEY_HEADER};
 
 /// A request target relative to a provider's base URL.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,6 +23,8 @@ pub enum Endpoint {
     /// model goes in the query; see [`realtime_url`]. Workspace hosts
     /// (`{ws}.cn-beijing.maas.aliyuncs.com`) keep their host.
     DashScopeRealtime,
+    /// An Azure AI Speech address, from the region or the resource endpoint ([`azure_url`]).
+    Azure(AzureEndpoint),
 }
 
 impl Endpoint {
@@ -29,6 +32,8 @@ impl Endpoint {
         match p {
             AsrProtocol::ChatAudio | AsrProtocol::QwenAsr => Self::Chat,
             AsrProtocol::OpenAiTranscriptions => Self::AudioTranscriptions,
+            AsrProtocol::AzureFastTranscription => Self::Azure(AzureEndpoint::FastTranscription),
+            AsrProtocol::AzureShortAudio => Self::Azure(AzureEndpoint::ShortAudio),
         }
     }
 
@@ -36,6 +41,7 @@ impl Endpoint {
         match p {
             TtsProtocol::OpenAiSpeech => Self::AudioSpeech,
             TtsProtocol::DashScopeTts => Self::DashScopeTts,
+            TtsProtocol::AzureTts => Self::Azure(AzureEndpoint::Tts),
         }
     }
 }
@@ -91,6 +97,7 @@ pub fn endpoint_url(base: &str, exact_chat_url: bool, endpoint: Endpoint) -> Res
             };
             url.set_scheme(scheme).map_err(|_| "服务商地址无效。".to_string())?;
         }
+        Endpoint::Azure(_) => return Err("该地址只用于 Azure 语音服务商。".into()),
     }
     url.set_fragment(None);
     Ok(url.to_string())
@@ -111,30 +118,61 @@ pub fn realtime_url(base: &str, exact_chat_url: bool, model: &str) -> Result<Str
     Ok(url.to_string())
 }
 
+/// The URL of `endpoint` for a provider: Azure Speech addresses come from its region or resource
+/// endpoint, everything else from its base URL ([`endpoint_url`]).
+pub fn provider_endpoint_url(provider: &ApiProvider, base_url: &str, endpoint: Endpoint) -> Result<String, String> {
+    match endpoint {
+        Endpoint::Azure(e) => azure_url(&provider.region, base_url, e),
+        _ if provider.is_azure() => Err("Azure 语音服务商只提供语音识别、语音合成和语音同传。".into()),
+        _ => endpoint_url(base_url, provider.exact_chat_url, endpoint),
+    }
+}
+
+/// Auth mode and header name for requests to `provider`. Azure Speech always takes the resource
+/// key in `Ocp-Apim-Subscription-Key` (unless auth is switched off for a private gateway).
+pub fn provider_auth(provider: &ApiProvider) -> (AuthMode, String) {
+    let mode = AuthMode::parse(&provider.auth_mode);
+    if provider.is_azure() && mode != AuthMode::None {
+        return (AuthMode::ApiKeyHeader, AZURE_KEY_HEADER.to_string());
+    }
+    (mode, provider.header_name.clone())
+}
+
 /// The live settings of one feature. `base_url` is the provider's decrypted address. A provider
 /// that cannot serve the feature yields `config_error` (requests fail before sending).
 pub fn settings_for(resolved: &ResolvedFeature, base_url: &str) -> ApiSettings {
+    let azure = resolved.provider.is_azure();
     let endpoint = match resolved.feature {
         Feature::Asr => Endpoint::for_asr(resolved.asr_protocol),
         Feature::Tts => Endpoint::for_tts(resolved.tts_protocol),
         Feature::Translation | Feature::Summary => Endpoint::Chat,
+        // Azure speech translation opens its own WebSocket in the Speech SDK; the voice list is a
+        // reachable https address for status checks.
+        Feature::SpeechTranslation if azure => Endpoint::Azure(AzureEndpoint::Voices),
         // The live-translate WebSocket URL is opened by the voice engine. Chat keeps a
         // reachable https address for provider checks until that endpoint exists.
         Feature::SpeechTranslation => Endpoint::Chat,
     };
-    let (url, config_error) = match endpoint_url(base_url, resolved.provider.exact_chat_url, endpoint) {
-        Ok(u) => (u, None),
-        Err(e) => (String::new(), Some(e)),
+    let unsupported = (!resolved.supported()).then(|| {
+        format!("服务商「{}」不提供这个功能，请在 API 设置里为它选择其他服务商。", resolved.provider.display_name())
+    });
+    let (url, config_error) = match unsupported {
+        Some(e) => (String::new(), Some(e)),
+        None => match provider_endpoint_url(&resolved.provider, base_url, endpoint) {
+            Ok(u) => (u, None),
+            Err(e) => (String::new(), Some(e)),
+        },
     };
     let p = &resolved.provider;
+    let (auth_mode, header_name) = provider_auth(p);
     ApiSettings {
         enabled: true,
         endpoint: url,
         model: resolved.model.clone(),
         // Only chat requests take `api-version` (Azure OpenAI).
         api_version: if endpoint == Endpoint::Chat { p.api_version.trim().to_string() } else { String::new() },
-        auth_mode: crate::chat::AuthMode::parse(&p.auth_mode),
-        header_name: p.header_name.clone(),
+        auth_mode,
+        header_name,
         proxy: p.proxy.clone(),
         timeout_seconds: p.timeout_seconds,
         max_retries: p.max_retries,
@@ -148,17 +186,20 @@ pub fn settings_for(resolved: &ResolvedFeature, base_url: &str) -> ApiSettings {
     }
 }
 
-/// Settings for the provider connection test (`GET {base}/models`).
+/// Settings for the provider connection test: `GET {base}/models`, or for Azure Speech the voice
+/// list (which needs a valid key).
 pub fn probe_settings(provider: &ApiProvider, base_url: &str) -> ApiSettings {
-    let (endpoint, config_error) = match endpoint_url(base_url, provider.exact_chat_url, Endpoint::Models) {
+    let target = if provider.is_azure() { Endpoint::Azure(AzureEndpoint::Voices) } else { Endpoint::Models };
+    let (endpoint, config_error) = match provider_endpoint_url(provider, base_url, target) {
         Ok(u) => (u, None),
         Err(e) => (String::new(), Some(e)),
     };
+    let (auth_mode, header_name) = provider_auth(provider);
     ApiSettings {
         enabled: true,
         endpoint,
-        auth_mode: crate::chat::AuthMode::parse(&provider.auth_mode),
-        header_name: provider.header_name.clone(),
+        auth_mode,
+        header_name,
         proxy: provider.proxy.clone(),
         timeout_seconds: provider.timeout_seconds,
         max_retries: 0,
@@ -170,7 +211,55 @@ pub fn probe_settings(provider: &ApiProvider, base_url: &str) -> ApiSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kiku_config::api::{resolve_feature, ApiFeatures, FeatureSettings, PRESET_BAILIAN, PRESET_CUSTOM, PRESET_OPENAI};
+    use kiku_config::api::{resolve_feature, ApiFeatures, FeatureSettings, PRESET_AZURE, PRESET_BAILIAN, PRESET_CUSTOM, PRESET_OPENAI};
+
+    #[test]
+    fn azure_features_use_region_hosts_and_the_subscription_key_header() {
+        let az = ApiProvider { id: "az".into(), preset: PRESET_AZURE.into(), region: "japaneast".into(), auth_mode: "Bearer".into(), ..ApiProvider::default() };
+        let oa = ApiProvider { id: "oa".into(), preset: PRESET_OPENAI.into(), ..ApiProvider::default() };
+        let providers = vec![az.clone(), oa];
+        let mut features = ApiFeatures::default();
+        features.translation.model = "gpt-5.4-mini".into();
+
+        let asr = settings_for(&resolve_feature(&providers, "az", &features, Feature::Asr).unwrap(), "");
+        assert_eq!(asr.endpoint, "https://japaneast.api.cognitive.microsoft.com/speechtotext/transcriptions:transcribe?api-version=2025-10-15");
+        assert_eq!(asr.asr_protocol, AsrProtocol::AzureFastTranscription);
+        assert_eq!((asr.auth_mode, asr.header_name.as_str()), (AuthMode::ApiKeyHeader, "Ocp-Apim-Subscription-Key"), "even if the profile says Bearer");
+        assert!(asr.config_error.is_none() && asr.api_version.is_empty());
+
+        features.asr.protocol = "azure-short-audio".into();
+        let asr = settings_for(&resolve_feature(&providers, "az", &features, Feature::Asr).unwrap(), "https://res.cognitiveservices.azure.com");
+        assert_eq!(asr.endpoint, "https://res.cognitiveservices.azure.com/stt/speech/recognition/conversation/cognitiveservices/v1");
+
+        let tts = settings_for(&resolve_feature(&providers, "az", &features, Feature::Tts).unwrap(), "");
+        assert_eq!((tts.endpoint.as_str(), tts.tts_protocol, tts.voice.as_str()), ("https://japaneast.tts.speech.microsoft.com/cognitiveservices/v1", TtsProtocol::AzureTts, "en-US-AvaMultilingualNeural"));
+
+        let st = settings_for(&resolve_feature(&providers, "az", &features, Feature::SpeechTranslation).unwrap(), "");
+        assert_eq!(st.endpoint, "https://japaneast.tts.speech.microsoft.com/cognitiveservices/voices/list");
+
+        // Translation skips the Azure primary and uses the provider that has chat models.
+        let tr = settings_for(&resolve_feature(&providers, "az", &features, Feature::Translation).unwrap(), "https://api.openai.com/v1");
+        assert_eq!(tr.endpoint, "https://api.openai.com/v1/chat/completions");
+        // Pinned to Azure anyway: a clear configuration error, nothing is sent.
+        features.summary.provider_id = "az".into();
+        let summary = settings_for(&resolve_feature(&providers, "az", &features, Feature::Summary).unwrap(), "");
+        assert!(summary.config_error.unwrap().contains("不提供"));
+        assert!(summary.endpoint.is_empty());
+
+        // No region and no endpoint.
+        let bare = ApiProvider { region: String::new(), ..az.clone() };
+        let tts = settings_for(&resolve_feature(std::slice::from_ref(&bare), "az", &features, Feature::Tts).unwrap(), "");
+        assert!(tts.config_error.unwrap().contains("区域"));
+
+        let probe = probe_settings(&az, "");
+        assert_eq!(probe.endpoint, "https://japaneast.tts.speech.microsoft.com/cognitiveservices/voices/list");
+        assert_eq!(probe.header_name, "Ocp-Apim-Subscription-Key");
+        assert!(probe_settings(&bare, "").config_error.is_some());
+        let none = ApiProvider { auth_mode: "None".into(), ..az };
+        assert_eq!(provider_auth(&none).0, AuthMode::None, "a private gateway without a key");
+        assert!(provider_endpoint_url(&none, "", Endpoint::Chat).is_err());
+        assert!(endpoint_url("https://x.example", false, Endpoint::Azure(AzureEndpoint::Tts)).is_err());
+    }
 
     #[test]
     fn urls_per_protocol() {

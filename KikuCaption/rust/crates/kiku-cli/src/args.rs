@@ -77,8 +77,9 @@ pub struct Cli {
     /// ASR 认证：Bearer、ApiKeyHeader 或 None。也可用环境变量 KIKU_ASR_AUTH_MODE。
     #[arg(long, global = true)]
     asr_auth_mode: Option<String>,
-    /// ASR 协议：chat-audio（默认，聊天接口 + input_audio）、qwen-asr、openai-transcriptions。
-    /// 也可用环境变量 KIKU_ASR_PROTOCOL。--asr-endpoint 是该协议的完整请求 URL。
+    /// ASR 协议：chat-audio（默认，聊天接口 + input_audio）、qwen-asr、openai-transcriptions、
+    /// azure-fast-transcription、azure-short-audio。也可用环境变量 KIKU_ASR_PROTOCOL。
+    /// --asr-endpoint 是该协议的完整请求 URL。
     #[arg(long, global = true)]
     asr_protocol: Option<String>,
 
@@ -102,7 +103,7 @@ pub struct Cli {
     /// 语音合成 API Key。请优先用环境变量 KIKU_TTS_API_KEY。不会被打印。
     #[arg(long, global = true)]
     tts_api_key: Option<String>,
-    /// 语音合成协议：openai-speech（默认）、dashscope-tts。也可用环境变量 KIKU_TTS_PROTOCOL。
+    /// 语音合成协议：openai-speech（默认）、dashscope-tts、azure-tts。也可用环境变量 KIKU_TTS_PROTOCOL。
     #[arg(long, global = true)]
     tts_protocol: Option<String>,
 }
@@ -175,7 +176,7 @@ pub enum Command {
         /// 输出文件，例如 speech.wav。
         #[arg(long)]
         out: PathBuf,
-        /// 音色（openai-speech 如 alloy，dashscope-tts 如 Cherry）。
+        /// 音色（openai-speech 如 alloy，dashscope-tts 如 Cherry，azure-tts 如 ja-JP-NanamiNeural）。
         /// 也可用环境变量 KIKU_TTS_VOICE。
         #[arg(long)]
         voice: Option<String>,

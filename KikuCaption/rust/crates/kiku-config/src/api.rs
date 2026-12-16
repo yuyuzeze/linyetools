@@ -15,9 +15,15 @@ use serde::{Deserialize, Serialize};
 pub const PRESET_BAILIAN: &str = "bailian";
 pub const PRESET_OPENAI: &str = "openai";
 pub const PRESET_CUSTOM: &str = "custom";
+/// Azure AI Speech (also offered as Microsoft Foundry Speech): speech recognition, text-to-speech
+/// and speech translation only, keyed by a resource key and a region (or a resource endpoint).
+pub const PRESET_AZURE: &str = "azure";
 /// A preset earlier versions offered. Saved profiles with it load as [`PRESET_CUSTOM`] (its chat API
 /// is OpenAI-compatible); see [`ApiProvider::normalize`].
 pub const LEGACY_PRESET_DEEPSEEK: &str = "deepseek";
+
+/// The Azure AI Services key header.
+pub const AZURE_KEY_HEADER: &str = "Ocp-Apim-Subscription-Key";
 
 /// `ApiSettingsVersion` after the legacy fields were migrated into providers.
 pub const API_SETTINGS_VERSION: i32 = 1;
@@ -40,16 +46,24 @@ pub enum AsrProtocol {
     QwenAsr,
     /// `POST {base}/audio/transcriptions`, multipart (OpenAI `gpt-transcribe`, `gpt-4o-*-transcribe`).
     OpenAiTranscriptions,
+    /// Azure AI Speech fast transcription: multipart `audio` + `definition` (locales or language
+    /// identification, phrase list). No model.
+    AzureFastTranscription,
+    /// Azure AI Speech REST API for short audio (≤ 60 s, one locale, no language identification,
+    /// no phrase list). No model.
+    AzureShortAudio,
 }
 
 impl AsrProtocol {
-    pub const ALL: [Self; 3] = [Self::ChatAudio, Self::QwenAsr, Self::OpenAiTranscriptions];
+    pub const ALL: [Self; 5] = [Self::ChatAudio, Self::QwenAsr, Self::OpenAiTranscriptions, Self::AzureFastTranscription, Self::AzureShortAudio];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Self::ChatAudio => "chat-audio",
             Self::QwenAsr => "qwen-asr",
             Self::OpenAiTranscriptions => "openai-transcriptions",
+            Self::AzureFastTranscription => "azure-fast-transcription",
+            Self::AzureShortAudio => "azure-short-audio",
         }
     }
 
@@ -57,14 +71,19 @@ impl AsrProtocol {
         Self::ALL.into_iter().find(|p| p.as_str().eq_ignore_ascii_case(s.trim()))
     }
 
-    /// False when the endpoint has no model field.
+    /// False when the endpoint has no model field (Azure Speech).
     pub fn needs_model(self) -> bool {
-        true
+        !self.is_azure()
     }
 
-    /// The dictionary reaches the model (prompt, context or vocabulary hint).
+    /// The dictionary reaches the model (prompt, context, vocabulary hint or phrase list).
     pub fn supports_hints(self) -> bool {
-        true
+        !matches!(self, Self::AzureShortAudio)
+    }
+
+    /// Only an Azure Speech provider speaks this protocol (and it speaks no other).
+    pub fn is_azure(self) -> bool {
+        matches!(self, Self::AzureFastTranscription | Self::AzureShortAudio)
     }
 }
 
@@ -77,15 +96,19 @@ pub enum TtsProtocol {
     /// DashScope native `POST {host}/api/v1/services/aigc/multimodal-generation/generation`
     /// → `output.audio.url` (Alibaba Cloud Bailian `qwen3-tts-flash`).
     DashScopeTts,
+    /// Azure AI Speech text-to-speech REST: SSML in, `riff-24khz-16bit-mono-pcm` out. No model;
+    /// the voice is a neural voice name such as `ja-JP-NanamiNeural`.
+    AzureTts,
 }
 
 impl TtsProtocol {
-    pub const ALL: [Self; 2] = [Self::OpenAiSpeech, Self::DashScopeTts];
+    pub const ALL: [Self; 3] = [Self::OpenAiSpeech, Self::DashScopeTts, Self::AzureTts];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Self::OpenAiSpeech => "openai-speech",
             Self::DashScopeTts => "dashscope-tts",
+            Self::AzureTts => "azure-tts",
         }
     }
 
@@ -94,7 +117,11 @@ impl TtsProtocol {
     }
 
     pub fn needs_model(self) -> bool {
-        true
+        !self.is_azure()
+    }
+
+    pub fn is_azure(self) -> bool {
+        matches!(self, Self::AzureTts)
     }
 }
 
@@ -117,15 +144,19 @@ pub enum VoiceProtocol {
     /// No live-translate model: speech recognition, then translation, then TTS.
     #[default]
     Pipeline,
+    /// Azure AI Speech translation through the Speech SDK's native library (a downloaded
+    /// component): speech in, translated text and synthesized speech out, in one service call.
+    AzureSpeechTranslation,
 }
 
 impl VoiceProtocol {
-    pub const ALL: [Self; 2] = [Self::QwenLiveTranslate, Self::Pipeline];
+    pub const ALL: [Self; 3] = [Self::QwenLiveTranslate, Self::Pipeline, Self::AzureSpeechTranslation];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Self::QwenLiveTranslate => "qwen-livetranslate",
             Self::Pipeline => "pipeline",
+            Self::AzureSpeechTranslation => "azure-speech-translation",
         }
     }
 
@@ -136,6 +167,10 @@ impl VoiceProtocol {
     /// The speech-translation feature itself names a model. Pipeline uses ASR, translation and TTS.
     pub fn needs_model(self) -> bool {
         matches!(self, Self::QwenLiveTranslate)
+    }
+
+    pub fn is_azure(self) -> bool {
+        matches!(self, Self::AzureSpeechTranslation)
     }
 }
 
@@ -175,10 +210,13 @@ impl Feature {
 pub struct ApiProvider {
     /// `[a-z0-9-]`, unique; names the secret files.
     pub id: String,
-    /// `bailian` | `openai` | `custom` (an old `deepseek` loads as `custom`).
+    /// `bailian` | `openai` | `azure` | `custom` (an old `deepseek` loads as `custom`).
     pub preset: String,
     pub name: String,
-    /// Bailian only: `cn` (Beijing), `intl` (Singapore) or `us` (Virginia). Fills the base URL.
+    /// Bailian: `cn` (Beijing), `intl` (Singapore) or `us` (Virginia); fills the base URL.
+    /// Azure: the resource's region (`eastus`, `japaneast`, …); not secret. With Azure the stored
+    /// base URL is optional and, when set, is the resource endpoint that overrides the region
+    /// (`https://<name>.cognitiveservices.azure.com`, sovereign clouds, private endpoints).
     pub region: String,
     /// Bailian only, optional: a workspace id for the workspace-specific host.
     pub workspace_id: String,
@@ -220,6 +258,10 @@ impl ApiProvider {
         preset(&self.preset)
     }
 
+    pub fn is_azure(&self) -> bool {
+        self.preset == PRESET_AZURE
+    }
+
     pub fn dialect(&self) -> ChatDialect {
         if self.preset == PRESET_OPENAI { ChatDialect::OpenAi } else { ChatDialect::Classic }
     }
@@ -248,9 +290,19 @@ impl ApiProvider {
         if find_preset(&self.preset).is_none() {
             self.preset = PRESET_CUSTOM.into();
         }
+        if self.is_azure() {
+            let region = self.region.trim().to_ascii_lowercase();
+            self.region = if valid_azure_region(&region) { region } else { String::new() };
+        }
         self.timeout_seconds = self.timeout_seconds.clamp(*PROVIDER_TIMEOUT_SECONDS.start(), *PROVIDER_TIMEOUT_SECONDS.end());
         self.max_retries = self.max_retries.clamp(*PROVIDER_MAX_RETRIES.start(), *PROVIDER_MAX_RETRIES.end());
     }
+}
+
+/// An Azure region name as the portal shows it (`eastus`, `japaneast`, `chinaeast2`): it becomes
+/// part of a host name, so only lowercase letters and digits.
+pub fn valid_azure_region(region: &str) -> bool {
+    (2..=40).contains(&region.len()) && region.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
 }
 
 /// `true` for ids safe to use in a file name.
@@ -354,6 +406,21 @@ const fn chat(model: &'static str, models: &'static [&'static str]) -> Option<Fe
     Some(FeaturePreset { protocol: "", model, models, voice: "", voices: &[] })
 }
 
+/// Azure Speech voices offered as suggestions (verified on the language-support page, 2026-12-16).
+/// The multilingual voice speaks the language of the text, so it is the TTS default.
+pub const AZURE_VOICES: &[&str] = &[
+    "en-US-AvaMultilingualNeural",
+    "ja-JP-NanamiNeural",
+    "en-US-AvaNeural",
+    "en-US-JennyNeural",
+    "zh-CN-XiaoxiaoNeural",
+    "zh-TW-HsiaoChenNeural",
+    "ko-KR-SunHiNeural",
+    "fr-FR-DeniseNeural",
+    "de-DE-KatjaNeural",
+    "es-ES-ElviraNeural",
+];
+
 /// OpenAI and custom providers have no live-translate model.
 const fn pipeline_voice() -> FeaturePreset {
     FeaturePreset { protocol: "pipeline", model: "", models: &[], voice: "", voices: &[] }
@@ -364,8 +431,11 @@ pub struct Preset {
     pub id: &'static str,
     /// Shown in the UI (the UI localizes `Api.Preset.<id>`; this is the fallback).
     pub name: &'static str,
-    /// `(region id, base URL)`; the first is the default. Empty for `custom`.
+    /// `(region id, base URL)`; the first is the default. Empty for `custom` and `azure`.
     pub regions: &'static [(&'static str, &'static str)],
+    /// The region is typed in (Azure: dozens of regions, none implies an address); the base URL
+    /// is then optional.
+    pub free_region: bool,
     pub asr: Option<FeaturePreset>,
     pub translation: Option<FeaturePreset>,
     pub summary: Option<FeaturePreset>,
@@ -384,6 +454,11 @@ impl Preset {
             Feature::Tts => self.tts.as_ref(),
             Feature::SpeechTranslation => self.speech_translation.as_ref(),
         }
+    }
+
+    /// The preset can serve `f` at all (Azure Speech has no chat models: no translation, no summary).
+    pub fn supports(&self, f: Feature) -> bool {
+        self.feature(f).is_some()
     }
 
     /// Base URL for a region (and, for Bailian, an optional workspace id).
@@ -410,7 +485,7 @@ fn valid_workspace_id(ws: &str) -> bool {
 }
 
 /// Verified on 2026-12-15; see docs/Rust.md "API 设置" for the sources and caveats.
-pub const PRESETS: [Preset; 3] = [
+pub const PRESETS: [Preset; 4] = [
     Preset {
         id: PRESET_BAILIAN,
         name: "阿里云百炼（通义）",
@@ -436,6 +511,7 @@ pub const PRESETS: [Preset; 3] = [
             voice: "Tina",
             voices: &["Tina"],
         }),
+        free_region: false,
         docs: &[
             "https://help.aliyun.com/en/model-studio/base-url",
             "https://help.aliyun.com/en/model-studio/qwen-asr-api-reference",
@@ -464,11 +540,30 @@ pub const PRESETS: [Preset; 3] = [
             voices: &["alloy", "ash", "ballad", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer", "verse", "marin", "cedar"],
         }),
         speech_translation: Some(pipeline_voice()),
+        free_region: false,
         docs: &[
             "https://developers.openai.com/api/docs/guides/speech-to-text",
             "https://developers.openai.com/api/docs/guides/text-to-speech",
             "https://developers.openai.com/api/docs/models/gpt-5.4-mini",
             "https://developers.openai.com/api/docs/deprecations",
+        ],
+    },
+    Preset {
+        id: PRESET_AZURE,
+        name: "Azure AI Speech",
+        regions: &[],
+        asr: Some(FeaturePreset { protocol: "azure-fast-transcription", model: "", models: &[], voice: "", voices: &[] }),
+        translation: None,
+        summary: None,
+        tts: Some(FeaturePreset { protocol: "azure-tts", model: "", models: &[], voice: "en-US-AvaMultilingualNeural", voices: AZURE_VOICES }),
+        // Empty voice: a default neural voice per target language.
+        speech_translation: Some(FeaturePreset { protocol: "azure-speech-translation", model: "", models: &[], voice: "", voices: AZURE_VOICES }),
+        free_region: true,
+        docs: &[
+            "https://learn.microsoft.com/en-us/azure/ai-services/speech-service/fast-transcription-create",
+            "https://learn.microsoft.com/en-us/azure/ai-services/speech-service/rest-speech-to-text-short",
+            "https://learn.microsoft.com/en-us/azure/ai-services/speech-service/rest-text-to-speech",
+            "https://learn.microsoft.com/en-us/azure/ai-services/speech-service/how-to-translate-speech",
         ],
     },
     Preset {
@@ -480,6 +575,7 @@ pub const PRESETS: [Preset; 3] = [
         summary: chat("", &[]),
         tts: Some(FeaturePreset { protocol: "openai-speech", model: "", models: &[], voice: "", voices: &[] }),
         speech_translation: Some(pipeline_voice()),
+        free_region: false,
         docs: &[],
     },
 ];
@@ -496,6 +592,18 @@ pub fn preset(id: &str) -> &'static Preset {
 /// A provider filled from a preset (region default, recommended timeout).
 pub fn provider_from_preset(preset_id: &str, region: &str) -> ApiProvider {
     let p = preset(preset_id);
+    if p.id == PRESET_AZURE {
+        let region = region.trim().to_ascii_lowercase();
+        return ApiProvider {
+            id: new_provider_id(),
+            preset: p.id.into(),
+            name: p.name.into(),
+            region: if valid_azure_region(&region) { region } else { String::new() },
+            auth_mode: "ApiKeyHeader".into(),
+            header_name: AZURE_KEY_HEADER.into(),
+            ..ApiProvider::default()
+        };
+    }
     let region = if p.regions.iter().any(|(id, _)| *id == region) {
         region.to_string()
     } else {
@@ -562,20 +670,33 @@ pub struct ResolvedFeature {
     pub max_concurrency: i32,
 }
 
-/// The provider for `feature`: its own when it names an existing one, otherwise the primary,
-/// otherwise the first provider. `None` when there are no providers.
+/// The provider for `feature`: its own when it names an existing one; otherwise the primary when
+/// its preset can serve the feature, else the first provider that can, else the primary (or the
+/// first provider) anyway, which then reports the feature as unsupported. `None` when there are no
+/// providers. A saved protocol of the wrong family (an Azure protocol on another provider or the
+/// reverse) is replaced by the provider preset's default.
 pub fn resolve_feature(providers: &[ApiProvider], primary_id: &str, features: &ApiFeatures, feature: Feature) -> Option<ResolvedFeature> {
     let fs = features.get(feature);
     let by_id = |id: &str| providers.iter().find(|p| !id.is_empty() && p.id == id);
-    let provider = by_id(&fs.provider_id).or_else(|| by_id(primary_id)).or_else(|| providers.first())?.clone();
+    let serves = |p: &&ApiProvider| p.preset().supports(feature);
+    let provider = by_id(&fs.provider_id)
+        .or_else(|| by_id(primary_id).filter(serves))
+        .or_else(|| providers.iter().find(serves))
+        .or_else(|| by_id(primary_id))
+        .or_else(|| providers.first())?
+        .clone();
+    let azure = provider.is_azure();
     let preset = provider.preset().feature(feature).copied();
     let asr_protocol = AsrProtocol::parse(&fs.protocol)
+        .filter(|p| p.is_azure() == azure)
         .or_else(|| preset.and_then(|p| AsrProtocol::parse(p.protocol)))
         .unwrap_or_default();
     let tts_protocol = TtsProtocol::parse(&fs.protocol)
+        .filter(|p| p.is_azure() == azure)
         .or_else(|| preset.and_then(|p| TtsProtocol::parse(p.protocol)))
         .unwrap_or_default();
     let voice_protocol = VoiceProtocol::parse(&fs.protocol)
+        .filter(|p| p.is_azure() == azure)
         .or_else(|| preset.and_then(|p| VoiceProtocol::parse(p.protocol)))
         .unwrap_or_default();
     let voice = if fs.voice.trim().is_empty() { preset.map(|p| p.voice.to_string()).unwrap_or_default() } else { fs.voice.trim().to_string() };
@@ -592,6 +713,11 @@ pub fn resolve_feature(providers: &[ApiProvider], primary_id: &str, features: &A
 }
 
 impl ResolvedFeature {
+    /// The provider's preset offers this feature (Azure Speech: not translation or summary).
+    pub fn supported(&self) -> bool {
+        self.provider.preset().supports(self.feature)
+    }
+
     /// The feature can send a request without a model name.
     pub fn model_ok(&self) -> bool {
         match self.feature {
@@ -1091,6 +1217,69 @@ mod tests {
         assert_eq!(loaded.primary_provider_id, "p1");
         assert_eq!(loaded.api_features.asr.max_concurrency, 8);
         assert_eq!(loaded.translation_model, "gpt-x", "legacy fields are kept");
+    }
+
+    #[test]
+    fn azure_preset_serves_only_speech_features() {
+        let az = preset(PRESET_AZURE);
+        assert!(az.free_region && az.regions.is_empty());
+        assert!(az.supports(Feature::Asr) && az.supports(Feature::Tts) && az.supports(Feature::SpeechTranslation));
+        assert!(!az.supports(Feature::Translation) && !az.supports(Feature::Summary));
+        assert_eq!(az.base_url("eastus", ""), "", "no base URL: addresses come from the region");
+        let keep = FeatureSettings::default();
+        let asr = feature_from_preset(PRESET_AZURE, Feature::Asr, "p", &keep);
+        assert_eq!((asr.protocol.as_str(), asr.model.as_str()), ("azure-fast-transcription", ""));
+        let tts = feature_from_preset(PRESET_AZURE, Feature::Tts, "p", &keep);
+        assert_eq!((tts.protocol.as_str(), tts.voice.as_str()), ("azure-tts", "en-US-AvaMultilingualNeural"));
+        let st = feature_from_preset(PRESET_AZURE, Feature::SpeechTranslation, "p", &keep);
+        assert_eq!((st.protocol.as_str(), st.voice.as_str()), ("azure-speech-translation", ""));
+        assert!(feature_from_preset(PRESET_AZURE, Feature::Translation, "p", &keep).model.is_empty());
+
+        let p = provider_from_preset(PRESET_AZURE, " JapanEast ");
+        assert_eq!((p.region.as_str(), p.auth_mode.as_str(), p.header_name.as_str()), ("japaneast", "ApiKeyHeader", AZURE_KEY_HEADER));
+        assert_eq!(provider_from_preset(PRESET_AZURE, "east us").region, "");
+        assert!(valid_azure_region("chinaeast2") && !valid_azure_region("x") && !valid_azure_region("east-us") && !valid_azure_region("a.b"));
+        let mut odd = ApiProvider { preset: PRESET_AZURE.into(), region: "WestEurope".into(), ..ApiProvider::default() };
+        odd.normalize();
+        assert_eq!(odd.region, "westeurope");
+        odd.region = "../x".into();
+        odd.normalize();
+        assert_eq!(odd.region, "");
+    }
+
+    #[test]
+    fn features_skip_providers_that_cannot_serve_them() {
+        let az = ApiProvider { id: "az".into(), preset: PRESET_AZURE.into(), region: "eastus".into(), ..ApiProvider::default() };
+        let bl = ApiProvider { id: "bl".into(), preset: PRESET_BAILIAN.into(), ..ApiProvider::default() };
+        let mut features = ApiFeatures::default();
+        // Azure is primary: speech features use it, chat features the first provider that has chat.
+        let providers = vec![az.clone(), bl.clone()];
+        assert_eq!(resolve_feature(&providers, "az", &features, Feature::Asr).unwrap().provider.id, "az");
+        let tr = resolve_feature(&providers, "az", &features, Feature::Translation).unwrap();
+        assert_eq!(tr.provider.id, "bl");
+        assert!(tr.supported());
+        // Only Azure: translation still resolves (to show "not supported"), but is not supported.
+        let tr = resolve_feature(std::slice::from_ref(&az), "az", &features, Feature::Translation).unwrap();
+        assert_eq!(tr.provider.id, "az");
+        assert!(!tr.supported());
+        // An explicit choice is kept even when it cannot serve the feature.
+        features.summary.provider_id = "az".into();
+        assert!(!resolve_feature(&providers, "bl", &features, Feature::Summary).unwrap().supported());
+
+        // Azure protocols on Azure; another family's saved protocol falls back to the preset's.
+        features.asr = FeatureSettings { provider_id: "az".into(), protocol: "qwen-asr".into(), ..FeatureSettings::default() };
+        let asr = resolve_feature(&providers, "bl", &features, Feature::Asr).unwrap();
+        assert_eq!(asr.asr_protocol, AsrProtocol::AzureFastTranscription);
+        assert!(asr.model_ok(), "Azure ASR has no model field");
+        features.asr = FeatureSettings { provider_id: "bl".into(), protocol: "azure-short-audio".into(), ..FeatureSettings::default() };
+        assert_eq!(resolve_feature(&providers, "bl", &features, Feature::Asr).unwrap().asr_protocol, AsrProtocol::QwenAsr);
+        features.tts = FeatureSettings { provider_id: "az".into(), protocol: "openai-speech".into(), ..FeatureSettings::default() };
+        let tts = resolve_feature(&providers, "bl", &features, Feature::Tts).unwrap();
+        assert_eq!((tts.tts_protocol, tts.model_ok()), (TtsProtocol::AzureTts, true));
+        features.speech_translation = FeatureSettings { provider_id: "az".into(), protocol: "pipeline".into(), ..FeatureSettings::default() };
+        let st = resolve_feature(&providers, "bl", &features, Feature::SpeechTranslation).unwrap();
+        assert_eq!((st.voice_protocol, st.model_ok(), st.voice.as_str()), (VoiceProtocol::AzureSpeechTranslation, true, ""));
+        assert!(AsrProtocol::AzureShortAudio.is_azure() && !AsrProtocol::AzureShortAudio.supports_hints() && AsrProtocol::AzureFastTranscription.supports_hints());
     }
 
     #[test]

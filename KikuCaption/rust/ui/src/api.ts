@@ -257,7 +257,7 @@ export interface Dictionary {
 /** A provider profile (`settings.json` → `ApiProviders`). Base URL and key are DPAPI secrets. */
 export interface ApiProvider {
   Id: string;
-  /** bailian | openai | custom */
+  /** bailian | openai | azure | custom */
   Preset: string;
   Name: string;
   Region: string;
@@ -300,13 +300,15 @@ export const FEATURE_FIELD: Record<FeatureKey, keyof ApiFeatures> = {
   "speech-translation": "SpeechTranslation",
 };
 
-export const ASR_PROTOCOLS = ["chat-audio", "qwen-asr", "openai-transcriptions"];
-export const TTS_PROTOCOLS = ["openai-speech", "dashscope-tts"];
-export const VOICE_PROTOCOLS = ["qwen-livetranslate", "pipeline"];
+export const ASR_PROTOCOLS = ["chat-audio", "qwen-asr", "openai-transcriptions", "azure-fast-transcription", "azure-short-audio"];
+export const TTS_PROTOCOLS = ["openai-speech", "dashscope-tts", "azure-tts"];
+export const VOICE_PROTOCOLS = ["qwen-livetranslate", "pipeline", "azure-speech-translation"];
 /** ASR / TTS protocols whose endpoint takes no model name. */
-export const NO_MODEL_PROTOCOLS: string[] = [];
+export const NO_MODEL_PROTOCOLS: string[] = ["azure-fast-transcription", "azure-short-audio", "azure-tts"];
 /** ASR protocols that cannot pass the dictionary to the recognizer. */
-export const NO_HINT_PROTOCOLS: string[] = [];
+export const NO_HINT_PROTOCOLS: string[] = ["azure-short-audio"];
+/** Only an Azure Speech provider speaks these (and it speaks no others). */
+export const isAzureProtocol = (p: string) => p.startsWith("azure-");
 
 export interface FeaturePresetView {
   protocol: string;
@@ -320,6 +322,8 @@ export interface PresetView {
   id: string;
   name: string;
   regions: { id: string; baseUrl: string }[];
+  /** The region is typed in and the base URL is optional (Azure Speech). */
+  freeRegion: boolean;
   asr: FeaturePresetView | null;
   translation: FeaturePresetView | null;
   summary: FeaturePresetView | null;

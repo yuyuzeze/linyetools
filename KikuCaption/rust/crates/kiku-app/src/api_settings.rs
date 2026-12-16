@@ -47,6 +47,8 @@ pub(crate) struct PresetView {
     id: &'static str,
     name: &'static str,
     regions: Vec<RegionView>,
+    /// The region is typed in and the base URL is optional (Azure Speech).
+    free_region: bool,
     asr: Option<FeaturePresetView>,
     translation: Option<FeaturePresetView>,
     summary: Option<FeaturePresetView>,
@@ -88,6 +90,7 @@ fn presets() -> Vec<PresetView> {
             id: p.id,
             name: p.name,
             regions: p.regions.iter().map(|(id, url)| RegionView { id, base_url: url }).collect(),
+            free_region: p.free_region,
             asr: p.asr.as_ref().map(Into::into),
             translation: p.translation.as_ref().map(Into::into),
             summary: p.summary.as_ref().map(Into::into),
@@ -129,6 +132,25 @@ fn validate_base_url(url: &str) -> Res<()> {
     Ok(())
 }
 
+/// The address rules of `provider`'s preset. Azure Speech: a region (`eastus`) or a resource
+/// endpoint (or both; the endpoint wins); the region is normalized in place. Others: an https base URL.
+fn check_address(provider: &mut ApiProvider, base_url: &str) -> Res<()> {
+    if provider.preset != kiku_config::api::PRESET_AZURE {
+        return validate_base_url(base_url);
+    }
+    provider.region = provider.region.trim().to_ascii_lowercase();
+    if !provider.region.is_empty() && !kiku_config::api::valid_azure_region(&provider.region) {
+        return Err("Azure 区域名无效：请填写门户里显示的区域名，例如 eastus、japaneast。".into());
+    }
+    if base_url.is_empty() {
+        if provider.region.is_empty() {
+            return Err("请填写 Azure 区域，或填写资源终结点。".into());
+        }
+        return Ok(());
+    }
+    validate_base_url(base_url)
+}
+
 /// `Some(true)` for an https URL with a host, `Some(false)` for another scheme, `None` if invalid.
 fn reqwest_free_parse(url: &str) -> Option<bool> {
     let (scheme, rest) = url.trim().split_once("://")?;
@@ -144,8 +166,8 @@ fn reqwest_free_parse(url: &str) -> Option<bool> {
 #[tauri::command]
 pub(crate) fn save_api_provider(state: State<AppState>, provider: ApiProvider, base_url: String, key: Option<String>) -> Res<ApiProvider> {
     let base_url = base_url.trim().to_string();
-    validate_base_url(&base_url)?;
     let mut provider = provider;
+    check_address(&mut provider, &base_url)?;
     if provider.id.is_empty() {
         provider.id = new_provider_id();
     }
@@ -166,7 +188,12 @@ pub(crate) fn save_api_provider(state: State<AppState>, provider: ApiProvider, b
         return Err("请填写认证头名称。".into());
     }
     provider.normalize();
-    state.secrets.save_provider_url(&provider.id, &base_url).map_err(|e| e.to_string())?;
+    if base_url.is_empty() {
+        // Azure without a resource endpoint: the region gives the addresses.
+        state.secrets.delete_provider_url(&provider.id).map_err(|e| e.to_string())?;
+    } else {
+        state.secrets.save_provider_url(&provider.id, &base_url).map_err(|e| e.to_string())?;
+    }
     if let Some(key) = key.map(|k| k.trim().to_string()).filter(|k| !k.is_empty()) {
         state.secrets.save_provider_key(&provider.id, &key).map_err(|e| e.to_string())?;
     }
@@ -377,6 +404,7 @@ async fn test_speech_translation(state: &AppState) -> Res<FeatureTestResult> {
             let status = probe_provider(state, &resolved.provider.id).await?;
             Ok(text_result(format!("{} · {status}", resolved.model)))
         }
+        VoiceProtocol::AzureSpeechTranslation => Err("InvalidConfig".into()),
         VoiceProtocol::Pipeline => {
             let asr = run_basic_feature(state, Feature::Asr).await.map_err(|e| format!("{e}:asr"))?;
             let translation = run_basic_feature(state, Feature::Translation).await.map_err(|e| format!("{e}:translation"))?;
@@ -401,6 +429,20 @@ mod tests {
         assert!(validate_base_url("http://api.example/v1").unwrap_err().contains("https"));
         assert!(validate_base_url("api.example").is_err());
         assert!(validate_base_url("https:///x").is_err());
+    }
+
+    #[test]
+    fn azure_needs_a_region_or_an_endpoint() {
+        let azure = |region: &str| ApiProvider { preset: kiku_config::api::PRESET_AZURE.into(), region: region.into(), ..ApiProvider::default() };
+        let mut p = azure(" JapanEast ");
+        assert!(check_address(&mut p, "").is_ok());
+        assert_eq!(p.region, "japaneast");
+        assert!(check_address(&mut azure(""), "").unwrap_err().contains("区域"));
+        assert!(check_address(&mut azure(""), "https://res.cognitiveservices.azure.com").is_ok());
+        assert!(check_address(&mut azure("eastus"), "http://res.example").is_err());
+        assert!(check_address(&mut azure("east us"), "").is_err());
+        let mut custom = ApiProvider::default();
+        assert!(check_address(&mut custom, "").is_err(), "other presets still need a base URL");
     }
 
     #[test]
@@ -430,14 +472,18 @@ mod tests {
     #[test]
     fn presets_are_exposed() {
         let p = presets();
-        assert_eq!(p.len(), 3);
+        assert_eq!(p.len(), 4);
         assert_eq!(p[0].id, "bailian");
         assert_eq!(p[0].regions.len(), 3);
         assert!(p.iter().all(|p| p.id != "deepseek"));
-        assert_eq!(p[2].asr.as_ref().unwrap().protocol, "chat-audio");
+        assert_eq!(p[2].id, "azure");
+        assert!(p[2].free_region && p[2].translation.is_none() && p[2].summary.is_none());
+        assert_eq!(p[2].asr.as_ref().unwrap().protocol, "azure-fast-transcription");
+        assert_eq!(p[3].asr.as_ref().unwrap().protocol, "chat-audio");
         assert_eq!(p[0].speech_translation.as_ref().unwrap().voice, "Tina");
         assert_eq!(p[0].speech_translation.as_ref().unwrap().model, "qwen3.5-livetranslate-flash-realtime");
         assert_eq!(p[1].speech_translation.as_ref().unwrap().protocol, "pipeline");
-        assert_eq!(p[2].speech_translation.as_ref().unwrap().protocol, "pipeline");
+        assert_eq!(p[3].speech_translation.as_ref().unwrap().protocol, "pipeline");
+        assert_eq!(p[2].speech_translation.as_ref().unwrap().protocol, "azure-speech-translation");
     }
 }

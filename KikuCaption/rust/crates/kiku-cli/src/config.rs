@@ -334,6 +334,13 @@ pub(crate) fn resolve_api(
         None => ChatDialect::Classic,
     };
     let voice = pick(&flags.voice, &env.voice, app.map(|a| a.voice.as_str()), "");
+    // An ad-hoc Azure Speech endpoint takes the resource key in its own header.
+    let azure = protocol.is_some_and(|p| AsrProtocol::parse(p).is_some_and(|p| p.is_azure()) || TtsProtocol::parse(p).is_some_and(|p| p.is_azure()));
+    let (auth_mode, header_name) = if azure && app_proto.is_none() && auth_mode != AuthMode::None {
+        (AuthMode::ApiKeyHeader, kiku_config::api::AZURE_KEY_HEADER.to_string())
+    } else {
+        (auth_mode, header_name)
+    };
     Ok(ResolvedApi {
         endpoint,
         model,
@@ -487,8 +494,9 @@ pub(crate) fn load_app_snapshot_from(
                 config_error: live.config_error,
                 model: resolved.model.clone(),
                 api_key: SecretString::new(key),
-                auth_mode: p.auth_mode.clone(),
-                header_name: p.header_name.clone(),
+                // Azure Speech always uses its key header (see `kiku_ai::provider_auth`).
+                auth_mode: live.auth_mode.as_str().to_string(),
+                header_name: live.header_name.clone(),
                 proxy: p.proxy.clone(),
                 api_version: live.api_version,
                 timeout_seconds: p.timeout_seconds,
@@ -716,6 +724,9 @@ mod tests {
         assert_eq!((r.tts_protocol, r.voice.as_str()), (TtsProtocol::DashScopeTts, "Cherry"));
         let gone = ApiOverride { protocol: Some("deepseek-tts".into()), ..ApiOverride::default() };
         assert!(resolve_api(&gone, &ApiOverride::default(), None, TTS_DEFAULTS).is_err(), "removed protocols are rejected");
+        let az = ApiOverride { protocol: Some("azure-short-audio".into()), endpoint: Some("https://eastus.stt.speech.microsoft.com/speech/recognition/conversation/cognitiveservices/v1".into()), ..ApiOverride::default() };
+        let r = resolve_api(&az, &ApiOverride::default(), Some(&app), ASR_DEFAULTS).unwrap();
+        assert_eq!((r.asr_protocol, r.auth_mode, r.header_name.as_str()), (AsrProtocol::AzureShortAudio, AuthMode::ApiKeyHeader, "Ocp-Apim-Subscription-Key"));
         let bad = ApiOverride { protocol: Some("smtp".into()), ..ApiOverride::default() };
         assert!(resolve_api(&bad, &ApiOverride::default(), None, ASR_DEFAULTS).unwrap_err().contains("chat-audio"));
     }

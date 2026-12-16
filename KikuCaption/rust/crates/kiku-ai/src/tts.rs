@@ -2,6 +2,9 @@
 //!
 //! * `openai-speech`: `POST {base}/audio/speech` `{model, input, voice, response_format:"wav"}` →
 //!   audio bytes.
+//! * `azure-tts`: Azure AI Speech `POST …/cognitiveservices/v1`, SSML
+//!   (`<speak><voice name>…`), `X-Microsoft-OutputFormat: riff-24khz-16bit-mono-pcm` → WAV bytes
+//!   (no model field). See [`crate::azure`].
 //! * `dashscope-tts`: `POST {host}/api/v1/services/aigc/multimodal-generation/generation`
 //!   `{model, input:{text, voice}}` → `output.audio.url` (a pre-signed link, valid for 24 h),
 //!   downloaded without the API key; `output.audio.data` (base64) is used when present instead.
@@ -26,11 +29,24 @@ pub struct SynthesizedAudio {
     pub latency: Duration,
 }
 
-/// The JSON body for `protocol`.
+/// The JSON body for a JSON protocol (Azure takes SSML: [`tts_request`]).
 pub fn tts_body(protocol: TtsProtocol, model: &str, text: &str, voice: &str) -> serde_json::Value {
     match protocol {
         TtsProtocol::OpenAiSpeech => json!({ "model": model, "input": text, "voice": voice, "response_format": "wav" }),
         TtsProtocol::DashScopeTts => json!({ "model": model, "input": { "text": text, "voice": voice } }),
+        TtsProtocol::AzureTts => json!({ "ssml": crate::azure::ssml(text, voice) }),
+    }
+}
+
+/// Content type, body and extra headers of one synthesis request.
+pub fn tts_request(protocol: TtsProtocol, model: &str, text: &str, voice: &str) -> (&'static str, Vec<u8>, Vec<(&'static str, &'static str)>) {
+    match protocol {
+        TtsProtocol::AzureTts => (
+            "application/ssml+xml",
+            crate::azure::ssml(text, voice).into_bytes(),
+            vec![("X-Microsoft-OutputFormat", crate::azure::TTS_OUTPUT_FORMAT), ("User-Agent", crate::azure::USER_AGENT)],
+        ),
+        _ => ("application/json; charset=utf-8", tts_body(protocol, model, text, voice).to_string().into_bytes(), Vec::new()),
     }
 }
 
@@ -99,11 +115,11 @@ impl TtsClient {
             return Err(ApiError::new(TranslationErrorCode::InvalidConfig, "语音合成音色未配置。"));
         }
         self.client.validated_endpoint()?;
-        let body = tts_body(protocol, &model, text, &voice).to_string().into_bytes();
+        let (content_type, body, headers) = tts_request(protocol, &model, text, &voice);
         let started = Instant::now();
         let audio = with_retries(retries, Duration::from_secs(1), Duration::from_secs(30), "tts", |_| async {
             let cap = if protocol == TtsProtocol::DashScopeTts { MAX_JSON_BYTES } else { MAX_AUDIO_BYTES };
-            let reply = self.client.post_endpoint("application/json; charset=utf-8", body.clone(), timeout, cap).await?;
+            let reply = self.client.post_endpoint_with(content_type, body.clone(), timeout, cap, &[], &headers).await?;
             match protocol {
                 TtsProtocol::DashScopeTts => match parse_dashscope_reply(&reply.body)? {
                     DashScopeAudio::Data(bytes) => Ok((bytes, None)),
@@ -153,6 +169,31 @@ mod tests {
             tts_body(TtsProtocol::DashScopeTts, "qwen3-tts-flash", "你好", "Cherry"),
             json!({ "model": "qwen3-tts-flash", "input": { "text": "你好", "voice": "Cherry" } })
         );
+    }
+
+    #[test]
+    fn azure_requests_are_ssml_with_a_riff_format() {
+        let (ct, body, headers) = tts_request(TtsProtocol::AzureTts, "", "A & B", "ja-JP-NanamiNeural");
+        assert_eq!(ct, "application/ssml+xml");
+        assert_eq!(
+            String::from_utf8(body).unwrap(),
+            "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='ja-JP'><voice name='ja-JP-NanamiNeural'>A &amp; B</voice></speak>"
+        );
+        assert_eq!(headers, vec![("X-Microsoft-OutputFormat", "riff-24khz-16bit-mono-pcm"), ("User-Agent", "KikuCaption")]);
+        let (ct, body, headers) = tts_request(TtsProtocol::OpenAiSpeech, "m", "hi", "alloy");
+        assert_eq!(ct, "application/json; charset=utf-8");
+        assert!(headers.is_empty());
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&body).unwrap()["voice"], "alloy");
+    }
+
+    #[tokio::test]
+    async fn azure_needs_no_model_but_a_voice() {
+        let client = |s: ApiSettings| TtsClient::new(Arc::new(RwLock::new(s)), Arc::new(FnKeySource::new(|| Ok("k".to_string()))));
+        let base = ApiSettings { endpoint: "http://eastus.tts.speech.microsoft.com/cognitiveservices/v1".into(), tts_protocol: TtsProtocol::AzureTts, voice: "en-US-AvaNeural".into(), ..ApiSettings::default() };
+        // No model is fine: the request gets as far as the endpoint check.
+        assert!(client(base.clone()).synthesize("hi").await.unwrap_err().message.contains("HTTPS"));
+        let no_voice = ApiSettings { voice: String::new(), ..base };
+        assert_eq!(client(no_voice).synthesize("hi").await.unwrap_err().code, TranslationErrorCode::InvalidConfig);
     }
 
     #[test]

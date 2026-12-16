@@ -6,6 +6,7 @@
     errorText,
     FEATURE_FIELD,
     FEATURES,
+    isAzureProtocol,
     NO_HINT_PROTOCOLS,
     NO_MODEL_PROTOCOLS,
     TTS_PROTOCOLS,
@@ -70,15 +71,7 @@
     return p.Name.trim() || presetName(p.Preset);
   }
 
-  /** The provider a feature resolves to: its own, else the primary, else the first. */
-  function resolvedProvider(fs: FeatureSettings): ApiProvider | undefined {
-    const list = cfg?.providers.map((v) => v.provider) ?? [];
-    return list.find((p) => fs.ProviderId && p.Id === fs.ProviderId) ?? list.find((p) => p.Id === primary) ?? list[0];
-  }
-
-  function featurePreset(f: FeatureKey, fs: FeatureSettings): FeaturePresetView | null {
-    const provider = resolvedProvider(fs);
-    const view = provider ? preset(provider.Preset) : undefined;
+  function presetFeature(view: PresetView | undefined, f: FeatureKey): FeaturePresetView | null {
     if (!view) return null;
     switch (f) {
       case "asr":
@@ -92,6 +85,25 @@
       case "speech-translation":
         return view.speechTranslation;
     }
+  }
+
+  /** The provider's preset can serve `f` (Azure Speech has no chat models). */
+  function serves(p: ApiProvider, f: FeatureKey) {
+    return presetFeature(preset(p.Preset), f) !== null;
+  }
+
+  /** Same order as `resolve_feature`: its own; else the primary if it serves `f`; else the first
+   * provider that does; else the primary or the first (which then shows "not supported"). */
+  function resolvedProvider(f: FeatureKey, fs: FeatureSettings): ApiProvider | undefined {
+    const list = cfg?.providers.map((v) => v.provider) ?? [];
+    const own = list.find((p) => fs.ProviderId && p.Id === fs.ProviderId);
+    const prim = list.find((p) => p.Id === primary);
+    return own ?? (prim && serves(prim, f) ? prim : undefined) ?? list.find((p) => serves(p, f)) ?? prim ?? list[0];
+  }
+
+  function featurePreset(f: FeatureKey, fs: FeatureSettings): FeaturePresetView | null {
+    const provider = resolvedProvider(f, fs);
+    return presetFeature(provider ? preset(provider.Preset) : undefined, f);
   }
 
   function protocolOf(f: FeatureKey, fs: FeatureSettings) {
@@ -109,11 +121,15 @@
     return NO_HINT_PROTOCOLS.indexOf(p) < 0;
   }
 
-  function protocolsFor(f: FeatureKey): string[] {
-    if (f === "asr") return ASR_PROTOCOLS;
-    if (f === "tts") return TTS_PROTOCOLS;
-    if (f === "speech-translation") return VOICE_PROTOCOLS;
-    return [];
+  /** Protocols of the provider's family: Azure ones for Azure Speech, the others otherwise. */
+  function protocolsFor(f: FeatureKey, fs: FeatureSettings): string[] {
+    const azure = resolvedProvider(f, fs)?.Preset === "azure";
+    const all = f === "asr" ? ASR_PROTOCOLS : f === "tts" ? TTS_PROTOCOLS : f === "speech-translation" ? VOICE_PROTOCOLS : [];
+    return all.filter((p) => isAzureProtocol(p) === azure);
+  }
+
+  function freeRegion(presetId: string) {
+    return preset(presetId)?.freeRegion ?? false;
   }
 
   // ----- base URL from preset ----------------------------------------------------------------
@@ -137,8 +153,8 @@
       Name: presetName(presetId),
       Region: pr?.regions[0]?.id ?? "",
       WorkspaceId: "",
-      AuthMode: "Bearer",
-      HeaderName: "Authorization",
+      AuthMode: pr?.freeRegion ? "ApiKeyHeader" : "Bearer",
+      HeaderName: pr?.freeRegion ? "Ocp-Apim-Subscription-Key" : "Authorization",
       Proxy: "",
       ApiVersion: "",
       TimeoutSeconds: 60,
@@ -255,7 +271,7 @@
   /** A different provider kind: take that preset's model, protocol and voice. */
   function onFeatureProviderChange(f: FeatureKey, previousPreset: string | undefined) {
     const s = fs(f);
-    const p = resolvedProvider(s);
+    const p = resolvedProvider(f, s);
     if (!p || p.Preset === previousPreset) return;
     const fp = featurePreset(f, s);
     s.Model = fp?.model ?? "";
@@ -356,7 +372,7 @@
           <button onclick={() => startEdit(v.provider.Id)} disabled={!!editor}>{t("Api.Edit")}</button>
           <button class="danger" onclick={() => deleteProvider(v.provider.Id)}>{t("Api.Delete")}</button>
         </div>
-        <span class="small muted url">{v.baseUrl || "—"}</span>
+        <span class="small muted url">{v.baseUrl || (freeRegion(v.provider.Preset) && v.provider.Region ? v.provider.Region : "—")}</span>
         {#if providerStatus[v.provider.Id]}
           <span class="small {statusClass(providerStatus[v.provider.Id])}">{providerStatus[v.provider.Id].text}</span>
         {/if}
@@ -381,6 +397,12 @@
               </select>
             </label>
           {/if}
+          {#if freeRegion(editor.provider.Preset)}
+            <label class="field">
+              <span>{t("Api.AzureRegion")}</span>
+              <input bind:value={editor.provider.Region} placeholder="eastus" />
+            </label>
+          {/if}
           {#if editor.provider.Preset === "bailian"}
             <label class="field">
               <span>{t("Api.Workspace")}</span>
@@ -389,11 +411,21 @@
           {/if}
         </div>
         {#if editor.provider.Preset === "bailian"}<span class="small muted">{t("Api.WorkspaceHint")}</span>{/if}
-        <label class="field">
-          <span>{t("Api.BaseUrl")}</span>
-          <input bind:value={editor.baseUrl} placeholder="https://" />
-          <span class="small muted">{t("Api.BaseUrlHint")}</span>
-        </label>
+        {#if freeRegion(editor.provider.Preset)}
+          <span class="small muted">{t("Api.AzureRegionHint")}</span>
+          <span class="small muted">{t("Api.AzureOnlySpeech")}</span>
+          <label class="field">
+            <span>{t("Api.AzureEndpoint")}</span>
+            <input bind:value={editor.baseUrl} placeholder="https://<resource>.cognitiveservices.azure.com" />
+            <span class="small muted">{t("Api.AzureEndpointHint")}</span>
+          </label>
+        {:else}
+          <label class="field">
+            <span>{t("Api.BaseUrl")}</span>
+            <input bind:value={editor.baseUrl} placeholder="https://" />
+            <span class="small muted">{t("Api.BaseUrlHint")}</span>
+          </label>
+        {/if}
         <div class="field">
           <span>{t("Api.Key")} · {editor.hasKey ? t("Api.KeySaved") : t("Api.KeyMissing")}</span>
           <div class="row">
@@ -414,11 +446,11 @@
             </label>
             <label class="field"><span>{t("Api.HeaderName")}</span><input bind:value={editor.provider.HeaderName} disabled={editor.provider.AuthMode === "None"} /></label>
             <label class="field"><span>{t("Api.Proxy")}</span><input bind:value={editor.provider.Proxy} placeholder="http://127.0.0.1:7890" /></label>
-            <label class="field"><span>{t("Api.ApiVersion")}</span><input bind:value={editor.provider.ApiVersion} /></label>
+            {#if !freeRegion(editor.provider.Preset)}<label class="field"><span>{t("Api.ApiVersion")}</span><input bind:value={editor.provider.ApiVersion} /></label>{/if}
             <label class="field"><span>{t("Api.Timeout")}</span><input type="number" min="5" max="600" bind:value={editor.provider.TimeoutSeconds} /></label>
             <label class="field"><span>{t("Api.MaxRetries")}</span><input type="number" min="0" max="10" bind:value={editor.provider.MaxRetries} /></label>
           </div>
-          <label class="check"><input type="checkbox" bind:checked={editor.provider.ExactChatUrl} /> {t("Api.ExactUrl")}</label>
+          {#if !freeRegion(editor.provider.Preset)}<label class="check"><input type="checkbox" bind:checked={editor.provider.ExactChatUrl} /> {t("Api.ExactUrl")}</label>{/if}
         {/if}
         {#if (preset(editor.provider.Preset)?.docs.length ?? 0) > 0}
           <span class="small muted">{t("Api.Docs")}: {preset(editor.provider.Preset)?.docs.join(" · ")}</span>
@@ -427,7 +459,11 @@
           {#if editorStatus}<span class="small {statusClass(editorStatus)}">{editorStatus.text}</span>{/if}
           <span class="spacer"></span>
           <button onclick={() => (editor = null)}>{t("Api.Cancel")}</button>
-          <button class="primary" disabled={busy || !editor.baseUrl.trim()} onclick={saveProvider}>{t("Api.SaveProvider")}</button>
+          <button
+            class="primary"
+            disabled={busy || (!editor.baseUrl.trim() && !(freeRegion(editor.provider.Preset) && editor.provider.Region.trim()))}
+            onclick={saveProvider}>{t("Api.SaveProvider")}</button
+          >
         </div>
       </div>
     {/if}
@@ -446,6 +482,8 @@
         {@const fp = featurePreset(f, s)}
         {@const proto = protocolOf(f, s)}
         {@const ready = cfg.status.find((x) => x.feature === f)?.ready}
+        {@const compatible = cfg.providers.filter((v) => serves(v.provider, f))}
+        {@const prim = cfg.providers.find((v) => v.provider.Id === primary)?.provider}
         <div class="feature card">
           <div class="row">
             <strong>{t(`Api.Feature.${f}`)}</strong>
@@ -460,20 +498,23 @@
               <select
                 value={s.ProviderId}
                 onchange={(e) => {
-                  const previous = resolvedProvider(s)?.Preset;
+                  const previous = resolvedProvider(f, s)?.Preset;
                   s.ProviderId = (e.currentTarget as HTMLSelectElement).value;
                   onFeatureProviderChange(f, previous);
                 }}
               >
-                <option value="">{t("Api.UsePrimary", providerName(primary))}</option>
-                {#each cfg.providers as v (v.provider.Id)}<option value={v.provider.Id}>{providerName(v.provider.Id)}</option>{/each}
+                <option value="">{t("Api.UsePrimary", providerName(prim && serves(prim, f) ? primary : (compatible[0]?.provider.Id ?? primary)))}</option>
+                {#each compatible as v (v.provider.Id)}<option value={v.provider.Id}>{providerName(v.provider.Id)}</option>{/each}
+                {#if s.ProviderId && !compatible.some((v) => v.provider.Id === s.ProviderId)}
+                  <option value={s.ProviderId}>{providerName(s.ProviderId)}</option>
+                {/if}
               </select>
             </label>
             {#if f === "asr" || f === "tts" || f === "speech-translation"}
               <label class="field">
                 <span>{t("Api.Protocol")}</span>
                 <select value={proto} onchange={(e) => (s.Protocol = (e.currentTarget as HTMLSelectElement).value)}>
-                  {#each protocolsFor(f) as p (p)}<option value={p}>{t(`Api.Protocol.${p}`)}</option>{/each}
+                  {#each protocolsFor(f, s) as p (p)}<option value={p}>{t(`Api.Protocol.${p}`)}</option>{/each}
                 </select>
               </label>
             {/if}
@@ -488,10 +529,10 @@
                 <span class="small muted">{t("Api.NoModelNeeded")}</span>
               {/if}
             </label>
-            {#if f === "tts" || (f === "speech-translation" && proto === "qwen-livetranslate")}
+            {#if f === "tts" || (f === "speech-translation" && (proto === "qwen-livetranslate" || proto === "azure-speech-translation"))}
               <label class="field">
                 <span>{t("Api.Voice")}</span>
-                <input bind:value={s.Voice} list={`voices-${f}`} placeholder={fp?.voice ?? ""} />
+                <input bind:value={s.Voice} list={`voices-${f}`} placeholder={fp?.voice || (proto === "azure-speech-translation" ? t("Api.AzureVoiceAuto") : "")} />
                 <datalist id={`voices-${f}`}>
                   {#each fp?.voices ?? [] as v (v)}<option value={v}></option>{/each}
                 </datalist>
@@ -501,11 +542,14 @@
               <label class="field"><span>{t("Api.MaxConcurrency")}</span><input type="number" min="1" max="8" bind:value={s.MaxConcurrency} /></label>
             {/if}
           </div>
-          {#if !fp}<span class="small warnc">{t("Api.Unsupported")}</span>{/if}
+          {#if compatible.length === 0}<span class="small warnc">{t("Api.NoCompatibleProvider")}</span>
+          {:else if !fp}<span class="small warnc">{t("Api.Unsupported")}</span>{/if}
+          {#if f === "asr" && proto === "azure-short-audio" && (app.settings?.RecognitionLanguage ?? "auto") === "auto"}<span class="small warnc">{t("Api.AzureShortAudioAuto")}</span>{/if}
           {#if f === "asr" && !supportsHints(proto)}<span class="small muted">{t("Api.HintsUnsupported")}</span>{/if}
           {#if f === "translation"}<span class="small muted">{t("Api.TranslationTarget", langName(uiTarget(app.settings?.UiLanguage ?? "zh-CN")))}</span>{/if}
           {#if f === "speech-translation" && proto === "pipeline"}<span class="small muted">{t("Api.VoicePipelineHint")}</span>{/if}
           {#if f === "speech-translation" && proto === "qwen-livetranslate"}<span class="small muted">{t("Api.VoiceLiveHint")}</span>{/if}
+          {#if f === "speech-translation" && proto === "azure-speech-translation"}<span class="small muted">{t("Api.VoiceAzureHint")}</span>{/if}
           {#if featureStatus[f]}<span class="small {statusClass(featureStatus[f])}">{featureStatus[f].text}</span>{/if}
         </div>
       {/each}

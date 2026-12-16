@@ -4,7 +4,11 @@
 //! * `chat-audio`: Chat Completions with a transcription prompt and an `input_audio` part;
 //! * `qwen-asr`: Chat Completions in the Qwen3-ASR shape (audio data URL, dictionary as the system
 //!   context, `asr_options.language`);
-//! * `openai-transcriptions`: multipart `POST /audio/transcriptions` (`prompt` = vocabulary).
+//! * `openai-transcriptions`: multipart `POST /audio/transcriptions` (`prompt` = vocabulary);
+//! * `azure-fast-transcription`: Azure AI Speech fast transcription, multipart `audio` +
+//!   `definition` (locale or language identification, dictionary as the phrase list);
+//! * `azure-short-audio`: Azure AI Speech short-audio REST, the WAV as the body, `?language=`
+//!   (a language is required). See [`crate::azure`].
 //!
 //! The transcriber gets the speech-recognition feature's own [`SharedSettings`] and [`KeySource`].
 //! The audio and the transcript are never logged; failures map to de-identified codes
@@ -150,6 +154,11 @@ pub enum AsrRequest {
     Chat(serde_json::Value),
     /// A multipart upload.
     Upload { content_type: String, body: Vec<u8> },
+    /// Azure fast transcription (multipart); the reply is `combinedPhrases`.
+    AzureFast { content_type: String, body: Vec<u8> },
+    /// Azure short audio: the WAV itself with `?language={locale}`. `locale` is `None` for `auto`,
+    /// which this API cannot do (the request then fails before sending).
+    AzureShort { locale: Option<String>, body: Vec<u8> },
 }
 
 /// The Qwen3-ASR Chat Completions body: the dictionary as system context, the audio as a WAV data
@@ -207,6 +216,13 @@ pub fn build_asr_request(
             let (content_type, body) = form.finish();
             AsrRequest::Upload { content_type, body }
         }
+        AsrProtocol::AzureFastTranscription => {
+            let terms: Vec<String> = context.hotwords.iter().map(|h| one_line(kiku_core::hotwords::bare(h))).collect();
+            let definition = crate::azure::fast_transcription_definition(&context.language, &terms).to_string();
+            let (content_type, body) = multipart().file("audio", "segment.wav", "audio/wav", wav).text("definition", &definition).finish();
+            AsrRequest::AzureFast { content_type, body }
+        }
+        AsrProtocol::AzureShortAudio => AsrRequest::AzureShort { locale: crate::azure::azure_locale(&context.language), body: wav.to_vec() },
     }
 }
 
@@ -380,6 +396,14 @@ impl ApiSegmentTranscriber {
             return Err(ApiError::new(TranslationErrorCode::InputTooLong, format!("语音片段过长（{seconds} 秒）。")));
         }
         let request = build_asr_request(protocol, dialect, &model, &encode_wav(pcm), context, seconds, None);
+        if let AsrRequest::AzureShort { locale, .. } = &request {
+            if locale.is_none() {
+                return Err(cfg("Azure 短音频识别需要指定识别语言（不支持自动），或改用「快速转写」协议。"));
+            }
+            if seconds > crate::azure::SHORT_AUDIO_MAX_SECONDS {
+                return Err(ApiError::new(TranslationErrorCode::InputTooLong, format!("语音片段过长（{seconds} 秒，短音频接口最多 60 秒）。")));
+            }
+        }
         let started = Instant::now();
         let reply = with_retries(retries, self.retry_base, self.retry_max, "transcription", |_| async {
             match &request {
@@ -387,6 +411,21 @@ impl ApiSegmentTranscriber {
                 AsrRequest::Upload { content_type, body } => {
                     let reply = self.client.post_endpoint(content_type, body.clone(), timeout, MAX_TRANSCRIPTION_RESPONSE_BYTES).await?;
                     parse_transcription_reply(&reply.body, reply.content_type.as_deref())
+                }
+                AsrRequest::AzureFast { content_type, body } => {
+                    let reply = self.client.post_endpoint(content_type, body.clone(), timeout, MAX_TRANSCRIPTION_RESPONSE_BYTES).await?;
+                    crate::azure::parse_fast_transcription(&reply.body)
+                }
+                AsrRequest::AzureShort { locale, body } => {
+                    let locale = locale.as_deref().unwrap_or_default();
+                    let query = crate::azure::short_audio_query(locale);
+                    let query: Vec<(&str, &str)> = query.iter().map(|(k, v)| (*k, v.as_str())).collect();
+                    let headers = [("Accept", "application/json")];
+                    let reply = self
+                        .client
+                        .post_endpoint_with(crate::azure::SHORT_AUDIO_CONTENT_TYPE, body.clone(), timeout, MAX_TRANSCRIPTION_RESPONSE_BYTES, &query, &headers)
+                        .await?;
+                    crate::azure::parse_short_audio(&reply.body)
                 }
             }
         })
@@ -562,6 +601,50 @@ mod tests {
         let auto = TranscribeContext { language: "auto".into(), ..Default::default() };
         let text = multipart_text(&build_asr_request(AsrProtocol::OpenAiTranscriptions, ChatDialect::OpenAi, "whisper-1", b"x", &auto, 1, Some("B"))).1;
         assert!(!text.contains("name=\"language\"") && !text.contains("name=\"prompt\""));
+    }
+
+    #[test]
+    fn azure_fast_transcription_multipart() {
+        let req = build_asr_request(AsrProtocol::AzureFastTranscription, ChatDialect::Classic, "", b"RIFF", &hint_context(), 1, Some("B"));
+        let AsrRequest::AzureFast { content_type, body } = req else { panic!() };
+        assert_eq!(content_type, "multipart/form-data; boundary=B");
+        let text = String::from_utf8(body).unwrap();
+        assert!(text.starts_with("--B\r\nContent-Disposition: form-data; name=\"audio\"; filename=\"segment.wav\"\r\nContent-Type: audio/wav\r\n\r\nRIFF\r\n"), "{text}");
+        assert!(text.contains("name=\"definition\"\r\n\r\n{"), "{text}");
+        let def_start = text.find("\r\n\r\n{").unwrap() + 4;
+        let def_end = text[def_start..].find("\r\n--B").unwrap() + def_start;
+        let def: serde_json::Value = serde_json::from_str(&text[def_start..def_end]).unwrap();
+        assert_eq!(def["locales"], serde_json::json!(["ja-JP"]));
+        assert_eq!(def["profanityFilterMode"], "None");
+        assert!(def["phraseList"]["phrases"].as_array().unwrap().iter().any(|p| p == "Claude Code"), "{def}");
+        assert!(!text.contains(":2"), "score suffixes are stripped");
+
+        let auto = TranscribeContext { language: "auto".into(), ..TranscribeContext::default() };
+        let AsrRequest::AzureFast { body, .. } = build_asr_request(AsrProtocol::AzureFastTranscription, ChatDialect::Classic, "", b"x", &auto, 1, Some("B")) else { panic!() };
+        let text = String::from_utf8(body).unwrap();
+        assert!(!text.contains("locales") && !text.contains("phraseList"), "auto = language identification: {text}");
+    }
+
+    #[test]
+    fn azure_short_audio_sends_the_wav_with_a_locale() {
+        let req = build_asr_request(AsrProtocol::AzureShortAudio, ChatDialect::Classic, "", b"RIFFdata", &hint_context(), 1, None);
+        assert_eq!(req, AsrRequest::AzureShort { locale: Some("ja-JP".into()), body: b"RIFFdata".to_vec() });
+        let auto = TranscribeContext { language: "auto".into(), ..TranscribeContext::default() };
+        assert_eq!(build_asr_request(AsrProtocol::AzureShortAudio, ChatDialect::Classic, "", b"x", &auto, 1, None), AsrRequest::AzureShort { locale: None, body: b"x".to_vec() });
+    }
+
+    #[tokio::test]
+    async fn azure_short_audio_needs_a_language_and_no_model() {
+        let settings = ApiSettings {
+            endpoint: "https://eastus.stt.speech.microsoft.com/speech/recognition/conversation/cognitiveservices/v1".into(),
+            asr_protocol: AsrProtocol::AzureShortAudio,
+            ..ApiSettings::default()
+        };
+        let t = ApiSegmentTranscriber::new(Arc::new(RwLock::new(settings)), Arc::new(FnKeySource::new(|| Ok("k".to_string()))));
+        let auto = TranscribeContext { language: "auto".into(), ..TranscribeContext::default() };
+        let e = t.transcribe_once(&test_tone(Duration::from_millis(100)), &auto).await.unwrap_err();
+        assert_eq!(e.code, TranslationErrorCode::InvalidConfig);
+        assert!(e.message.contains("识别语言"), "{}", e.message);
     }
 
     #[test]

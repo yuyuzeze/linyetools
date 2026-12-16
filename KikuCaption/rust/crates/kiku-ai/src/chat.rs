@@ -389,15 +389,48 @@ impl ChatClient {
         self.send(url, content_type, body, timeout, cap).await
     }
 
+    /// [`Self::post_endpoint`] with extra query pairs and headers (Azure Speech: `language=…`,
+    /// `X-Microsoft-OutputFormat`, `User-Agent`).
+    pub async fn post_endpoint_with(
+        &self,
+        content_type: &str,
+        body: Vec<u8>,
+        timeout: Duration,
+        cap: usize,
+        query: &[(&str, &str)],
+        headers: &[(&str, &str)],
+    ) -> Result<Reply, ApiError> {
+        let mut url = self.validated_endpoint()?;
+        if !query.is_empty() {
+            url.query_pairs_mut().extend_pairs(query);
+        }
+        self.send_with(url, content_type, body, timeout, cap, headers).await
+    }
+
     /// One authenticated POST with the provider's proxy; non-2xx maps to a de-identified error.
     pub async fn send(&self, url: reqwest::Url, content_type: &str, body: Vec<u8>, timeout: Duration, cap: usize) -> Result<Reply, ApiError> {
+        self.send_with(url, content_type, body, timeout, cap, &[]).await
+    }
+
+    async fn send_with(
+        &self,
+        url: reqwest::Url,
+        content_type: &str,
+        body: Vec<u8>,
+        timeout: Duration,
+        cap: usize,
+        headers: &[(&str, &str)],
+    ) -> Result<Reply, ApiError> {
         let s = self.settings.read().unwrap().clone();
-        let rb = self
+        let mut rb = self
             .client(&s.proxy)?
             .post(url)
             .timeout(timeout)
             .header(reqwest::header::CONTENT_TYPE, content_type)
             .body(body);
+        for (name, value) in headers {
+            rb = rb.header(*name, *value);
+        }
         let rb = self.authorize(rb, &s)?;
         let resp = rb.send().await.map_err(map_send_error)?;
         Self::reply(resp, cap).await

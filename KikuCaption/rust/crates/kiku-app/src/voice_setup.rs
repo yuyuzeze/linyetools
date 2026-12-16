@@ -74,6 +74,7 @@ fn provider_report(state: &AppState, settings: &kiku_config::UserSettings) -> (b
             }
             (true, None)
         }
+        VoiceProtocol::AzureSpeechTranslation => (false, Some("bad-config".into())),
         VoiceProtocol::Pipeline => {
             for (feature, code) in [
                 (Feature::Asr, "pipeline-asr"),

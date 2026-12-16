@@ -83,6 +83,7 @@ fn engine_choice(settings: &UserSettings) -> Result<(EngineChoice, ApiProvider),
             EngineChoice::Live { model: resolved.model, voice: resolved.voice }
         }
         VoiceProtocol::Pipeline => EngineChoice::Pipeline,
+        VoiceProtocol::AzureSpeechTranslation => return Err("Azure 语音同传在这个版本里还不可用。".into()),
     };
     Ok((choice, resolved.provider))
 }
