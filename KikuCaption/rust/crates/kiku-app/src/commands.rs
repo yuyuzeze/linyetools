@@ -3,13 +3,11 @@
 use crate::host::{self, StartOptions};
 use crate::state::AppState;
 use crate::views::{MeetingView, SegmentView, timeline_segments};
-use kiku_ai::summary::{self, MeetingType, SummaryOptions};
-use kiku_ai::{SummaryContext, can_generate};
 use kiku_audio::devices::{capture_devices, default_output};
 use kiku_components::{EnvironmentFacts, InstallProgress, check_environment};
 use kiku_config::{DictionaryProfile, UserSettings};
 use kiku_core::diagnostics::overall_status;
-use kiku_core::{SessionState, parse_id};
+use kiku_core::parse_id;
 use kiku_recording::windows::enumerate_windows;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -435,6 +433,7 @@ pub(crate) async fn open_playback(
     app: AppHandle,
     state: State<'_, AppState>,
     session_id: String,
+    start_ms: Option<u64>,
 ) -> Res<()> {
     let sid = id(&session_id)?;
     let stored = state
@@ -452,7 +451,11 @@ pub(crate) async fn open_playback(
     }
     let key = kiku_core::id_n(&sid);
     if let Some(window) = app.get_webview_window(PLAYBACK) {
-        app.emit_to(PLAYBACK, "playback-open", &key)
+        app.emit_to(
+            PLAYBACK,
+            "playback-open",
+            serde_json::json!({ "sessionId": key, "startMs": start_ms }),
+        )
             .map_err(|e| e.to_string())?;
         let _ = window.unminimize();
         window.show().map_err(|e| e.to_string())?;
@@ -461,7 +464,13 @@ pub(crate) async fn open_playback(
     WebviewWindowBuilder::new(
         &app,
         PLAYBACK,
-        WebviewUrl::App(format!("index.html?view=playback&session={key}").into()),
+        WebviewUrl::App(
+            match start_ms {
+                Some(ms) => format!("index.html?view=playback&session={key}&t={ms}"),
+                None => format!("index.html?view=playback&session={key}"),
+            }
+            .into(),
+        ),
     )
     .title("KikuCaption")
     .inner_size(1100.0, 700.0)
@@ -469,139 +478,6 @@ pub(crate) async fn open_playback(
     .build()
     .map(|_| ())
     .map_err(|e| e.to_string())
-}
-
-// ---- summary (any finished meeting, not just the live one) ------------------------------------
-
-struct Target {
-    session_id: Uuid,
-    directory: PathBuf,
-    language: String,
-    date: kiku_core::time::Instant,
-    state: SessionState,
-}
-
-fn target(state: &AppState, session_id: &str) -> Res<Target> {
-    let sid = id(session_id)?;
-    let stored = state
-        .store
-        .get_session(sid)
-        .map_err(|e| e.to_string())?
-        .ok_or("会议不存在。")?;
-    let live = host::live_session_id(state) == Some(sid);
-    let m = stored.session;
-    Ok(Target {
-        session_id: sid,
-        directory: PathBuf::from(&m.output_directory),
-        language: m.recognition_language,
-        date: m.started_at,
-        state: if live {
-            state.machine.state()
-        } else {
-            SessionState::Idle
-        },
-    })
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct SummaryView {
-    count: usize,
-    start_ms: u64,
-    end_ms: u64,
-    can_generate: bool,
-    exists: bool,
-    summary_path: String,
-}
-
-#[tauri::command]
-pub(crate) fn summary_stats(state: State<AppState>, session_id: String) -> Res<SummaryView> {
-    let t = target(&state, &session_id)?;
-    let stored = state
-        .store
-        .get_segments(t.session_id)
-        .map_err(|e| e.to_string())?;
-    let (count, start, end) = kiku_ai::coordinator::load_stats(&stored);
-    Ok(SummaryView {
-        count,
-        start_ms: start.as_millis() as u64,
-        end_ms: end.as_millis() as u64,
-        can_generate: can_generate(t.state, count),
-        exists: kiku_ai::summary_exists(&t.directory),
-        summary_path: t
-            .directory
-            .join(summary::DEFAULT_FILE_NAME)
-            .display()
-            .to_string(),
-    })
-}
-
-#[tauri::command]
-pub(crate) async fn summary_generate(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    session_id: String,
-    meeting_type: String,
-    language: String,
-    versioned: bool,
-) -> Res<String> {
-    let t = target(&state, &session_id)?;
-    let stored = state
-        .store
-        .get_segments(t.session_id)
-        .map_err(|e| e.to_string())?;
-    let count = stored
-        .iter()
-        .filter(|s| kiku_ai::coordinator::is_confirmed_original(s.segment.status))
-        .count();
-    if !can_generate(t.state, count) {
-        return Err("会议结束且至少有一条字幕后才能生成总结。".into());
-    }
-    let context = SummaryContext {
-        session_id: t.session_id,
-        session_directory: t.directory.clone(),
-        source_language: t.language.clone(),
-        session_date: t.date,
-        state: t.state,
-        final_count: count,
-    };
-    let kind = if meeting_type == "group" {
-        MeetingType::GroupDiscussion
-    } else {
-        MeetingType::SinglePresenter
-    };
-    let settings = state.settings();
-    state.sync_api_settings(&settings);
-    let model = state
-        .summary
-        .read()
-        .unwrap_or_else(|p| p.into_inner())
-        .model
-        .clone();
-    let request = kiku_ai::build_request(&context, kind, &language, &model, &stored)
-        .map_err(|e| e.to_string())?;
-    let file = if versioned {
-        summary::unique_versioned_file_name(&t.directory, &kiku_core::time::now_local())
-    } else {
-        summary::DEFAULT_FILE_NAME.into()
-    };
-    let client = kiku_ai::ChatClient::new(
-        state.summary.clone(),
-        state.feature_keys(kiku_config::api::Feature::Summary),
-    );
-    let progress = |phase| {
-        let _ = app.emit("summary-progress", format!("{phase:?}"));
-    };
-    let (_doc, path) = summary::generate(
-        &client,
-        &SummaryOptions::default(),
-        &request,
-        &file,
-        progress,
-    )
-    .await
-    .map_err(|e| format!("{}: {}", e.code.as_str(), e.message))?;
-    Ok(path.display().to_string())
 }
 
 #[tauri::command]

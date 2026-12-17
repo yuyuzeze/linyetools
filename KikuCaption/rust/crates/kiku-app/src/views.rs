@@ -77,8 +77,9 @@ impl MeetingView {
             recording_path: recording,
             state: s.state.clone(),
             segment_count: s.segment_count,
-            summary_exists: kiku_ai::summary_exists(std::path::Path::new(&m.output_directory)),
-            summary_path: std::path::Path::new(&m.output_directory).join(kiku_ai::summary::DEFAULT_FILE_NAME).display().to_string(),
+            // The meeting minutes (minutes.json / meeting-minutes.md).
+            summary_exists: kiku_ai::minutes::minutes_path(std::path::Path::new(&m.output_directory)).is_file(),
+            summary_path: kiku_ai::minutes::markdown_path(std::path::Path::new(&m.output_directory)).display().to_string(),
             translation_enabled: m.translation_enabled.unwrap_or(false),
             translation_target: m.translation_target.clone(),
             is_live,

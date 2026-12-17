@@ -6,6 +6,7 @@ mod commands;
 mod host;
 mod i18n;
 mod logging;
+mod minutes;
 #[cfg(test)]
 mod smoke;
 mod state;
@@ -47,6 +48,8 @@ fn main() {
             let _ = state.app.set(app.handle().clone());
             app.manage(state);
             app.manage(voice::VoiceRuntime::default());
+            app.manage(minutes::MinutesRuntime::default());
+            minutes::install(app.handle());
             tray::install(app.handle())?;
             // Not on the main thread: hotkey registration waits for the event loop.
             let voice_app = app.handle().clone();
@@ -130,8 +133,9 @@ fn main() {
             commands::hide_overlay,
             commands::set_click_through,
             commands::open_playback,
-            commands::summary_stats,
-            commands::summary_generate,
+            minutes::minutes_get,
+            minutes::minutes_generate,
+            minutes::minutes_add_term,
             commands::wav_capture_start,
             commands::wav_capture_status,
             commands::wav_capture_stop,

@@ -1,0 +1,439 @@
+//! Rolling meeting minutes in the app: the per-meeting runner (one run at a time), the rolling
+//! task of the live meeting, the closing pass on stop, and the commands of the 纪要 view.
+//! The model logic lives in `kiku_ai::minutes`.
+
+use crate::host;
+use crate::state::AppState;
+use kiku_ai::minutes::{self, Glossary, Minutes, MinutesJob, ROLLING_MAX_WAIT, ROLLING_MIN_LINES, ROLLING_POLL};
+use kiku_ai::summary::{SummaryOptions, SummarySegment};
+use kiku_config::api::Feature;
+use kiku_core::parse_id;
+use serde::Serialize;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::Instant;
+use tauri::{AppHandle, Emitter, Listener, Manager, State};
+use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
+
+type Res<T> = Result<T, String>;
+
+/// Event: a meeting's minutes or their status changed. Payload: [`MinutesEvent`].
+pub const MINUTES_EVENT: &str = "minutes";
+/// Event: rolling minutes are waiting for the one-time privacy notice to be acknowledged.
+pub const PRIVACY_EVENT: &str = "minutes-privacy";
+/// Event from the speaker-rename UI (payload: meeting id): re-render the Markdown.
+pub const SPEAKER_NAMES_EVENT: &str = "speaker-names-changed";
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MinutesStatus {
+    /// `idle`, `generating`, `error`, `consent` (waiting for the privacy notice) or `unavailable`
+    /// (no summary API configured).
+    pub state: String,
+    pub error: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MinutesEvent {
+    session_id: String,
+    status: MinutesStatus,
+}
+
+struct Rolling {
+    session_id: Uuid,
+    cancel: CancellationToken,
+    task: JoinHandle<()>,
+}
+
+/// Managed state (see `main.rs`).
+#[derive(Default)]
+pub struct MinutesRuntime {
+    busy: Mutex<HashSet<Uuid>>,
+    status: Mutex<HashMap<Uuid, MinutesStatus>>,
+    rolling: Mutex<Option<Rolling>>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+impl MinutesRuntime {
+    fn status(&self, id: Uuid) -> MinutesStatus {
+        lock(&self.status).get(&id).cloned().unwrap_or_else(|| MinutesStatus { state: "idle".into(), error: String::new() })
+    }
+}
+
+fn set_status(app: &AppHandle, id: Uuid, state: &str, error: &str) {
+    let status = MinutesStatus { state: state.into(), error: error.into() };
+    lock(&app.state::<MinutesRuntime>().status).insert(id, status.clone());
+    let _ = app.emit(MINUTES_EVENT, MinutesEvent { session_id: kiku_core::id_n(&id), status });
+}
+
+// ---- inputs of a run --------------------------------------------------------------------------
+
+struct Meeting {
+    directory: PathBuf,
+    language: String,
+    date: String,
+    has_recording: bool,
+}
+
+fn meeting(state: &AppState, id: Uuid) -> Res<Meeting> {
+    let stored = state.store.get_session(id).map_err(|e| e.to_string())?.ok_or("会议不存在。")?;
+    let m = stored.session;
+    Ok(Meeting {
+        directory: PathBuf::from(&m.output_directory),
+        language: m.recognition_language,
+        date: m.started_at.format("%Y-%m-%d %H:%M").to_string(),
+        has_recording: m.recording_path.as_deref().is_some_and(|p| Path::new(p).is_file()),
+    })
+}
+
+fn segments(state: &AppState, id: Uuid) -> Res<Vec<SummarySegment>> {
+    let stored = state.store.get_segments(id).map_err(|e| e.to_string())?;
+    Ok(kiku_ai::confirmed_segments(&stored))
+}
+
+/// Output language of the minutes: the saved choice, else the UI language.
+pub(crate) fn output_language(settings: &kiku_config::UserSettings) -> String {
+    match settings.summary_output_language.as_deref().map(str::trim) {
+        Some(l @ ("zh" | "ja" | "en")) => l.to_string(),
+        _ => kiku_core::ui_target_language(&settings.ui_language).to_string(),
+    }
+}
+
+/// The dictionary language of a meeting: its recognition language when a dictionary language,
+/// else the local caption language (API mode with `auto`).
+fn dictionary_language(recognition: &str, settings: &kiku_config::UserSettings) -> String {
+    let head = recognition.trim().to_ascii_lowercase();
+    let head = head.split(['-', '_']).next().unwrap_or("");
+    if kiku_config::dictionary::is_supported_language(head) {
+        head.to_string()
+    } else {
+        kiku_core::local_language(&settings.local_recognition_language).to_string()
+    }
+}
+
+fn glossary(state: &AppState, language: &str) -> Glossary {
+    let profile = state.dictionaries.active_profile(&dictionary_language(language, &state.settings()));
+    Glossary::from_dictionary(&profile.hotwords, &profile.replacements)
+}
+
+/// `template.md` next to the exe wins over the one in `%LOCALAPPDATA%\KikuCaption`.
+pub(crate) fn template_candidates(state: &AppState) -> Vec<PathBuf> {
+    vec![state.base.join(minutes::TEMPLATE_FILE), kiku_config::user_data_dir().join(minutes::TEMPLATE_FILE)]
+}
+
+fn api_ready(state: &AppState) -> bool {
+    state.feature_status(&state.settings(), Feature::Summary).ready()
+}
+
+/// Runs the minutes of one meeting over every caption after `covered` (from scratch with
+/// `reset`). `finalize` runs the closing pass with the summary model; otherwise the rolling model.
+pub(crate) async fn run(app: &AppHandle, id: Uuid, finalize: bool, reset: bool) -> Res<()> {
+    let runtime = app.state::<MinutesRuntime>();
+    if !lock(&runtime.busy).insert(id) {
+        return Err("纪要正在生成中。".into());
+    }
+    set_status(app, id, "generating", "");
+    let result = run_locked(app, id, finalize, reset).await;
+    lock(&runtime.busy).remove(&id);
+    match &result {
+        Ok(()) => set_status(app, id, "idle", ""),
+        Err(e) => {
+            tracing::warn!(error = %e, session = %id, "minutes run failed");
+            set_status(app, id, "error", e);
+        }
+    }
+    result
+}
+
+async fn run_locked(app: &AppHandle, id: Uuid, finalize: bool, reset: bool) -> Res<()> {
+    let state = app.state::<AppState>();
+    let m = meeting(&state, id)?;
+    let lines = segments(&state, id)?;
+    if lines.is_empty() {
+        return Err("还没有可用于纪要的字幕。".into());
+    }
+    let settings = state.settings();
+    state.sync_api_settings(&settings);
+    let model = state.summary.read().unwrap_or_else(|p| p.into_inner()).model.clone();
+    let preset = crate::state::resolve(&settings, Feature::Summary).map(|r| r.provider.preset).unwrap_or_default();
+    let client = kiku_ai::ChatClient::new(state.summary.clone(), state.feature_keys(Feature::Summary));
+    let job = MinutesJob {
+        client: &client,
+        options: SummaryOptions::default(),
+        dir: m.directory.clone(),
+        meeting_type: kiku_storage::meta::load_meeting_type(&m.directory),
+        language: output_language(&settings),
+        fast_model: kiku_config::api::minutes_fast_model(&preset, &model),
+        model,
+        glossary: glossary(&state, &m.language),
+        template: minutes::load_template(&template_candidates(&state)),
+        date: m.date,
+    };
+    let mut current = if reset { Minutes::default() } else { minutes::load(&m.directory).unwrap_or_default() };
+    if current.is_final && !reset {
+        if !finalize {
+            return Ok(());
+        }
+        current.is_final = false;
+    }
+    let sid = kiku_core::id_n(&id);
+    let emit = |_: &Minutes| {
+        let _ = app.emit(MINUTES_EVENT, MinutesEvent { session_id: sid.clone(), status: MinutesStatus { state: "generating".into(), error: String::new() } });
+    };
+    minutes::advance(&job, &mut current, &lines, finalize, emit)
+        .await
+        .map(|_| ())
+        .map_err(|e| match e.code {
+            kiku_core::TranslationErrorCode::InvalidConfig | kiku_core::TranslationErrorCode::Auth => format!("NoApi: {}", e.message),
+            _ => format!("{}: {}", e.code.as_str(), e.message),
+        })
+}
+
+// ---- the live meeting -------------------------------------------------------------------------
+
+/// Starts the rolling task of the meeting that just started.
+pub(crate) fn start_rolling(app: &AppHandle, id: Uuid) {
+    let cancel = CancellationToken::new();
+    // Called from the start command, inside Tauri's tokio runtime.
+    let task = tokio::spawn(rolling_loop(app.clone(), id, cancel.clone()));
+    if let Some(old) = lock(&app.state::<MinutesRuntime>().rolling).replace(Rolling { session_id: id, cancel, task }) {
+        old.cancel.cancel();
+    }
+}
+
+async fn rolling_loop(app: AppHandle, id: Uuid, cancel: CancellationToken) {
+    let mut last = Instant::now();
+    let mut asked = false;
+    loop {
+        tokio::select! {
+            _ = cancel.cancelled() => return,
+            _ = tokio::time::sleep(ROLLING_POLL) => {}
+        }
+        let state = app.state::<AppState>();
+        let settings = state.settings();
+        if !settings.minutes_rolling {
+            continue;
+        }
+        if !api_ready(&state) {
+            if app.state::<MinutesRuntime>().status(id).state != "unavailable" {
+                set_status(&app, id, "unavailable", "");
+            }
+            continue;
+        }
+        if !settings.minutes_privacy_ack {
+            if !asked {
+                asked = true;
+                set_status(&app, id, "consent", "");
+                let _ = app.emit(PRIVACY_EVENT, kiku_core::id_n(&id));
+            }
+            continue;
+        }
+        let Ok(m) = meeting(&state, id) else { continue };
+        let covered = minutes::load(&m.directory).map(|x| x.covered).unwrap_or(0);
+        let pending = segments(&state, id).map(|l| l.iter().filter(|s| s.sequence > covered).count()).unwrap_or(0);
+        if pending == 0 || (pending < ROLLING_MIN_LINES && last.elapsed() < ROLLING_MAX_WAIT) {
+            continue;
+        }
+        last = Instant::now();
+        // Errors are shown as the status; captions never notice.
+        let _ = run(&app, id, false, false).await;
+    }
+}
+
+/// Called after the meeting stopped: ends the rolling task, then runs the closing pass in the
+/// background (stop does not wait for it).
+pub(crate) fn on_stop(app: &AppHandle, id: Uuid) {
+    let rolling = lock(&app.state::<MinutesRuntime>().rolling).take();
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Some(r) = rolling {
+            r.cancel.cancel();
+            if r.session_id == id {
+                let _ = r.task.await;
+            }
+        }
+        let state = app.state::<AppState>();
+        let settings = state.settings();
+        if !(settings.minutes_rolling && settings.minutes_privacy_ack && api_ready(&state)) {
+            return;
+        }
+        if segments(&state, id).map(|l| l.is_empty()).unwrap_or(true) {
+            return;
+        }
+        let _ = run(&app, id, true, false).await;
+    });
+}
+
+/// Re-renders the Markdown of a meeting when its speaker names change.
+pub(crate) fn install(app: &AppHandle) {
+    let handle = app.clone();
+    app.listen(SPEAKER_NAMES_EVENT, move |event| {
+        let raw = event.payload().trim().trim_matches('"').to_string();
+        let Some(id) = parse_id(&raw) else { return };
+        let state = handle.state::<AppState>();
+        if let Err(e) = rerender(&state, id) {
+            tracing::warn!(error = %e, "minutes markdown was not re-rendered");
+        }
+        let _ = handle.emit(MINUTES_EVENT, MinutesEvent { session_id: kiku_core::id_n(&id), status: handle.state::<MinutesRuntime>().status(id) });
+    });
+}
+
+fn rerender(state: &AppState, id: Uuid) -> Res<()> {
+    let m = meeting(state, id)?;
+    let Some(current) = minutes::load(&m.directory) else { return Ok(()) };
+    let lines = segments(state, id)?;
+    let template = minutes::load_template(&template_candidates(state));
+    minutes::write_markdown(&m.directory, &current, &lines, &m.date, &template).map_err(|e| e.to_string())
+}
+
+// ---- commands -----------------------------------------------------------------------------------
+
+fn id(value: &str) -> Res<Uuid> {
+    parse_id(value).ok_or_else(|| format!("无效的会议 ID：{value}"))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MinutesView {
+    minutes: Option<Minutes>,
+    /// speakers.json: `S1` → name.
+    names: HashMap<String, String>,
+    status: MinutesStatus,
+    md_path: String,
+    md_exists: bool,
+    live: bool,
+    /// The rolling task runs for this meeting (live and the switch is on).
+    rolling: bool,
+    api_ready: bool,
+    has_recording: bool,
+    caption_count: usize,
+}
+
+#[tauri::command]
+pub(crate) fn minutes_get(state: State<AppState>, runtime: State<MinutesRuntime>, session_id: String) -> Res<MinutesView> {
+    let sid = id(&session_id)?;
+    let m = meeting(&state, sid)?;
+    let live = host::live_session_id(&state) == Some(sid);
+    let md = minutes::markdown_path(&m.directory);
+    Ok(MinutesView {
+        minutes: minutes::load(&m.directory),
+        names: kiku_storage::speakers::load_speaker_names(&m.directory),
+        status: runtime.status(sid),
+        md_exists: md.is_file(),
+        md_path: md.display().to_string(),
+        live,
+        rolling: live && state.settings().minutes_rolling,
+        api_ready: api_ready(&state),
+        has_recording: m.has_recording,
+        caption_count: segments(&state, sid).map(|l| l.len()).unwrap_or(0),
+    })
+}
+
+/// Manual 生成 / 继续 / 重新生成. A finished meeting gets the closing pass; a live one (switch off)
+/// an incremental update. `reset` starts from scratch.
+#[tauri::command]
+pub(crate) async fn minutes_generate(app: AppHandle, state: State<'_, AppState>, session_id: String, reset: bool) -> Res<()> {
+    let sid = id(&session_id)?;
+    let live = host::live_session_id(&state) == Some(sid);
+    if !api_ready(&state) {
+        return Err("NoApi: 未配置会议要点（纪要）API。".into());
+    }
+    run(&app, sid, !live, reset).await
+}
+
+/// 加入词典: adds `name` (correct form) to the active dictionary of the meeting's language, with
+/// each misheard form as a replacement row. Only ever called from an explicit click. A built-in
+/// active dictionary is first copied into a user dictionary, which becomes active.
+/// Returns the dictionary name.
+#[tauri::command]
+pub(crate) fn minutes_add_term(state: State<AppState>, session_id: String, name: String, heard: Vec<String>) -> Res<String> {
+    let sid = id(&session_id)?;
+    let m = meeting(&state, sid)?;
+    let language = dictionary_language(&m.language, &state.settings());
+    let active = state.dictionaries.active_profile(&language);
+    let mut profile = add_term(&active, &name, &heard)?;
+    if active.is_built_in {
+        profile.id = Uuid::nil();
+        profile.is_built_in = false;
+        let taken: Vec<String> = state.dictionaries.profiles(Some(&language)).into_iter().map(|p| p.name.to_lowercase()).collect();
+        let base = "我的词典";
+        profile.name = std::iter::once(base.to_string())
+            .chain((2..100).map(|n| format!("{base} {n}")))
+            .find(|n| !taken.contains(&n.to_lowercase()))
+            .unwrap_or_else(|| base.into());
+    }
+    let saved = state.dictionaries.upsert(&profile)?;
+    if active.is_built_in {
+        state.dictionaries.set_active(&language, saved.id)?;
+    }
+    // The term is in the dictionary now: drop it from the minutes' glossary.
+    if let Some(mut current) = minutes::load(&m.directory) {
+        let g = Glossary::from_dictionary(&saved.hotwords, &saved.replacements);
+        minutes::drop_known_terms(&mut current.terms, &g);
+        let _ = minutes::save(&m.directory, &current);
+        let _ = rerender(&state, sid);
+    }
+    Ok(saved.name)
+}
+
+/// The profile with `name` as a hotword and each misheard form as a replacement row
+/// (heard → name). Limits are checked by the store's validation on save.
+fn add_term(profile: &kiku_config::DictionaryProfile, name: &str, heard: &[String]) -> Res<kiku_config::DictionaryProfile> {
+    let name = name.trim();
+    if name.is_empty() || name.contains(['\n', '\r']) {
+        return Err("术语为空或无效。".into());
+    }
+    let mut p = profile.clone();
+    let has = |p: &kiku_config::DictionaryProfile, w: &str| {
+        p.hotwords.iter().any(|h| minutes::fold_key(kiku_core::hotwords::bare(h)) == minutes::fold_key(w))
+    };
+    if !has(&p, name) {
+        p.hotwords.push(name.to_string());
+    }
+    for h in heard.iter().map(|h| h.trim()).filter(|h| !h.is_empty() && !h.contains(['\n', '\r'])) {
+        if minutes::fold_key(h) == minutes::fold_key(name) || has(&p, h) {
+            continue;
+        }
+        p.hotwords.push(h.to_string());
+        p.replacements.push(kiku_core::hotwords::Replacement { hotword: h.to_string(), replacement: name.to_string() });
+    }
+    Ok(p)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn add_term_adds_hotword_and_replacement_rows() {
+        let profile: kiku_config::DictionaryProfile = serde_json::from_value(serde_json::json!({
+            "id": Uuid::nil(), "name": "d", "languageCode": "ja", "hotwords": ["Kubernetes :2.0"]
+        }))
+        .unwrap();
+        let p = add_term(&profile, " Gemini ", &["ジェミニ".into(), "gemini".into(), " ".into(), "Kubernetes".into()]).unwrap();
+        assert_eq!(p.hotwords, vec!["Kubernetes :2.0", "Gemini", "ジェミニ"]);
+        assert_eq!(p.replacements, vec![kiku_core::hotwords::Replacement { hotword: "ジェミニ".into(), replacement: "Gemini".into() }]);
+        assert!(p.normalized().is_ok());
+        // Already there: nothing new.
+        let again = add_term(&p, "ＧＥＭＩＮＩ", &[]).unwrap();
+        assert_eq!(again.hotwords.len(), 3);
+        assert!(add_term(&profile, "  ", &[]).is_err());
+    }
+
+    #[test]
+    fn languages() {
+        let s = kiku_config::UserSettings { local_recognition_language: "en".into(), ui_language: "ja-JP".into(), ..Default::default() };
+        assert_eq!(dictionary_language("zh-CN", &s), "zh");
+        assert_eq!(dictionary_language("auto", &s), "en");
+        assert_eq!(output_language(&s), "ja");
+        let s = kiku_config::UserSettings { summary_output_language: Some("en".into()), ..Default::default() };
+        assert_eq!(output_language(&s), "en");
+    }
+}
