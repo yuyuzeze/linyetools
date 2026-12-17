@@ -312,6 +312,29 @@ impl<'a> ChatRequest<'a> {
         }
         body
     }
+
+    /// [`Self::body_for`] plus `enable_thinking: false` when this is Qwen on DashScope's
+    /// OpenAI-compatible endpoint and the field is not already set. Plain OpenAI (the
+    /// [`ChatDialect::OpenAi`] body) does not get the field.
+    pub fn minutes_body(&self, dialect: ChatDialect, endpoint: &str) -> serde_json::Value {
+        let mut body = self.body_for(dialect);
+        if qwen_dashscope_compatible(endpoint, self.model, dialect) && body.get("enable_thinking").is_none() {
+            body["enable_thinking"] = json!(false);
+        }
+        body
+    }
+}
+
+/// Qwen on DashScope compatible-mode accepts `enable_thinking`. Other hosts, and OpenAI's own
+/// dialect, do not.
+pub fn qwen_dashscope_compatible(endpoint: &str, model: &str, dialect: ChatDialect) -> bool {
+    if dialect == ChatDialect::OpenAi {
+        return false;
+    }
+    let endpoint = endpoint.to_ascii_lowercase();
+    let model = model.to_ascii_lowercase();
+    let bailian = endpoint.contains("dashscope") || endpoint.contains(".maas.aliyuncs.com");
+    bailian && endpoint.contains("compatible-mode") && model.contains("qwen")
 }
 
 pub struct ChatClient {
@@ -685,6 +708,24 @@ mod tests {
         assert_eq!(body["max_completion_tokens"], 100);
         assert!(body.get("max_tokens").is_none() && body.get("temperature").is_none() && body.get("top_p").is_none());
         assert_eq!(body["messages"][1]["content"], "hello");
+        assert!(req.minutes_body(ChatDialect::OpenAi, "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions").get("enable_thinking").is_none());
+    }
+
+    #[test]
+    fn minutes_disable_thinking_only_for_qwen_on_dashscope() {
+        let qwen = ChatRequest::text("qwen-flash", "sys", "hello", 100, Duration::from_secs(5), 1024);
+        let body = qwen.minutes_body(ChatDialect::Classic, "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions");
+        assert_eq!(body["enable_thinking"], json!(false));
+        assert_eq!(body["max_tokens"], 100);
+        let intl = qwen.minutes_body(ChatDialect::Classic, "https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions");
+        assert_eq!(intl["enable_thinking"], json!(false));
+        let maas = qwen.minutes_body(ChatDialect::Classic, "https://ws1.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/chat/completions");
+        assert_eq!(maas["enable_thinking"], json!(false));
+        assert!(qwen.minutes_body(ChatDialect::Classic, "https://api.openai.com/v1/chat/completions").get("enable_thinking").is_none());
+        assert!(qwen.minutes_body(ChatDialect::OpenAi, "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions").get("enable_thinking").is_none());
+        let other = ChatRequest::text("gpt-4o-mini", "sys", "hello", 100, Duration::from_secs(5), 1024);
+        assert!(other.minutes_body(ChatDialect::Classic, "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions").get("enable_thinking").is_none());
+        assert!(qwen.body().get("enable_thinking").is_none(), "non-minutes chat stays unchanged");
     }
 
     #[tokio::test]
