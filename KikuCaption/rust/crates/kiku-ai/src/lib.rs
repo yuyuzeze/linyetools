@@ -5,6 +5,7 @@
 pub mod azure;
 pub mod chat;
 pub mod coordinator;
+pub mod materials;
 pub mod multipart;
 pub mod minutes;
 pub mod providers;

@@ -1980,6 +1980,7 @@ dependencies = [
  "kiku-core",
  "kiku-speech",
  "kiku-storage",
+ "quick-xml",
  "rand 0.9.5",
  "reqwest 0.12.28",
  "serde",
@@ -1991,6 +1992,7 @@ dependencies = [
  "tokio-util",
  "tracing",
  "uuid",
+ "zip",
 ]
 
 [[package]]

@@ -204,18 +204,9 @@ impl Glossary {
 }
 
 /// Case- and width-insensitive key: full-width ASCII folded to half-width, the ideographic space
-/// to a space, letters lower-cased, whitespace removed.
-pub fn fold_key(s: &str) -> String {
-    s.chars()
-        .map(|c| match c as u32 {
-            0xFF01..=0xFF5E => char::from_u32(c as u32 - 0xFEE0).unwrap_or(c),
-            0x3000 => ' ',
-            _ => c,
-        })
-        .flat_map(char::to_lowercase)
-        .filter(|c| !c.is_whitespace())
-        .collect()
-}
+/// to a space, letters lower-cased, whitespace removed. Lives in `kiku-core` so the meeting's
+/// temporary terms (see `kiku_core::materials`) compare the same way.
+pub use kiku_core::hotwords::fold_key;
 
 /// Drops terms the dictionary already has and duplicates (first one wins, misheard forms merged).
 pub fn drop_known_terms(terms: &mut Vec<Term>, glossary: &Glossary) {
