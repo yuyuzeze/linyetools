@@ -547,6 +547,7 @@ Rules:\n\
 - RECENT POINTS are already saved. Return ONLY new points. Never repeat, edit or delete a saved point.\n\
 - Each point is one idea in your own words, not one caption line. `line` is the n of the L<n> where it is said.\n\
 - Also return only NEW conclusions, todos and terms. Do not repeat ones already listed.\n\
+- A term `name` is copied exactly as written in the NEW LINES, in the language spoken. Never translate it. `heard` are other spellings of it in the NEW LINES; `note` is written in the output language. Speaker tokens are never terms.\n\
 - `title` is a short meeting name (at most 12 Chinese characters or about 6 words). `summary` is 2–3 sentences so far. Omit a field you are not changing.\n\
 {dictionary}{focus}\
 - Write all text values in {}.\n\
@@ -630,6 +631,24 @@ fn todos_of(v: Option<&Value>) -> Vec<Todo> {
         .unwrap_or_default()
 }
 
+/// A term as the meeting spelled it, or `None`. Terms go into the dictionary of the meeting's
+/// language, so a name must be written as in the captions, not translated into the minutes'
+/// language. A Latin-script name may correct a heard form that is in the captions (`Gemini` for
+/// `ジェミニ`). Speaker tokens are never terms or heard forms.
+fn caption_term(mut term: Term, said: &str) -> Option<Term> {
+    let token = |s: &str| s.contains('{') || is_neutral_speaker_label(s.trim());
+    if token(&term.name) {
+        return None;
+    }
+    term.heard.retain(|h| !token(h) && !h.trim().is_empty());
+    let in_captions = |s: &str| {
+        let k = fold_key(s);
+        !k.is_empty() && said.contains(&k)
+    };
+    let latin = term.name.chars().filter(|c| c.is_alphanumeric()).all(|c| c.is_ascii());
+    (in_captions(&term.name) || (latin && term.heard.iter().any(|h| in_captions(h)))).then_some(term)
+}
+
 fn terms_of(v: Option<&Value>) -> Vec<Term> {
     v.and_then(|x| x.as_array())
         .map(|a| {
@@ -681,7 +700,8 @@ pub fn apply_append(minutes: &mut Minutes, append: Append, lines: &[SummarySegme
             minutes.todos.push(todo);
         }
     }
-    for term in append.terms {
+    let said = fold_key(&lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join(" "));
+    for term in append.terms.into_iter().filter_map(|t| caption_term(t, &said)) {
         if let Some(old) = minutes.terms.iter_mut().find(|o| o.name.eq_ignore_ascii_case(&term.name)) {
             for h in term.heard {
                 if !old.heard.contains(&h) {
@@ -1291,6 +1311,20 @@ mod tests {
         assert_eq!(terms[0].name, "ジェミニ");
         assert_eq!(terms[1].heard, vec!["トーリ", "タウリ"]);
         assert_eq!(fold_key("Ｔａｕｒｉ　２"), "tauri2");
+    }
+
+    #[test]
+    fn terms_keep_the_meeting_spelling() {
+        let said = fold_key("今日はオンライン対話イベントとジェミニの話です {S1}");
+        let t = |name: &str, heard: &[&str]| Term { name: name.into(), note: String::new(), heard: heard.iter().map(|h| h.to_string()).collect() };
+        assert!(caption_term(t("オンライン対話イベント", &[]), &said).is_some());
+        assert!(caption_term(t("线上对话活动", &["オンライン対話イベント"]), &said).is_none(), "a translated name is dropped");
+        assert!(caption_term(t("Gemini", &["ジェミニ"]), &said).is_some(), "a Latin spelling may correct a heard form");
+        assert!(caption_term(t("Gemini", &[]), &said).is_none());
+        assert!(caption_term(t("{S1}", &[]), &said).is_none());
+        let kept = caption_term(t("ジェミニ", &["{S1}", "S2", "ジェミナイ"]), &said).unwrap();
+        assert_eq!(kept.heard, vec!["ジェミナイ"]);
+        assert!(rolling_system(MeetingType::GroupDiscussion, "zh", &Glossary::default()).contains("Never translate it"));
     }
 
     #[test]
