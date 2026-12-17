@@ -7,6 +7,7 @@ mod host;
 mod i18n;
 mod logging;
 mod minutes;
+mod search;
 #[cfg(test)]
 mod smoke;
 mod state;
@@ -126,6 +127,7 @@ fn main() {
             commands::set_live_translation,
             commands::recent_meetings,
             commands::meeting_detail,
+            search::search_meetings,
             commands::delete_meeting,
             commands::open_path,
             commands::get_speaker_names,

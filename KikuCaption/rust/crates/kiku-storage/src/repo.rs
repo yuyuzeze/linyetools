@@ -1,6 +1,6 @@
 //! SQLite session/segment/job store, tracked with `PRAGMA user_version`. Versions 1–4 are the .NET
-//! `SqliteTranscriptRepository` schemas; v5 adds `TranscriptSegment.Speaker`. One connection behind
-//! a mutex: a desktop app with low write concurrency.
+//! `SqliteTranscriptRepository` schemas; v5 adds `TranscriptSegment.Speaker`. v6 adds the FTS5
+//! search index. One connection behind a mutex: a desktop app with low write concurrency.
 
 use crate::StorageError;
 use kiku_core::time::{duration_to_ticks, now_utc, parse_iso, ticks_to_duration, to_iso, Instant};
@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use uuid::Uuid;
 
-pub const SCHEMA_VERSION: i64 = 5;
+pub const SCHEMA_VERSION: i64 = 6;
 
 const CREATE_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS MeetingSession (
@@ -132,7 +132,7 @@ impl TranscriptStore {
         self.with(|_| Ok(()))
     }
 
-    fn with<T>(&self, f: impl FnOnce(&mut Connection) -> Result<T>) -> Result<T> {
+    pub(crate) fn with<T>(&self, f: impl FnOnce(&mut Connection) -> Result<T>) -> Result<T> {
         let mut guard = self.conn.lock().unwrap_or_else(|p| p.into_inner());
         if guard.is_none() {
             *guard = Some(open(&self.path)?);
@@ -172,7 +172,8 @@ impl TranscriptStore {
     pub fn upsert_segment(&self, s: &TranscriptSegment) -> Result<()> {
         let now = to_iso(&now_utc());
         self.with(|c| {
-            c.execute(
+            let tx = c.transaction()?;
+            tx.execute(
                 "INSERT INTO TranscriptSegment
                     (Id, SessionId, SequenceNumber, StartTicks, EndTicks, Language, Text, Translation, Status, Confidence, CreatedAt, UpdatedAt, Speaker)
                  VALUES
@@ -198,6 +199,8 @@ impl TranscriptStore {
                 ],
             )
             .map_err(|e| constraint(e, "字幕写入违反约束（会话不存在或外键错误）。"))?;
+            crate::search::index_segment(&tx, s)?;
+            tx.commit()?;
             Ok(())
         })
     }
@@ -299,6 +302,8 @@ impl TranscriptStore {
         self.with(|c| {
             let tx = c.transaction()?;
             let key = id_n(&id);
+            tx.execute("DELETE FROM SearchDoc WHERE SessionId = ?1", [&key])?;
+            tx.execute("DELETE FROM SearchSide WHERE SessionId = ?1", [&key])?;
             tx.execute("DELETE FROM TranslationJob WHERE SessionId = ?1", [&key])?;
             tx.execute("DELETE FROM TranscriptSegment WHERE SessionId = ?1", [&key])?;
             tx.execute("DELETE FROM MeetingSession WHERE Id = ?1", [&key])?;
@@ -401,10 +406,13 @@ impl TranscriptStore {
         status: TranscriptStatus,
     ) -> Result<()> {
         self.with(|c| {
-            c.execute(
+            let tx = c.transaction()?;
+            tx.execute(
                 "UPDATE TranscriptSegment SET Translation=?1, Status=?2, UpdatedAt=?3 WHERE Id=?4",
                 params![translation, status.as_str(), to_iso(&now_utc()), id_n(&segment_id)],
             )?;
+            crate::search::reindex_segment(&tx, segment_id)?;
+            tx.commit()?;
             Ok(())
         })
     }
@@ -422,6 +430,7 @@ fn open(path: &Path) -> Result<Connection> {
         let version: i64 = c.query_row("PRAGMA user_version;", [], |r| r.get(0))?;
         if version == 0 {
             c.execute_batch(CREATE_SQL)?;
+            c.execute_batch(crate::search::SEARCH_SCHEMA)?;
             c.execute_batch(&format!("PRAGMA user_version={SCHEMA_VERSION};"))?;
         } else if version > SCHEMA_VERSION {
             return Err(StorageError::msg(
@@ -460,6 +469,32 @@ fn migrate(c: &mut Connection, mut from: i64) -> Result<()> {
         tracing::info!("migrated database schema v{} -> v{}", version, version + 1);
         from = version + 1;
     }
+    if from == 5 {
+        migrate_search(c)?;
+        from = 6;
+    }
+    if from != SCHEMA_VERSION {
+        return Err(StorageError::msg(
+            "migration_failed",
+            format!("数据库停在版本 {from}，本程序需要 {SCHEMA_VERSION}。"),
+        ));
+    }
+    Ok(())
+}
+
+fn migrate_search(c: &mut Connection) -> Result<()> {
+    const MSG: &str = "数据库从版本 5 迁移到搜索索引失败；未做破坏性重建，原数据保留。";
+    let tx = c.transaction().map_err(|e| StorageError::new("migration_failed", MSG, e))?;
+    tx.execute_batch(crate::search::SEARCH_SCHEMA).map_err(|e| StorageError::new("migration_failed", MSG, e))?;
+    tx.execute("DELETE FROM SearchDoc", []).map_err(|e| StorageError::new("migration_failed", MSG, e))?;
+    crate::search::backfill_search(&tx).map_err(|e| match e {
+        StorageError::Sqlite(inner) => StorageError::new("migration_failed", MSG, inner),
+        other => other,
+    })?;
+    tx.commit().map_err(|e| StorageError::new("migration_failed", MSG, e))?;
+    c.execute_batch("PRAGMA user_version=6;")
+        .map_err(|e| StorageError::new("migration_failed", "搜索索引已写入，但未能记下 schema 版本。", e))?;
+    tracing::info!("migrated database schema v5 -> v6");
     Ok(())
 }
 
