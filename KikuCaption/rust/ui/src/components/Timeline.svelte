@@ -3,6 +3,7 @@
   import { clock } from "../api";
   import SpeakerBadge from "./SpeakerBadge.svelte";
   import { t } from "../i18n.svelte";
+  import { speakerName } from "../speaker";
   import { timeline, type Entry } from "../store.svelte";
 
   let {
@@ -12,7 +13,18 @@
     partialSpeaker = null,
     showTranslation = true,
     live = false,
-  }: { entries: Entry[]; partial?: string; partialActive?: boolean; partialSpeaker?: string | null; showTranslation?: boolean; live?: boolean } = $props();
+    speakerNames = {},
+    onrename,
+  }: {
+    entries: Entry[];
+    partial?: string;
+    partialActive?: boolean;
+    partialSpeaker?: string | null;
+    showTranslation?: boolean;
+    live?: boolean;
+    speakerNames?: Record<string, string>;
+    onrename?: (speaker: string, name: string | null) => void;
+  } = $props();
 
   let scroller: HTMLDivElement | undefined = $state();
   let atBottom = $state(true);
@@ -89,7 +101,7 @@
       <article class="line" class:focused={focusedId === entry.id} data-id={entry.id}>
         <time class="mono faint">{clock(entry.startMs)}</time>
         <div class="text">
-          <p class="original"><SpeakerBadge speaker={entry.speaker} />{entry.text}</p>
+          <p class="original"><SpeakerBadge speaker={entry.speaker} name={speakerName(entry.speaker, speakerNames)} editable={!!onrename} {onrename} />{entry.text}</p>
           {#if showTranslation}
             {#if entry.translationState === "translated" && entry.translation}
               <p class="translation">{entry.translation}</p>
@@ -107,7 +119,7 @@
         <time class="mono faint">…</time>
         <div class="text">
           {#if partial}
-            <p class="original"><SpeakerBadge speaker={partialSpeaker} /><span class="label">{t("Timeline.Recognizing")}</span>{partial}</p>
+            <p class="original"><SpeakerBadge speaker={partialSpeaker} name={speakerName(partialSpeaker, speakerNames)} editable={!!onrename} {onrename} /><span class="label">{t("Timeline.Recognizing")}</span>{partial}</p>
           {:else}
             <p class="original activity">{t("Timeline.Transcribing")}</p>
           {/if}

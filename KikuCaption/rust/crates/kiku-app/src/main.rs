@@ -128,6 +128,8 @@ fn main() {
             commands::meeting_detail,
             commands::delete_meeting,
             commands::open_path,
+            commands::get_speaker_names,
+            commands::set_speaker_names,
             commands::overlay_visible,
             commands::show_overlay,
             commands::hide_overlay,

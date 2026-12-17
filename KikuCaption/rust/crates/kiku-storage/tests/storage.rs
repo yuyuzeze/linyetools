@@ -310,6 +310,36 @@ fn speakers_are_exported_to_txt_srt_and_json_only_when_known() {
 }
 
 #[test]
+fn export_uses_speaker_display_names_in_txt_and_srt_but_keeps_labels_in_json() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = TranscriptStore::new(tmp.path().join("db.sqlite"));
+    let s = session(tmp.path(), "ja");
+    store.create_session(&s).unwrap();
+    let mut a = final_seg(s.id, "こんにちは", 1.0, 2.0);
+    a.speaker = Some("S1".into());
+    let mut b = final_seg(s.id, "はい", 3.0, 4.0);
+    b.speaker = Some("S2".into());
+    for seg in [&a, &b] {
+        store.upsert_segment(seg).unwrap();
+    }
+    let dir = PathBuf::from(&s.output_directory);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut names = std::collections::HashMap::new();
+    names.insert("S1".into(), "张三".into());
+    names.insert("S9".into(), "   ".into());
+    save_speaker_names(&dir, &names).unwrap();
+    Exporter::new("t").export(&store, s.id, &dir).unwrap();
+
+    let txt = std::fs::read_to_string(dir.join("transcript.txt")).unwrap();
+    assert_eq!(txt, "[00:00:01] [张三] こんにちは\n[00:00:03] [S2] はい\n");
+    let srt = std::fs::read_to_string(dir.join("transcript.srt")).unwrap();
+    assert!(srt.contains("\r\n张三: こんにちは\r\n") && srt.contains("\r\nS2: はい\r\n"), "{srt}");
+    let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("transcript.json")).unwrap()).unwrap();
+    assert_eq!(json[0]["speaker"], "S1");
+    assert_eq!(json[1]["speaker"], "S2");
+}
+
+#[test]
 fn empty_session_exports_valid_empty_files_and_no_translation_srt() {
     let tmp = tempfile::tempdir().unwrap();
     let store = TranscriptStore::new(tmp.path().join("db.sqlite"));

@@ -4,6 +4,7 @@ use crate::{StorageError, TranscriptStore};
 use kiku_core::time::{clock, seconds_3, srt_time, to_iso};
 use kiku_core::{id_n, StoredSegment, StoredSession, TranscriptStatus};
 use serde_json::json;
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::Path;
@@ -52,9 +53,11 @@ impl Exporter {
             .collect();
 
         std::fs::create_dir_all(output_directory)?;
+        // Display names live in speakers.json. JSON keeps the stored label (S1); txt/srt show the name.
+        let names = crate::load_speaker_names(output_directory);
         write_atomic(&output_directory.join("transcript.json"), &transcript_json(&segments))?;
-        write_atomic(&output_directory.join("transcript.txt"), &transcript_txt(&segments))?;
-        let originals: Vec<String> = segments.iter().map(with_speaker).collect();
+        write_atomic(&output_directory.join("transcript.txt"), &transcript_txt(&segments, &names))?;
+        let originals: Vec<String> = segments.iter().map(|s| with_speaker(s, &names)).collect();
         write_atomic(
             &output_directory.join("transcript.srt"),
             &srt(segments.iter().zip(originals.iter().map(String::as_str))),
@@ -131,13 +134,18 @@ fn transcript_json(segments: &[StoredSegment]) -> String {
     pretty(&serde_json::Value::Array(items))
 }
 
+/// The display name from `speakers.json` when one is set; otherwise the stored label.
+fn speaker_name<'a>(label: &'a str, names: &'a HashMap<String, String>) -> &'a str {
+    names.get(label).map(String::as_str).filter(|name| !name.trim().is_empty()).unwrap_or(label)
+}
+
 /// "[HH:mm:ss] text" per line (or "[HH:mm:ss] [S1] text" with a speaker), LF endings.
-fn transcript_txt(segments: &[StoredSegment]) -> String {
+fn transcript_txt(segments: &[StoredSegment], names: &HashMap<String, String>) -> String {
     let mut b = String::new();
     for s in segments {
         let text = s.segment.text.trim();
         let _ = match s.segment.speaker.as_deref() {
-            Some(speaker) => writeln!(b, "[{}] [{speaker}] {text}", clock(s.segment.start)),
+            Some(speaker) => writeln!(b, "[{}] [{}] {text}", clock(s.segment.start), speaker_name(speaker, names)),
             None => writeln!(b, "[{}] {text}", clock(s.segment.start)),
         };
     }
@@ -145,10 +153,10 @@ fn transcript_txt(segments: &[StoredSegment]) -> String {
 }
 
 /// "S1: text" when the segment has a speaker; used for the original-language SRT only.
-fn with_speaker(s: &StoredSegment) -> String {
+fn with_speaker(s: &StoredSegment, names: &HashMap<String, String>) -> String {
     let text = s.segment.text.trim();
     match s.segment.speaker.as_deref() {
-        Some(speaker) => format!("{speaker}: {text}"),
+        Some(speaker) => format!("{}: {text}", speaker_name(speaker, names)),
         None => text.to_string(),
     }
 }

@@ -91,6 +91,8 @@ class TimelineStore {
   /** True while a partial event is the latest caption, including an empty API partial. */
   partialActive = $state(false);
   partialSpeaker = $state<string | null>(null);
+  /** Display names for the open meeting (`S1` → 张三). Labels on the captions stay S1/S2. */
+  speakerNames = $state<Record<string, string>>({});
   loading = $state(false);
   /** Main card view: captions (timeline) or minutes. */
   view = $state<"captions" | "minutes">("captions");
@@ -113,6 +115,8 @@ class TimelineStore {
     this.partial = "";
     this.partialActive = false;
     this.partialSpeaker = null;
+    this.speakerNames = {};
+    void this.loadNames(meeting.id);
   }
 
   caption(c: Caption) {
@@ -149,6 +153,7 @@ class TimelineStore {
 
   async load(sessionId: string) {
     this.loading = true;
+    this.speakerNames = {};
     try {
       const detail = await api.meetingDetail(sessionId);
       this.meeting = detail.meeting;
@@ -156,8 +161,37 @@ class TimelineStore {
       this.partial = "";
       this.partialActive = false;
       this.partialSpeaker = null;
+      await this.loadNames(sessionId);
     } finally {
       this.loading = false;
+    }
+  }
+
+  async loadNames(sessionId: string) {
+    try {
+      const names = await api.speakerNames(sessionId);
+      if (this.meeting?.id === sessionId) this.speakerNames = names;
+    } catch (e) {
+      if (this.meeting?.id === sessionId) {
+        this.speakerNames = {};
+        app.fail(e);
+      }
+    }
+  }
+
+  /** `name` null restores the default label. Applies to every line with that label. */
+  async rename(label: string, name: string | null) {
+    const meeting = this.meeting;
+    if (!meeting) return;
+    const next = { ...this.speakerNames };
+    const trimmed = name?.trim() ?? "";
+    if (trimmed) next[label] = trimmed;
+    else delete next[label];
+    try {
+      const saved = await api.setSpeakerNames(meeting.id, next);
+      if (this.meeting?.id === meeting.id) this.speakerNames = saved;
+    } catch (e) {
+      app.fail(e);
     }
   }
 
@@ -167,6 +201,7 @@ class TimelineStore {
     this.partial = "";
     this.partialActive = false;
     this.partialSpeaker = null;
+    this.speakerNames = {};
   }
 }
 
@@ -211,6 +246,9 @@ export function connect(): () => void {
     on("meeting-deleted", (id) => {
       if (timeline.meeting?.id === id) timeline.clear();
       history.refresh();
+    }),
+    on("speaker-names-changed", (id) => {
+      if (timeline.meeting?.id === id) void timeline.loadNames(id);
     }),
     on("session-fault", (message) => app.notify(message, "bad")),
     on("settings-changed", (s) => {

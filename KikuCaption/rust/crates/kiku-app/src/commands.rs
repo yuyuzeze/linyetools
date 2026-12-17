@@ -354,6 +354,43 @@ pub(crate) fn open_path(state: State<AppState>, path: String, select: Option<boo
     command.spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
+/// Display names for this meeting (`speakers.json`). Missing or invalid files are an empty map.
+#[tauri::command]
+pub(crate) fn get_speaker_names(
+    state: State<AppState>,
+    session_id: String,
+) -> Res<std::collections::HashMap<String, String>> {
+    let (_, dir) = meeting_dir(&state, &session_id)?;
+    Ok(kiku_storage::load_speaker_names(&dir))
+}
+
+/// Replaces this meeting's display names and tells every window to reload them.
+/// The payload of `speaker-names-changed` is the meeting id.
+#[tauri::command]
+pub(crate) fn set_speaker_names(
+    app: AppHandle,
+    state: State<AppState>,
+    session_id: String,
+    names: std::collections::HashMap<String, String>,
+) -> Res<std::collections::HashMap<String, String>> {
+    let (sid, dir) = meeting_dir(&state, &session_id)?;
+    kiku_storage::save_speaker_names(&dir, &names).map_err(|e| e.to_string())?;
+    let saved = kiku_storage::load_speaker_names(&dir);
+    let _ = app.emit("speaker-names-changed", kiku_core::id_n(&sid));
+    Ok(saved)
+}
+
+/// The id and folder of a stored meeting.
+fn meeting_dir(state: &AppState, session_id: &str) -> Res<(uuid::Uuid, PathBuf)> {
+    let sid = id(session_id)?;
+    let stored = state
+        .store
+        .get_session(sid)
+        .map_err(|e| e.to_string())?
+        .ok_or("会议不存在。")?;
+    Ok((sid, PathBuf::from(&stored.session.output_directory)))
+}
+
 // ---- overlay and playback windows (created on demand, closed when hidden) ---------------------
 //
 // These commands are async on purpose. `WebviewWindowBuilder::build` and `Window::close` hop to
