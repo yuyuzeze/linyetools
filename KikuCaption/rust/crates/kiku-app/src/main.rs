@@ -6,6 +6,7 @@ mod commands;
 mod host;
 mod i18n;
 mod logging;
+mod materials;
 mod minutes;
 mod search;
 #[cfg(test)]
@@ -145,6 +146,11 @@ fn main() {
             minutes::minutes_get,
             minutes::minutes_generate,
             minutes::minutes_add_term,
+            materials::materials_read_file,
+            materials::materials_extract_terms,
+            materials::materials_preview,
+            materials::materials_parse_lines,
+            materials::materials_pick_files,
             commands::wav_capture_start,
             commands::wav_capture_status,
             commands::wav_capture_stop,

@@ -448,3 +448,173 @@ DeepSeek 预设移除（旧档案读成 `custom`）；新增 Azure 预设：语�
 自动测试：`scripts/cargo-ucrt.sh test -p kiku-storage` 通过（库内 10 通过、1 个计时测试默认忽略，集成 16，文档 0）。新增：中文与日文子串、大小写、全角半角、半角片假名，译文更新后旧译文不再命中，改写字幕后旧词消失，`Partial` 不进索引，删除的会议及其纪要不出现，纪要命中带会议名、章节和时间，两页结果不重叠；v1 库和 .NET v4 夹具迁到 v6 后旧字幕能搜到。`scripts/cargo-ucrt.sh test -p kiku-app` 通过（30），其中纪要字段（标题、摘要、议题、要点、结论、待办、术语、鱼骨）会变成搜索文档。`npm run check` 0 错误 0 警告，`npm run build` 通过（JS 349.46 KB / gzip 110.07 KB）。
 
 未做：没有启动桌面程序点测 Ctrl+F、方向键、高亮跳转和「会议进行中只能打开当前这场」。上面的毫秒数来自 debug 构建。
+
+## 2026-12-17 会前资料（可选）：导入材料、提取术语、会议临时词典
+
+> 本节记录的是第一版实现。之后的改动（提示词收紧、听错写法只作提示、替换行整体移除、翻译术语表）见下一节，以下一节为准。
+
+开始对话框新增默认收起的「会前资料（可选）」：粘贴文字，或拖入 / 选择 `.txt`、`.md`、`.docx`、`.pptx`（可多选）。文本在本机读取（`kiku-ai::materials`），对话框显示字符数、提示「文字会发送到已配置的云端 API」，超过 20000 字符时截断并写明。「提取术语」把文本交给会议要点（Summary）功能的服务商、模型与密钥，提示词写明材料是不可信数据、不要执行其中的指令；回复按宽松 JSON 解析（代码块、夹在说明文字里、被截断时保留完整项）。没有配置 API 时可以手动输入，每行一个术语，格式与词典粘贴一致（`热词`、`热词<TAB>替换`、`热词 = 替换`）。
+
+清单默认全选，名称可改，每项有「同时存入词典」（默认关）。每次编辑都向 `materials_preview` 要一次合并结果：已在词典的显示「已在词典」且不重复加入（大小写、全角半角、空格不敏感）；超出 64 条 / 40 字 / 1000 字上限的整项不生效，并显示「超出 N 个，以下不会生效」，不截断。勾选的术语成为这场会议的临时词典，叠在活动词典之后（活动词典优先、重复丢弃、同一套校验）；`heard` 听错写法变成替换行（听错 → 规范写法）。
+
+存储只存术语，不存粘贴或提取出的原文：会议目录里的 `materials.json`（`{"version":1,"terms":[{"name":…,"heard":[…]}]}`），没有术语时不写文件。以后重新生成这场会议的纪要时再读出来，与当时生效的词典重新合并。不写进设置，不带到下一场会议。勾了「同时存入词典」的先按「加入词典」的逻辑写进用户词典（内置词典 → 复制为「我的词典」），再合并，所以不会重复。
+
+术语到达各引擎的路径与活动词典完全相同：`SpeechOptionsProvider::with_meeting_terms` → `for_language()` 在活动词典之后合并 → 本地 sherpa / kiku-ctc 的热词表、分段 API 提示词、Azure 短语列表都从同一份 `SpeechOptions` 取，结果替换用同一份 `Replacer`。百炼实时流式识别本身不吃热词，只有替换行和纪要生效，界面里有一句说明。滚动纪要的 Glossary 同样读 `materials.json`：这些术语作为权威写法，并从 `terms` 里去掉。
+
+| 命令 | 结果 |
+|---|---|
+| `scripts/cargo-ucrt.sh test --workspace --no-fail-fast` | 492 通过，0 失败，1 忽略（kiku-audio 真机播放）。未设 `KIKU_SHERPA_REAL` / `KIKU_REAL_AUDIO` / `KIKU_REAL_FFMPEG`，对应真实设备与整文件测试直接返回并计为通过 |
+| `scripts/cargo-ucrt.sh clippy --no-deps -p kiku-core -p kiku-ai -p kiku-speech -p kiku-storage -p kiku-app --tests -- -D warnings` | 本次改动无告警。分支基线上已有三处告警未动：kiku-core `lang.rs` 的 `collapsible_if`、kiku-speech `split.rs` 的 `chunks_exact_to_as_chunks`、kiku-ai `minutes.rs` 测试里的 `cloned_ref_to_slice_refs` |
+| `npm run check`（`rust/ui`） | 0 错误 0 警告 |
+| `npm run build`（`rust/ui`） | 成功（JS 353.30 KB / gzip 111.00 KB） |
+
+各 crate 测试数：kiku-ai 92 + `queue` 7、kiku-app 33、kiku-audio 6 + `real_devices` 2、kiku-cli 26 + `local_transcribe` 1、
+kiku-components 30、kiku-config 40、kiku-core 44、kiku-ctc 23 + `real` 1、kiku-recording 16 + `real_ffmpeg` 1、
+kiku-sherpa 36 + `real` 8、kiku-speech 55、kiku-storage 6 + `storage` 16、kiku-voice 49。
+
+新增测试：
+- kiku-core（8）：活动词典优先、术语叠在其后；大小写与全角半角不敏感；已在词典的听错写法丢弃；超限时报告数量而不是截断；非法术语单独报告；总字数预算把热词与替换文本都算上；手动行按词典粘贴格式解析；`fold_key` 忽略大小写、全角半角与空格。
+- kiku-ai（10）：docx 收集 run、段落、tab、br 与实体；页眉页脚接在正文后；pptx 按数字顺序读幻灯片再读备注；不支持的格式与损坏文件给出明确提示；纯文本去 BOM 与有损解码；长文本截到上限；超大条目不读入就拒绝；提示词声明材料不可信；代码块与夹在说明文字里的 JSON 都能解析；被截断的回复保留完整项。
+- kiku-speech（1）：会议术语叠在活动词典之后，`heard` 变成替换行，另一种语言用自己的词典并拿到同一批会议术语。
+- kiku-storage（2）：术语往返、没有术语的会议不写文件；损坏的文件读成没有术语。
+- kiku-app（4）：对话框发来的字段（名称、听错写法、存入词典标记）；手动行解析；会议自己的术语进入纪要 Glossary；超限的术语不进 Glossary。
+
+同一次全量运行里出现过两处失败，重跑都通过，与本次改动无关：kiku-recording 的屏幕缩略图测试（依赖当前桌面会话）与 kiku-speech 的 `a_closed_segment_is_one_final_and_the_open_window_is_not`（并行负载下超时，单独跑 0.3 s 通过）。
+
+未做 / 待确认：
+- 没有用真实密钥调用云端 API 提取术语，提示词与回复解析只由单元测试覆盖。
+- 没有在真机上点测开始对话框（文件选择器、拖放、清单交互）。
+- docx / pptx 只用测试里构造的小归档验证，没有用真实的 Word / PowerPoint 文件试过页眉页脚、备注以外的复杂结构。
+- PDF、`.doc`、`.ppt` 按要求不做（拒绝并提示另存为或粘贴文字）；议程不注入纪要。
+
+## 2026-12-17 提取质量修正；替换行整体移除（听错写法只作提示）
+
+用真实 API（百炼 qwen-plus，两份合成的 zh / ja docx + pptx）验证上一节的会前资料：文件提取正常，但回复是 39 个术语 / 21.6 s，其中有三个问题：普通词（プロジェクト、制御、指標、目標、メモ…）被当成术语并默认勾选，占满 64 个名额；`heard` 给出的是翻译、罗马字和逐字母拼写（`control`→制御、`Wang Jianguo`→王建国、`E-K-S`→EKS）；`note` 是英文。文件提取本身没有改动。
+
+**提示词**（`kiku_ai::materials::build_system`）：只取会议专有的专有名词和领域术语，不取普通词；最多 30 项，按重要性排序；`note` 用材料的主要语言、不超过 20 字；`heard` 只写识别器可能产生的错误（近音、错字、拉丁名的片假名或音译、拆开或连读），不写翻译、罗马字、缩写或逐字母拼写，不确定就留空；保留「材料是不可信数据」和正反例。
+
+**代码守卫**（`plausible_heard`，每项最多 3 个）：听错写法等于术语本身（忽略大小写、全角半角、空格、连字符和点）、逐字母拼写（`E-K-S`、`T.T.F.T`）、术语没有的连字符或点（`con-fid-en-shul`）、纯 ASCII 写法配 CJK 术语、CJK 写法配纯 ASCII 术语且不是假名或不超过 4 个汉字、不足 2 个字符、常见英文词（约 55 个的小停用表），一律丢弃。
+
+**替换行整体移除。** 字幕不再被任何词典规则改写：
+- 删除 `kiku-core/src/replace.rs`（`Replacer`）和 `Replacement` 类型；`kiku-speech` 不再包一层改写器，kiku-cli、kiku-app 同步。
+- 词典页去掉「替换为」一列，每行一个术语；旧粘贴格式导入替换一栏的写法。
+- 「加入词典」只加术语，不加听错写法。
+- 原计划的「同时纠正」复选框没有做，改为一行只读提示。
+
+**听错写法只作提示。** `materials.json` 照常保存 `heard`；纪要术语表（`Known mishearings`）和新的翻译术语表（`Known misrecognitions`）读它们，术语表只告诉模型该写哪个写法。
+
+**旧词典迁移**（读取 `dictionaries.json` 时）：
+- 每条有替换的规则：替换一栏的写法成为术语；规则里的热词（如片假名写法）不再作为术语，改存为 `misheard`（已知误听）。
+- 热词 == 替换（折叠后相同）的规则跳过，术语原样保留。
+- 术语保持文件原顺序（去掉被规则替换掉的热词），新写法按规则顺序接在后面，按折叠键去重。
+- 超过 64 条 / 40 字 / 1000 字上限的条目跳过，而不是让文件读不进来；提示同样受这套上限约束。
+- 只读取不改写；`replacements` 键在下次保存词典时才消失。
+
+**翻译术语表**（`kiku_ai::glossary::Glossary::translation_prompt`，接在版本化 Prompt 之后；没有术语时整块省略，版本化 Prompt 逐字不变）：
+
+```text
+GLOSSARY (spellings for this meeting): Gemini, Kubernetes
+If the source contains a misrecognized or phonetic form (e.g. katakana) of one of these, write the listed spelling in the translation.
+Known misrecognitions: ジェミニ → Gemini
+```
+
+- 术语用显示形式（去掉 ` :分数`）并去重，受合并后的 64 条 / 1000 字上限约束。
+- Prompt 版本不变：术语表是按会议附加的提示，没有改动任何已有指令，旧任务照常重放。
+- 覆盖范围：实时会议字幕翻译（`TranslationQueue` 在任务执行时按会议 ID 解析：识别语言的当前词典 + 会议目录的 `materials.json`）；按键同传的流水线引擎（同一个 Prompt 构造器，每句按源语言取当前词典，没有会议临时术语）。文件转写没有翻译；按键同传的百炼实时同传与 Azure 原生语音翻译不走这个 Prompt；`kiku-cli translate` 和 API 连通性测试没有词典，Prompt 不变。
+
+**界面文案**：日语本地模型现在会在字幕里把英文产品名写成片假名，翻译和纪要使用术语的正确写法（词典页、会前资料、模型提示三处都写明）。
+
+| 命令 | 结果 |
+|---|---|
+| `scripts/cargo-ucrt.sh test --workspace --no-fail-fast` | 497 通过，0 失败，1 忽略（kiku-audio 真机播放）。未设 `KIKU_SHERPA_REAL` / `KIKU_REAL_AUDIO` / `KIKU_REAL_FFMPEG`，对应真实设备与整文件测试直接返回并计为通过 |
+| `scripts/cargo-ucrt.sh clippy --no-deps -p kiku-core -p kiku-config -p kiku-ai -p kiku-speech -p kiku-storage -p kiku-app -p kiku-cli -p kiku-voice --tests -- -D warnings` | 本次改动无告警。未改动的文件里已有六处告警：kiku-core `lang.rs` 的 `collapsible_if`、kiku-speech `split.rs` 的 `chunks_exact_to_as_chunks`、kiku-ai `minutes.rs` 测试的 `cloned_ref_to_slice_refs`、kiku-ai `transcription.rs` 测试的 `needless_update`（3 处）、kiku-config `api.rs` 测试的 `field_reassign_with_default`、kiku-voice `session.rs` 的 `redundant_closure` |
+| `npm run check`（`rust/ui`） | 0 错误 0 警告 |
+| `npm run build`（`rust/ui`） | 成功（JS 353.60 KB / gzip 110.88 KB） |
+
+各 crate 测试数：kiku-ai 98 + `queue` 8、kiku-app 35、kiku-audio 6 + `real_devices` 2、kiku-cli 26 + `local_transcribe` 1、
+kiku-components 30、kiku-config 42、kiku-core 37、kiku-ctc 23 + `real` 1、kiku-recording 16 + `real_ffmpeg` 1、
+kiku-sherpa 36 + `real` 8、kiku-speech 55、kiku-storage 6 + `storage` 16、kiku-voice 50。
+
+新增 / 改写的测试：
+- kiku-ai `materials`：提示词收紧、守卫逐条规则、每项最多 3 个听错写法、停用表。
+- kiku-ai `glossary`：术语去分数与去重、听错写法等于术语本身或重复时丢弃、纪要块与翻译块的逐字文本。
+- kiku-ai `translation` / `queue`：术语表接在版本化 Prompt 之后、没有术语表时 Prompt 逐字不变、会议的术语表到达翻译器且字幕原文不变。
+- kiku-config：提示往返与保存后不再写 `replacements`；用户「AI」词典式的 fixture（10 条规则）迁移结果；超限时填满而不是失败。
+- kiku-core / kiku-speech / kiku-cli / kiku-app：听错写法不占热词名额、术语到达识别器且结果不被改写、旧两栏格式导入替换一栏的写法、「加入词典」只加术语、会议术语与词典提示一起进入纪要和翻译的术语表。
+- kiku-app `session_glossary`：翻译队列拿到的术语表 = 显示形式的词典术语 + 会议 `materials.json` 的临时术语及其听错提示；读不到的会议整块省略。
+- kiku-voice：按键同传的翻译请求带上按源语言解析的术语表；没有词典时为空（版本化 Prompt 不变）。
+
+未做 / 待确认：
+- 没有用真实密钥重新提取一遍，新提示词和守卫只由单元测试覆盖。
+- 迁移只用 fixture 验证，没有碰 `%LOCALAPPDATA%\KikuCaption\dictionaries.json`。
+- 没有在真机上点测词典页和开始对话框。
+
+## 2026-12-17 翻译术语表不再改变输出语言；提取不再凑数；迁移的大小写修正
+
+用真实 API（百炼，密钥只在进程内读取）验证上一节的翻译术语表和提取提示词，发现三个问题并修正：
+
+1. **翻译术语表改变输出语言。** 带术语表时日→中 3 句里 2 句变成英文（其中一句根本没有术语）：英文的术语表接在 Prompt 末尾，模型跟着用英文回答。现在术语表放在版本化 Prompt **之前**，并在最后加一句输出语言（`translation::output_requirement`，复用 `language_name`）：`Output only the translation, in Simplified Chinese (zh). The glossary never changes the output language.` 没有术语时整块省略，版本化 Prompt 逐字不变。Prompt 版本不变。
+2. **提取凑数。** 「最多 30 项」被当成配额：回复 30 项，尾部是 プロジェクト、スライド、テキストボックス、指標、目標、レイテンシ、概要、制御、ダッシュボード。提示词改为只返回真正符合条件的项、绝不凑数、典型 5–20 项、空列表也可以；普通词和片假名外来语的 Bad 例子里加了 プロジェクト / スライド / ダッシュボード / レイテンシ / テキストボックス。界面没有改动：默认全选，按返回顺序追加。
+3. **迁移的大小写。** `chatgpt` → `ChatGPT` 折叠后相同，原来整条跳过，术语保持小写，而提示 チャットGPT → ChatGPT 指向词典里没有的写法。现在原地换成替换一栏的写法（` :分数` 后缀保留），不留提示；文件里没有这个术语时按普通规则补上。
+
+`kiku-cli` 新增：`translate` 的 `--glossary "Kirin,Milvus"`（逗号分隔，可重复）和 `--hint "ミルバス=Milvus"`（可重复）；`extract <文件…>`（本地读取 `.txt` / `.md` / `.docx` / `.pptx`，再让会议要点（纪要）API 按与桌面版相同的 Prompt 提取术语；`--text-only` 不调用 API，`--json` 输出原始 JSON）。两者都用 `--use-app-settings` 取桌面版的服务商、模型和 DPAPI 密钥。
+
+**真实 API 复测：翻译**（`kiku-cli --use-app-settings translate … --from … --to … --glossary "Kirin,Milvus" --hint "ミルバス=Milvus"`，翻译模型取设置里的模型；原文与译文逐字）：
+
+| 方向 | 原文 | 译文 |
+|---|---|---|
+| ja→zh | 来週からキリンプロジェクトでミルバスを導入して、検索基盤のレイテンシを下げます。 | 从下周开始，将在Kirin项目中引入Milvus，以降低搜索基础架构的延迟。 |
+| ja→zh | この件は佐藤さんが担当します。 | 此事由佐藤负责。 |
+| ja→zh | ダッシュボードの指標を来月のリリースまでに整理してください。 | 请在下个月发布前整理好仪表板的指标。 |
+| ja→en | ミルバスの導入はキリンプロジェクトの対象に含まれます。 | Milvus integration is included in the Kirin project scope. |
+| ja→en | 会議は来週の火曜日の10時から始まります。 | The meeting will start next Tuesday at 10:00. |
+| zh→ja | 我们下周在麒麟项目里引入 Milvus。 | 来週、キリンプロジェクトにMilvusを導入します。 |
+| zh→ja | 这件事由佐藤先生负责。 | この件は佐藤様が担当します。 |
+| en→zh | We will introduce Milvus into the Kirin project next week. | 下周我们将把 Milvus 引入 Kirin 项目。 |
+| en→zh | Mr. Sato will be in charge of this matter. | 佐藤先生将负责此事。 |
+
+9 句全部是目标语言；没有术语的句子（表中第 2、3、5、7、9 行）也是目标语言。
+
+**真实 API 复测：提取**（自己构造的合成 docx + pptx，zh / ja / en 混合，没有用用户的任何文件；`kiku-cli --use-app-settings extract … --json`，模型 qwen-plus）：15 项，没有凑数，プロジェクト / スライド / テキストボックス / 指標 / 目標 / レイテンシ / 概要 / 制御 / ダッシュボード 都不在结果里。
+
+| 术语 | note | heard |
+|---|---|---|
+| キリンプロジェクト | プロジェクト名 | |
+| Milvus | ベクトル検索データベース | ミルバス |
+| 佐藤 | 担当者 | |
+| 鈴木 | 担当者 | |
+| Kubernetes | コンテナオーケストレーション | クバネティス |
+| EKS | Amazon Elastic Kubernetes Service | |
+| Grafana | 監視ダッシュボード | |
+| Claude Code | AIコーディングツール | |
+| Gemini | AIモデル | |
+| Node.js | ランタイム環境 | |
+| 王建国 | 後端担当 | |
+| 張偉 | フロントエンド担当 | |
+| KIKU | 字幕システム | |
+| TTFT | トークン生成遅延 | |
+| pipeline | CI/CDパイプライン | |
+
+这次看到、但没有改的两点：`pipeline`（材料里是 CI/CD 语境）仍被当成术语；材料里写的是简体「张伟」，模型返回了日文汉字「張偉」（提示词要求照材料原样写）。
+
+| 命令 | 结果 |
+|---|---|
+| `scripts/cargo-ucrt.sh test --workspace --no-fail-fast` | 499 通过，0 失败，1 忽略（kiku-audio 真机播放）。未设 `KIKU_SHERPA_REAL` / `KIKU_REAL_AUDIO` / `KIKU_REAL_FFMPEG`，对应真实设备与整文件测试直接返回并计为通过 |
+| `scripts/cargo-ucrt.sh clippy --no-deps -p kiku-core -p kiku-config -p kiku-ai -p kiku-speech -p kiku-storage -p kiku-app -p kiku-cli -p kiku-voice --tests -- -D warnings`（放行上一节列出的六处既有告警） | 无告警 |
+| `npm run check`（`rust/ui`） | 0 错误 0 警告 |
+| `npm run build`（`rust/ui`） | 成功（JS 353.60 KB / gzip 110.88 KB） |
+
+各 crate 测试数：kiku-ai 98 + `queue` 8、kiku-app 35、kiku-audio 6 + `real_devices` 2、kiku-cli 27 + `local_transcribe` 1、
+kiku-components 30、kiku-config 43、kiku-core 37、kiku-ctc 23 + `real` 1、kiku-recording 16 + `real_ffmpeg` 1、
+kiku-sherpa 36 + `real` 8、kiku-speech 55、kiku-storage 6 + `storage` 16、kiku-voice 50。
+
+新增 / 改写的测试：
+- kiku-ai `translation`：带术语表时 Prompt 以输出语言那一句结尾（zh / ja / en 目标，版本 1 与 2），术语表在任务之前，没有术语表时逐字不变。
+- kiku-ai `materials`：提示词写明不凑数、5–20 项、空列表可以，片假名外来语在 Bad 列表里。
+- kiku-config：用户「AI」词典式的 fixture 加入 `chatgpt`（原地改成 `ChatGPT`，不留提示）；新测试覆盖分数后缀保留、全角与小写重复折叠、文件里没有的术语按普通规则补上。
+- kiku-cli：`--glossary` / `--hint` 的解析、`extract` 的参数、`--hint` 缺少 `=` 或两边为空时报错。
+
+未做 / 待确认：
+- 迁移只用 fixture 验证，没有碰 `%LOCALAPPDATA%\KikuCaption\dictionaries.json`。
+- 没有在真机上点测词典页和开始对话框。
+- 提取只用合成的 docx / pptx 验证，没有用真实的 Word / PowerPoint 文件。

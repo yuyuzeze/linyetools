@@ -89,8 +89,8 @@ impl AsrProtocol {
     }
 
     /// The dictionary reaches the model (prompt, context, vocabulary hint or phrase list). The
-    /// realtime ASR session has no context field (docs read 2026-12-16): only the display-form
-    /// replacements apply to its results.
+    /// realtime ASR session has no context field (docs read 2026-12-16), so the terms only reach
+    /// it through the minutes and translation glossaries.
     pub fn supports_hints(self) -> bool {
         !matches!(self, Self::AzureShortAudio | Self::QwenAsrRealtime)
     }

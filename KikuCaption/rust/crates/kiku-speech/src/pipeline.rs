@@ -14,7 +14,7 @@
 //! that is still running is not queued — the next one decodes the latest audio. A partial whose
 //! segment has already closed is dropped. The final text always comes from the closed segment.
 
-use crate::engines::{i16_to_f32, OfflineTranscriber, ReplacingTranscriber, SpeechSegment, VadFactory, VoiceActivityDetector};
+use crate::engines::{i16_to_f32, OfflineTranscriber, SpeechSegment, VadFactory, VoiceActivityDetector};
 use crate::options::SpeechOptionsProvider;
 use crate::prewarm::SpeechRecognizerPrewarmer;
 use crate::speaker::{SpeakerConfig, SpeakerLabeler};
@@ -216,8 +216,8 @@ impl LocalVadPipeline {
             ModelSource::Ready(model) => Ok(model.clone()),
             ModelSource::Prewarmed { prewarmer, provider } => {
                 let options = provider.for_language(language);
-                // Display forms are snapshotted per session, around the shared warm model.
-                Ok(ReplacingTranscriber::wrap(prewarmer.acquire(&options).await?, options.replacer()))
+                // The terms are snapshotted per session, around the shared warm model.
+                prewarmer.acquire(&options).await
             }
         }
     }
@@ -939,19 +939,23 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn dictionary_replacements_reach_finals_of_a_prewarmed_session() {
-        use kiku_config::{DictionaryProfile, DictionaryStore};
-        use kiku_core::hotwords::Replacement;
+    async fn dictionary_terms_reach_a_prewarmed_session_and_nothing_rewrites_the_result() {
+        use kiku_config::{DictionaryProfile, DictionaryStore, Misheard};
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(DictionaryStore::open(dir.path(), Default::default()).unwrap());
         let mut profile = store.active_profile("ja");
         profile.id = uuid::Uuid::nil();
         profile.name = "AI".into();
-        profile.hotwords = vec!["ジェミニ".into(), "クロード".into()];
-        profile.replacements = vec![Replacement { hotword: "ジェミニ".into(), replacement: "Gemini".into() }];
+        profile.hotwords = vec!["Gemini".into(), "Claude".into()];
+        profile.misheard = vec![Misheard { heard: "ジェミニ".into(), name: "Gemini".into() }];
         let saved: DictionaryProfile = store.upsert(&profile).unwrap();
         store.set_active("ja", saved.id).unwrap();
-        let loader: TranscriberLoader = Arc::new(|_| Ok(Arc::new(Fixed("ジェミニとクロード")) as Arc<dyn OfflineTranscriber>));
+        let seen: Arc<std::sync::Mutex<Vec<String>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded = seen.clone();
+        let loader: TranscriberLoader = Arc::new(move |options| {
+            *recorded.lock().unwrap() = options.hotwords.clone();
+            Ok(Arc::new(Fixed("ジェミニとクロード")) as Arc<dyn OfflineTranscriber>)
+        });
         let p = LocalVadPipeline::from_prewarmer(
             Arc::new(SpeechRecognizerPrewarmer::new(loader)),
             ThresholdVad::factory(),
@@ -964,7 +968,10 @@ mod tests {
         session.stop().await;
         drop(tx);
         let events = collect(ev_rx).await;
-        assert_eq!(finals(&events).first().map(|f| f.0.as_str()), Some("Geminiとクロード"));
+        // The terms bias the recognizer…
+        assert_eq!(*seen.lock().unwrap(), vec!["Gemini".to_string(), "Claude".to_string()]);
+        // …and the text it returns is used as it is: no dictionary rule rewrites a caption.
+        assert_eq!(finals(&events).first().map(|f| f.0.as_str()), Some("ジェミニとクロード"));
     }
 
     #[tokio::test]

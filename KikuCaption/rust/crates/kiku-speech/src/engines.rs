@@ -11,8 +11,6 @@
 
 use crate::SpeechError;
 use async_trait::async_trait;
-use kiku_core::replace::Replacer;
-use std::sync::Arc;
 use std::time::Duration;
 
 /// Converts 16-bit PCM to the `[-1, 1]` float samples the ONNX models expect.
@@ -36,33 +34,6 @@ pub trait OfflineTranscriber: Send + Sync {
     fn set_hotwords(&self, _hotwords: &[String]) {}
 }
 
-/// Shows recognized hotwords in their dictionary display form (`ジェミニ` → `Gemini`) for a local
-/// model. Wraps one session's model; the cached model underneath is not changed.
-pub struct ReplacingTranscriber {
-    inner: Arc<dyn OfflineTranscriber>,
-    replacer: Arc<Replacer>,
-}
-
-impl ReplacingTranscriber {
-    /// `model` itself when there is nothing to replace.
-    pub fn wrap(model: Arc<dyn OfflineTranscriber>, replacer: Option<Arc<Replacer>>) -> Arc<dyn OfflineTranscriber> {
-        match replacer {
-            Some(replacer) => Arc::new(Self { inner: model, replacer }),
-            None => model,
-        }
-    }
-}
-
-impl OfflineTranscriber for ReplacingTranscriber {
-    fn transcribe(&self, samples: &[f32]) -> Result<String, SpeechError> {
-        self.inner.transcribe(samples).map(|t| self.replacer.apply(&t))
-    }
-
-    fn set_hotwords(&self, hotwords: &[String]) {
-        self.inner.set_hotwords(hotwords);
-    }
-}
-
 /// Context for one API transcription request.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TranscribeContext {
@@ -70,21 +41,9 @@ pub struct TranscribeContext {
     pub language: String,
     /// Domain hint from the active dictionary profile.
     pub prompt: Option<String>,
-    /// Terms that should be spelled exactly as given: the dictionary's display forms (the
-    /// replacement where there is one), without score suffixes.
+    /// Terms that should be spelled exactly as given (the dictionary's hotwords, without score
+    /// suffixes). The result is used as it comes: nothing rewrites it.
     pub hotwords: Vec<String>,
-    /// Applied to every result so the API and local modes spell hotwords the same way.
-    pub replacer: Option<Arc<Replacer>>,
-}
-
-impl TranscribeContext {
-    /// A transcription result in display form.
-    pub fn finish(&self, text: String) -> String {
-        match &self.replacer {
-            Some(r) => r.apply(&text),
-            None => text,
-        }
-    }
 }
 
 /// Transcribes one complete speech segment (16 kHz mono i16) remotely.

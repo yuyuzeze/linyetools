@@ -4,6 +4,7 @@
 
 mod deletion;
 mod disk;
+pub mod materials;
 pub mod meta;
 mod export;
 mod paths;

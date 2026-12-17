@@ -399,6 +399,8 @@ async fn run_basic_feature(state: &AppState, feature: Feature) -> Res<FeatureTes
                 target_language: target.clone(),
                 model,
                 prompt_version: kiku_ai::prompt_version_for(source, &target),
+                // A connection test, not a meeting: no dictionary.
+                glossary: Default::default(),
             };
             client.translate(&request).await.map(text_result).map_err(code)
         }

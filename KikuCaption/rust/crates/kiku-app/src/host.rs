@@ -61,6 +61,9 @@ pub struct StartOptions {
     pub microphone_device_id: Option<String>,
     /// `single` (one presenter) or `group` (discussion); the minutes use it.
     pub meeting_type: Option<String>,
+    /// 会前资料: the ticked terms of this meeting. Deliberately NOT persisted to the settings: they
+    /// are temporary and belong to this meeting's folder only.
+    pub materials: Option<Vec<crate::materials::MaterialInput>>,
 }
 
 impl StartOptions {
@@ -114,6 +117,7 @@ pub async fn start(
     if !state.machine.can_start() {
         return Err("已有会议在进行。".into());
     }
+    let material_items = options.as_ref().and_then(|o| o.materials.clone()).unwrap_or_default();
     if let Some(options) = options {
         let mut settings = state.settings();
         options.apply(&mut settings);
@@ -189,6 +193,14 @@ pub async fn start(
     if let Err(e) = kiku_storage::meta::save_meeting_type(&directory, &settings.meeting_type) {
         tracing::warn!(error = %e, "meeting type was not saved");
     }
+    // 会前资料: the ticked terms become this meeting's temporary dictionary. Items marked
+    // 「同时存入词典」 also go into the user's dictionary (and stay there).
+    let meeting_terms = crate::materials::prepare(state, &material_items, &language);
+    if !meeting_terms.is_empty()
+        && let Err(e) = kiku_storage::materials::save_terms(&directory, &meeting_terms)
+    {
+        tracing::warn!(error = %e, "meeting terms were not saved");
+    }
 
     let brought_up = bring_up(
         state,
@@ -198,6 +210,7 @@ pub async fn start(
         session_id,
         &directory,
         recording_path.clone(),
+        &meeting_terms,
     )
     .await;
     match brought_up {
@@ -241,6 +254,7 @@ async fn bring_up(
     session_id: Uuid,
     directory: &std::path::Path,
     recording_path: Option<PathBuf>,
+    meeting_terms: &[kiku_core::materials::MeetingTerm],
 ) -> Result<Live, String> {
     let settings = state.settings();
     let mut mixer = None;
@@ -268,7 +282,7 @@ async fn bring_up(
             Some((notify, rx)) => (Some(notify), Some(rx)),
             None => (None, None),
         };
-        let engine = state.caption_engine(notify).await?;
+        let engine = state.caption_engine_with(meeting_terms, notify).await?;
         let consumers = if caps.recording_enabled { 2 } else { 1 };
         let options = MixOptions {
             record_system_audio: settings.record_system_audio,

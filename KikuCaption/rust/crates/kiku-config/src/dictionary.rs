@@ -7,10 +7,10 @@
 //! Opening with empty seeds does not add, rewrite or delete profiles that are already on disk.
 
 use crate::user::write_atomic;
-use kiku_core::hotwords::{self, Replacement};
+use kiku_core::hotwords::{self, MAX_COUNT, MAX_TERM_LENGTH, MAX_TOTAL_CHARACTERS};
 use kiku_core::time::{now_utc, parse_iso, to_iso, Instant};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use uuid::Uuid;
@@ -53,6 +53,26 @@ pub struct SpeechContext {
     pub hotwords: Vec<String>,
 }
 
+/// A known misrecognition kept as a hint: the captions may contain `heard` where `name` is meant.
+/// Only the minutes and the translation read these; nothing rewrites the captions.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Misheard {
+    pub heard: String,
+    pub name: String,
+}
+
+/// One row of the replacement rules older `dictionaries.json` files hold. Read once at load and
+/// migrated into `hotwords` / `misheard` (see [`migrate_legacy_replacements`]); never written back.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LegacyReplacement {
+    #[serde(default)]
+    hotword: String,
+    #[serde(default)]
+    replacement: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DictionaryProfile {
@@ -63,10 +83,14 @@ pub struct DictionaryProfile {
     pub initial_prompt: Option<String>,
     #[serde(default, deserialize_with = "null_as_default")]
     pub hotwords: Vec<String>,
-    /// Display forms of some hotwords (`ジェミニ` → `Gemini`), keyed by the hotword without its
-    /// score suffix. Absent in older files; older builds ignore it.
+    /// Known misrecognitions (heard form → correct spelling) as hints for the minutes and the
+    /// translation. They never change the captions.
     #[serde(default, deserialize_with = "null_as_default", skip_serializing_if = "Vec::is_empty")]
-    pub replacements: Vec<Replacement>,
+    pub misheard: Vec<Misheard>,
+    /// The old replacement rules of a file written before they were removed. Migrated at load and
+    /// never serialized again.
+    #[serde(default, rename = "replacements", deserialize_with = "null_as_default", skip_serializing)]
+    legacy_replacements: Vec<LegacyReplacement>,
     #[serde(default)]
     pub is_built_in: bool,
     #[serde(with = "iso", default = "epoch")]
@@ -97,9 +121,127 @@ impl DictionaryProfile {
             }
         }
         let terms = hotwords::normalize(&self.hotwords)?;
-        let replacements = hotwords::normalize_replacements(&terms, &self.replacements)?;
-        Ok(Self { name, initial_prompt: prompt, hotwords: terms, replacements, ..self.clone() })
+        let misheard = normalize_misheard(&self.misheard);
+        Ok(Self { name, initial_prompt: prompt, hotwords: terms, misheard, legacy_replacements: Vec::new(), ..self.clone() })
     }
+}
+
+/// Trims the hints, drops the empty, multi-line and over-long ones and the duplicates, and keeps
+/// them within the dictionary limits (`MAX_COUNT` entries, `MAX_TERM_LENGTH` each,
+/// `MAX_TOTAL_CHARACTERS` in total). A hint is prompt material for the minutes and the
+/// translation, so one over the limits is skipped, never an error.
+fn normalize_misheard(misheard: &[Misheard]) -> Vec<Misheard> {
+    let mut out: Vec<Misheard> = Vec::new();
+    let mut total = 0usize;
+    for m in misheard {
+        let (heard, name) = (m.heard.trim(), m.name.trim());
+        if heard.is_empty() || name.is_empty() || heard.contains(['\n', '\r']) || name.contains(['\n', '\r']) {
+            continue;
+        }
+        let len = hotwords::utf16_len(heard) + hotwords::utf16_len(name);
+        if hotwords::utf16_len(heard) > MAX_TERM_LENGTH || hotwords::utf16_len(name) > MAX_TERM_LENGTH {
+            continue;
+        }
+        let key = (hotwords::fold_key(heard), hotwords::fold_key(name));
+        if key.0 == key.1 || out.iter().any(|o| (hotwords::fold_key(&o.heard), hotwords::fold_key(&o.name)) == key) {
+            continue;
+        }
+        if out.len() + 1 > MAX_COUNT || total + len > MAX_TOTAL_CHARACTERS {
+            continue;
+        }
+        total += len;
+        out.push(Misheard { heard: heard.to_string(), name: name.to_string() });
+    }
+    out
+}
+
+/// Turns the replacement rules of an older file into what the app uses now: every rule's
+/// replacement becomes a hotword (the correct spelling), the rule's hotword (the katakana form) is
+/// dropped as a hotword and kept as a hint for the minutes and the translation. A rule whose
+/// hotword is the replacement in another case or width (`chatgpt` → `ChatGPT`) is a spelling fix,
+/// not a misrecognition: the hotword takes the replacement's spelling in place (its score suffix
+/// stays) and no hint is kept, so nothing points at a spelling the dictionary does not have. Such
+/// a rule for a term the file does not list adds the spelling like any other rule.
+///
+/// Hotwords keep their file order, the new ones follow in rule order; duplicates are dropped by
+/// folded key, and anything that would break the 64 / 40 / 1000 limits is skipped rather than
+/// failing the load. The file itself is only rewritten the next time a dictionary is saved.
+fn migrate_legacy_replacements(profile: &mut DictionaryProfile) {
+    if profile.legacy_replacements.is_empty() {
+        return;
+    }
+    let rows = std::mem::take(&mut profile.legacy_replacements);
+    // What the file lists as hotwords, by folded key: a case-only rule respells one of these.
+    let listed: HashSet<String> = profile.hotwords.iter().map(|t| hotwords::fold_key(hotwords::bare(t))).collect();
+    let mut dropped: HashSet<String> = HashSet::new();
+    let mut respelled: HashMap<String, String> = HashMap::new();
+    let mut added: Vec<String> = Vec::new();
+    for row in rows {
+        let name = row.replacement.trim();
+        if name.is_empty() {
+            continue;
+        }
+        let heard = hotwords::bare(row.hotword.trim()).trim().to_string();
+        let (heard_key, name_key) = (hotwords::fold_key(&heard), hotwords::fold_key(name));
+        if heard_key == name_key {
+            // The same term in another spelling: the hotword is respelled where it stands, and a
+            // term the file does not list gets the replacement's spelling as a new hotword.
+            if heard_key.is_empty() {
+                continue;
+            }
+            if listed.contains(&heard_key) {
+                respelled.entry(heard_key).or_insert_with(|| name.to_string());
+            } else {
+                added.push(name.to_string());
+            }
+            continue;
+        }
+        if !heard.is_empty() {
+            dropped.insert(heard_key.clone());
+        }
+        added.push(name.to_string());
+        let known = profile.misheard.iter().any(|m| hotwords::fold_key(&m.heard) == heard_key && hotwords::fold_key(&m.name) == name_key);
+        if !heard.is_empty() && !known {
+            profile.misheard.push(Misheard { heard, name: name.to_string() });
+        }
+    }
+    let mut out: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut total = 0usize;
+    // The file's own hotwords keep their order (minus the katakana forms the rules replaced, and
+    // with the case-only ones respelled), then the correct spellings follow in rule order.
+    let mut push = |term: &str, drop_replaced: bool| {
+        let term = term.trim();
+        if term.is_empty() {
+            return;
+        }
+        let key = hotwords::fold_key(hotwords::bare(term));
+        if key.is_empty() || (drop_replaced && dropped.contains(&key)) || !seen.insert(key.clone()) {
+            return;
+        }
+        // A case-only rule respells the term in place; its score suffix stays.
+        let term = match respelled.get(&key) {
+            Some(spelling) if drop_replaced => match hotwords::split_score(term).1 {
+                Some(score) => format!("{spelling} :{score}"),
+                None => spelling.clone(),
+            },
+            _ => term.to_string(),
+        };
+        let len = hotwords::utf16_len(&term);
+        if out.len() + 1 > MAX_COUNT || len > MAX_TERM_LENGTH || total + len > MAX_TOTAL_CHARACTERS {
+            return;
+        }
+        total += len;
+        out.push(term);
+    };
+    for term in &profile.hotwords {
+        push(term, true);
+    }
+    for term in &added {
+        push(term, false);
+    }
+    profile.hotwords = out;
+    profile.misheard = normalize_misheard(&profile.misheard);
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -279,7 +421,8 @@ impl DictionaryStore {
             language_code: lang.to_string(),
             initial_prompt: seed.initial_prompt.filter(|p| !p.trim().is_empty()),
             hotwords: seed.hotwords,
-            replacements: Vec::new(),
+            misheard: Vec::new(),
+            legacy_replacements: Vec::new(),
             is_built_in: true,
             created_at: now,
             updated_at: now,
@@ -302,11 +445,15 @@ fn load_or_recover(path: &Path) -> (BTreeMap<String, Uuid>, Vec<DictionaryProfil
     match serde_json::from_str::<Option<FileModel>>(text.trim_start_matches('\u{feff}')) {
         Ok(Some(m)) => {
             // Drop structurally invalid rows so one bad entry cannot break startup.
-            let profiles = m
+            let profiles: Vec<DictionaryProfile> = m
                 .profiles
                 .into_iter()
                 .flatten()
                 .filter(|p| !p.id.is_nil() && !p.name.trim().is_empty() && !p.language_code.trim().is_empty())
+                .map(|mut p| {
+                    migrate_legacy_replacements(&mut p);
+                    p
+                })
                 .collect();
             (m.active_by_language, profiles)
         }
@@ -421,33 +568,159 @@ mod tests {
     }
 
     #[test]
-    fn replacements_round_trip_and_old_files_have_none() {
+    fn misheard_hints_round_trip_and_old_files_have_none() {
         let dir = tempfile::tempdir().unwrap();
         let store = DictionaryStore::open(dir.path(), seeds()).unwrap();
-        assert!(store.get(BUILT_IN_JA).unwrap().replacements.is_empty());
+        assert!(store.get(BUILT_IN_JA).unwrap().misheard.is_empty());
         let saved = store
             .upsert(&DictionaryProfile {
                 id: Uuid::nil(),
                 name: "AI".into(),
                 language_code: "ja".into(),
                 initial_prompt: None,
-                hotwords: vec!["ジェミニ :2.5".into(), "クロード".into()],
-                replacements: vec![
-                    Replacement { hotword: "ジェミニ :2.5".into(), replacement: "Gemini".into() },
-                    Replacement { hotword: "クロード".into(), replacement: "".into() },
+                hotwords: vec!["Gemini".into(), "Claude".into()],
+                misheard: vec![
+                    Misheard { heard: "ジェミニ".into(), name: "Gemini".into() },
+                    Misheard { heard: "クロード".into(), name: "Claude".into() },
+                    // Dropped: blank, the term itself, a duplicate and an over-long form.
+                    Misheard { heard: " ".into(), name: "Gemini".into() },
+                    Misheard { heard: "gemini".into(), name: "Gemini".into() },
+                    Misheard { heard: "ジェミニ".into(), name: "Gemini".into() },
+                    Misheard { heard: "x".repeat(41), name: "Gemini".into() },
                 ],
+                legacy_replacements: Vec::new(),
                 is_built_in: false,
                 created_at: now_utc(),
                 updated_at: now_utc(),
             })
             .unwrap();
-        assert_eq!(saved.replacements, vec![Replacement { hotword: "ジェミニ".into(), replacement: "Gemini".into() }]);
+        assert_eq!(
+            saved.misheard,
+            vec![
+                Misheard { heard: "ジェミニ".into(), name: "Gemini".into() },
+                Misheard { heard: "クロード".into(), name: "Claude".into() }
+            ]
+        );
         let text = std::fs::read_to_string(store.path()).unwrap();
-        assert!(text.contains("\"replacements\"") && text.contains("Gemini"));
+        assert!(text.contains("\"misheard\"") && text.contains("Gemini"));
+        assert!(!text.contains("\"replacements\""), "the old key is never written again");
         let again = DictionaryStore::open(dir.path(), seeds()).unwrap();
-        assert_eq!(again.get(saved.id).unwrap().replacements, saved.replacements);
-        // The built-in profile has no replacements, so the key is not written for it.
-        assert_eq!(text.matches("\"replacements\"").count(), 1);
+        assert_eq!(again.get(saved.id).unwrap().misheard, saved.misheard);
+        // The built-in profile has no hints, so the key is not written for it.
+        assert_eq!(text.matches("\"misheard\"").count(), 1);
+    }
+
+    /// A file like the user's 「AI」 dictionary: hotwords plus ten replacement rules, one of which
+    /// only fixes the case of a term the file lists (`chatgpt` → `ChatGPT`).
+    const LEGACY_AI: &str = r#"{
+  "schemaVersion": 1,
+  "activeByLanguage": { "ja": "5f0c6b1e-1111-4222-8333-444455556666" },
+  "profiles": [
+    { "id": "5f0c6b1e-1111-4222-8333-444455556666", "name": "AI", "languageCode": "ja",
+      "hotwords": ["ジェミニ", "クロード", "チャットGPT", "chatgpt", "K8s", "Kubernetes", "EKS", "施策"],
+      "replacements": [
+        { "hotword": "ジェミニ", "replacement": "Gemini" },
+        { "hotword": "クロード", "replacement": "Claude" },
+        { "hotword": "チャットGPT", "replacement": "ChatGPT" },
+        { "hotword": "チャットジーピーティー", "replacement": "ChatGPT" },
+        { "hotword": "chatgpt", "replacement": "ChatGPT" },
+        { "hotword": "K8s", "replacement": "Kubernetes" },
+        { "hotword": "Kube", "replacement": "Kubernetes" },
+        { "hotword": "EKS", "replacement": "EKS" },
+        { "hotword": "クロードコード", "replacement": "Claude Code" },
+        { "hotword": "ノード", "replacement": "Node" }
+      ],
+      "isBuiltIn": false,
+      "createdAt": "2026-01-02T03:04:05+00:00", "updatedAt": "2026-01-02T03:04:05+00:00" }
+  ]
+}"#;
+
+    #[test]
+    fn old_replacement_rules_become_hotwords_and_hints_on_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("dictionaries.json");
+        std::fs::write(&path, LEGACY_AI).unwrap();
+        let store = DictionaryStore::open(dir.path(), BTreeMap::new()).unwrap();
+        let ai = store.active_profile("ja");
+        // The katakana forms are gone; the correct spellings took their place after the terms the
+        // file already had, in rule order, without duplicates. `chatgpt → ChatGPT` only fixes the
+        // case of a term the file lists, so the term is respelled where it stands; `EKS → EKS`
+        // rewrites a term to itself, so the term stays.
+        assert_eq!(ai.hotwords, vec!["ChatGPT", "Kubernetes", "EKS", "施策", "Gemini", "Claude", "Claude Code", "Node"]);
+        // The dropped forms are kept as hints for the minutes and the translation. `chatgpt` is
+        // only the term in another case, so it is not a hint of its own.
+        assert_eq!(
+            ai.misheard,
+            vec![
+                Misheard { heard: "ジェミニ".into(), name: "Gemini".into() },
+                Misheard { heard: "クロード".into(), name: "Claude".into() },
+                Misheard { heard: "チャットGPT".into(), name: "ChatGPT".into() },
+                Misheard { heard: "チャットジーピーティー".into(), name: "ChatGPT".into() },
+                Misheard { heard: "K8s".into(), name: "Kubernetes".into() },
+                Misheard { heard: "Kube".into(), name: "Kubernetes".into() },
+                Misheard { heard: "クロードコード".into(), name: "Claude Code".into() },
+                Misheard { heard: "ノード".into(), name: "Node".into() },
+            ]
+        );
+        // Loading alone does not touch the user's file.
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), LEGACY_AI);
+
+        // Saving writes the new shape; the next load finds nothing left to migrate.
+        let mut edited = ai.clone();
+        edited.hotwords.push("Terraform".into());
+        store.upsert(&edited).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"misheard\"") && !text.contains("\"replacements\""));
+        let again = DictionaryStore::open(dir.path(), BTreeMap::new()).unwrap();
+        let reloaded = again.active_profile("ja");
+        assert_eq!(reloaded.hotwords, edited.hotwords);
+        assert_eq!(reloaded.misheard, ai.misheard);
+    }
+
+    #[test]
+    fn case_only_rules_respell_the_hotword_in_place_and_keep_its_score() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("dictionaries.json"),
+            r#"{ "schemaVersion": 1, "activeByLanguage": { "ja": "5f0c6b1e-1111-4222-8333-444455556666" },
+  "profiles": [ { "id": "5f0c6b1e-1111-4222-8333-444455556666", "name": "AI", "languageCode": "ja",
+      "hotwords": ["chatgpt :2.5", "ＥＫＳ", "eks"], "replacements": [
+        { "hotword": "chatgpt", "replacement": "ChatGPT" },
+        { "hotword": "eks", "replacement": "EKS" },
+        { "hotword": "terraform", "replacement": "Terraform" }
+      ], "isBuiltIn": false,
+      "createdAt": "2026-01-02T03:04:05+00:00", "updatedAt": "2026-01-02T03:04:05+00:00" } ] }"#,
+        )
+        .unwrap();
+        let store = DictionaryStore::open(dir.path(), BTreeMap::new()).unwrap();
+        let ai = store.active_profile("ja");
+        // Each listed term keeps its place and its score, with the replacement's spelling; the
+        // full-width and lower-case duplicates of EKS fold into the first one. A case-only rule for
+        // a term the file does not list adds the spelling like any other rule.
+        assert_eq!(ai.hotwords, vec!["ChatGPT :2.5", "EKS", "Terraform"]);
+        assert!(ai.misheard.is_empty(), "a spelling fix is not a misrecognition");
+    }
+
+    #[test]
+    fn migration_stays_inside_the_limits_instead_of_failing() {
+        let dir = tempfile::tempdir().unwrap();
+        let hotwords: Vec<String> = (0..60).map(|i| format!("term{i:02}")).collect();
+        let rules: Vec<String> = (0..20).map(|i| format!("{{ \"hotword\": \"かな{i:02}\", \"replacement\": \"Word{i:02}\" }}")).collect();
+        let file = format!(
+            r#"{{ "schemaVersion": 1, "activeByLanguage": {{ "ja": "5f0c6b1e-1111-4222-8333-444455556666" }},
+  "profiles": [ {{ "id": "5f0c6b1e-1111-4222-8333-444455556666", "name": "Big", "languageCode": "ja",
+      "hotwords": [{}], "replacements": [{}], "isBuiltIn": false,
+      "createdAt": "2026-01-02T03:04:05+00:00", "updatedAt": "2026-01-02T03:04:05+00:00" }} ] }}"#,
+            hotwords.iter().map(|h| format!("\"{h}\"")).collect::<Vec<_>>().join(", "),
+            rules.join(", ")
+        );
+        std::fs::write(dir.path().join("dictionaries.json"), file).unwrap();
+        let store = DictionaryStore::open(dir.path(), BTreeMap::new()).unwrap();
+        let big = store.active_profile("ja");
+        assert_eq!(big.hotwords.len(), MAX_COUNT, "the table is filled, not failed");
+        assert_eq!(&big.hotwords[..60], hotwords.as_slice(), "the file's own terms come first, in order");
+        assert_eq!(&big.hotwords[60..], ["Word00", "Word01", "Word02", "Word03"], "the rest of the new spellings do not fit");
+        assert_eq!(big.misheard.len(), 20, "the hints are kept even when their spellings do not fit");
     }
 
     #[test]
@@ -466,7 +739,8 @@ mod tests {
                 language_code: "ja".into(),
                 initial_prompt: Some("  ".into()),
                 hotwords: vec!["a".into(), "a".into()],
-                replacements: Vec::new(),
+                misheard: Vec::new(),
+                legacy_replacements: Vec::new(),
                 is_built_in: true,
                 created_at: now_utc(),
                 updated_at: now_utc(),

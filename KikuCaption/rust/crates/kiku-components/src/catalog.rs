@@ -54,8 +54,8 @@ pub enum LocalModelType {
 }
 
 impl LocalModelType {
-    /// Whether dictionary hotwords bias this model's decoding (otherwise they are only used for
-    /// replacements and API hints).
+    /// Whether dictionary hotwords bias this model's decoding (otherwise they only reach the API
+    /// hints and the minutes / translation glossaries).
     pub fn supports_hotwords(self) -> bool {
         !matches!(self, Self::SenseVoice | Self::FireRedCtc)
     }
