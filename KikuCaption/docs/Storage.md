@@ -6,6 +6,7 @@
 | 文件 | 职责 |
 |---|---|
 | `repo.rs` | SQLite 会话/字幕段/翻译任务存储、schema 版本与迁移 |
+| `search.rs` | 跨会议搜索：FTS5 trigram 索引、短查询 `LIKE`、纪要与说话人名 |
 | `recorder.rs` | 会议进行中的实时保存（有界队列、后台写入、防抖导出、磁盘监控） |
 | `export.rs` | `transcript.json/txt/srt`、`session.json` 导出 |
 | `recovery.rs` | 启动时崩溃恢复 |
@@ -19,12 +20,12 @@
 
 ## Schema 版本
 
-`PRAGMA user_version`；当前 `SCHEMA_VERSION = 5`。
+`PRAGMA user_version`；当前 `SCHEMA_VERSION = 6`。
 
-- `user_version==0`：创建全部表并置为 5。
-- `1..4`：按顺序执行**显式事务迁移**，每步成功后递增版本；失败回滚并报 `migration_failed`，**保留旧数据、不静默重建**。
-- `==5`：直接使用。
-- `>5`：拒绝打开（`schema_newer`），避免破坏更新版本的数据。
+- `user_version==0`：创建全部表（含搜索索引）并置为 6。
+- `1..5`：按顺序执行**显式事务迁移**，每步成功后递增版本；失败回滚并报 `migration_failed`，**保留旧数据、不静默重建**。
+- `==6`：直接使用。
+- `>6`：拒绝打开（`schema_newer`），避免破坏更新版本的数据。
 - 文件损坏/非数据库：`db_init_failed`，不静默重建。
 
 | 迁移 | 内容 |
@@ -33,6 +34,7 @@
 | v2 → v3 | `TranslationJob` 加 `SourceLanguage`、`TargetLanguage`、`PromptVersion`；`MeetingSession` 加 `TranslationEnabled/Source/Target` |
 | v3 → v4 | `TranslationJob` 加 `Model`；`MeetingSession` 加 `TranslationModel` |
 | v4 → v5 | `TranscriptSegment` 加 `Speaker TEXT NULL`（本机声纹聚类的 `S1`、`S2`…；旧行保持 NULL） |
+| v5 → v6 | `SearchDoc` / `SearchFts`（FTS5 trigram，外部内容表，触发器保持同步）和 `SearchSide`（纪要、说话人文件的 mtime）。迁移时把已有字幕段回填进索引。查询先做 NFKC 与大小写折叠；不足 3 个字用折叠后的 `LIKE`，否则走 trigram |
 
 ## 表结构
 
@@ -57,6 +59,7 @@ ISO-8601 存储（`kiku-core/src/time.rs`）。
 
 - `SequenceNumber` 首次插入按到达顺序赋值；按 `Id` 幂等 upsert，不改序号。
 - **仅 `Final` 段落库**，partial 永不写入。
+- 同一事务里更新搜索索引：字幕原文、非空译文各一行。翻译写回和删除会议也会改索引。`Partial` 不进入索引。
 
 ## 实时保存策略与延迟
 

@@ -32,7 +32,7 @@ KikuCaption 由 Rust（Tauri 2）后端与 Svelte 5 前端组成，源码位于 
 
 ## 2. 用户数据
 
-文件格式与位置沿用旧版本（字段名、时间格式、数据库结构都保持兼容；schema 从 v4 迁到 v5 时为字幕段补上 `Speaker`，
+文件格式与位置沿用旧版本（字段名、时间格式、数据库结构都保持兼容；schema 从 v4 迁到 v5 时为字幕段补上 `Speaker`，v6 增加全文搜索索引，
 相关测试见 `kiku-storage/tests/fixtures/dotnet-v4`）：
 
 | 数据 | 位置 |

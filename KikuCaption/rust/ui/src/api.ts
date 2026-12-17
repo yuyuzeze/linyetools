@@ -410,6 +410,27 @@ export interface MinutesStatus {
   error: string;
 }
 
+export interface SearchHit {
+  sessionId: string;
+  startedAt: string;
+  meetingTitle: string;
+  kind: string;
+  section: string;
+  sourceId: string;
+  startMs: number;
+  speaker: string | null;
+  speakerName: string | null;
+  before: string;
+  matched: string;
+  after: string;
+}
+
+export interface SearchPage {
+  hits: SearchHit[];
+  hasMore: boolean;
+  liveSessionId: string | null;
+}
+
 export interface MinutesView {
   minutes: Minutes | null;
   names: Record<string, string>;
@@ -456,6 +477,7 @@ export const api = {
   setLiveTranslation: (enabled: boolean) => invoke<void>("set_live_translation", { enabled }),
   recentMeetings: (limit = 30) => invoke<Meeting[]>("recent_meetings", { limit }),
   meetingDetail: (sessionId: string) => invoke<{ meeting: Meeting; segments: Segment[] }>("meeting_detail", { sessionId }),
+  searchMeetings: (query: string, offset = 0) => invoke<SearchPage>("search_meetings", { query, offset }),
   deleteMeeting: (sessionId: string) => invoke<void>("delete_meeting", { sessionId }),
   openPath: (path: string, select = false) => invoke<void>("open_path", { path, select }),
   speakerNames: (sessionId: string) => invoke<Record<string, string>>("get_speaker_names", { sessionId }),

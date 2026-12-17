@@ -4,6 +4,7 @@
   import { t } from "../i18n.svelte";
   import { app, connect } from "../store.svelte";
   import Home from "../pages/Home.svelte";
+  import SearchOverlay from "../components/SearchOverlay.svelte";
   import Environment from "../pages/Environment.svelte";
   import Audio from "../pages/Audio.svelte";
   import Dictionary from "../pages/Dictionary.svelte";
@@ -25,8 +26,16 @@
   /** Worst environment status from the last check (shown as a dot in the nav). */
   let health = $state<string>("");
 
+  function onSearchKey(e: KeyboardEvent) {
+    if (e.repeat || e.altKey || e.shiftKey || e.metaKey || !e.ctrlKey || e.key.toLowerCase() !== "f") return;
+    e.preventDefault();
+    e.stopPropagation();
+    app.openSearch();
+  }
+
   onMount(() => {
     const disconnect = connect();
+    window.addEventListener("keydown", onSearchKey, true);
     app
       .load()
       .then(() => (ready = true))
@@ -36,7 +45,10 @@
       .environment()
       .then((r) => (health = r.overall))
       .catch(() => {});
-    return disconnect;
+    return () => {
+      window.removeEventListener("keydown", onSearchKey, true);
+      disconnect();
+    };
   });
 </script>
 
@@ -85,6 +97,10 @@
 </div>
 
 <MinutesPrivacy />
+
+{#if app.searchOpen}
+  <SearchOverlay onopen={() => (page = "home")} />
+{/if}
 
 <style>
   .shell {
