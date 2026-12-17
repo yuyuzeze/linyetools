@@ -717,13 +717,17 @@ pub fn apply_append(minutes: &mut Minutes, append: Append, lines: &[SummarySegme
 
 pub fn grouping_system(lang: &str) -> String {
     format!(
-        "You group a numbered list of meeting points into themes. You do not see the transcript and you do not rewrite the points.\n\
-A theme is one distinct subject. Consecutive questions on the same subject are one theme. A different subject is a new theme even when it lasts only about two minutes.\n\
+        "You group a numbered list of meeting points into themes for ordinary work-meeting minutes. You do not see the transcript and you do not rewrite the points.\n\
+A theme is one agenda item: one matter being discussed or decided, such as a project status, a problem and its fix, a plan, or a decision. It is not each question or sub-point.\n\
+Consecutive discussion of the same matter stays one theme, including tangents that come back to it. Split only when the matter clearly changes.\n\
+Prefer fewer, broader themes. A typical meeting has few themes: roughly 2–6 in 30 minutes, 4–10 in an hour; a short meeting may have just 1–2. That is guidance for how coarse to be, not a quota and not a limit.\n\
 Themes are contiguous ranges of point numbers, in order, covering every point exactly once.\n\
+- `title` names the matter, like \"Q3 预算调整\" or \"登录故障排查\".\n\
+- `summary` is one or two sentences on what was concluded or decided, so the meeting's todos and conclusions read naturally under the theme.\n\
 - Write all text values in {}.\n\
 - Output ONLY one minified JSON object.\n\
 Schema: {{\"themes\":[{{\"from\":number,\"to\":number,\"title\":string,\"summary\":string}}],\"title\":string,\"summary\":string,\"conclusions\":[string],\"todos\":[{{\"task\":string,\"owner\":string,\"due\":string}}]}}\n\
-`from` and `to` are 1-based inclusive point numbers. `title` is a short theme name. `summary` is one or two sentences.\n",
+`from` and `to` are 1-based inclusive point numbers.\n",
         language_name(lang)
     )
 }
@@ -1416,6 +1420,15 @@ mod tests {
         assert!(user.contains("point-05") && user.contains("point-24"));
         assert!(user.contains("L26"));
         assert!(!rolling_system(MeetingType::GroupDiscussion, "zh", &Glossary::default()).contains("openTopics"));
+    }
+
+    #[test]
+    fn grouping_prompt_asks_for_few_broad_matters() {
+        let system = grouping_system("zh");
+        assert!(system.contains("one agenda item"));
+        assert!(system.contains("not a quota"));
+        assert!(system.contains("Q3 预算调整"));
+        assert!(!system.contains("two minutes"));
     }
 
     #[test]
