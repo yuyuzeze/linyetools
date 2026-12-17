@@ -742,29 +742,64 @@ pub fn resolve_feature(providers: &[ApiProvider], primary_id: &str, features: &A
     let azure = provider.is_azure();
     let preset = provider.preset().feature(feature).copied();
     let streams = provider.preset().asr_streaming.is_some();
+    // A protocol that belongs to another built-in provider (a Bailian protocol saved before the
+    // primary was switched to OpenAI, say) is replaced by this provider's default.
+    let own = |protocol: &str| protocol_owner(protocol).is_none_or(|owner| owner == provider.preset().id || provider.preset().id == PRESET_CUSTOM);
     let asr_protocol = AsrProtocol::parse(&fs.protocol)
-        .filter(|p| p.is_azure() == azure && (!p.is_streaming() || streams))
+        .filter(|p| p.is_azure() == azure && (!p.is_streaming() || streams) && own(p.as_str()))
         .or_else(|| preset.and_then(|p| AsrProtocol::parse(p.protocol)))
         .unwrap_or_default();
     let tts_protocol = TtsProtocol::parse(&fs.protocol)
-        .filter(|p| p.is_azure() == azure)
+        .filter(|p| p.is_azure() == azure && own(p.as_str()))
         .or_else(|| preset.and_then(|p| TtsProtocol::parse(p.protocol)))
         .unwrap_or_default();
     let voice_protocol = VoiceProtocol::parse(&fs.protocol)
-        .filter(|p| p.is_azure() == azure)
+        .filter(|p| p.is_azure() == azure && own(p.as_str()))
         .or_else(|| preset.and_then(|p| VoiceProtocol::parse(p.protocol)))
         .unwrap_or_default();
     let voice = if fs.voice.trim().is_empty() { preset.map(|p| p.voice.to_string()).unwrap_or_default() } else { fs.voice.trim().to_string() };
+    let model = model_for(&provider, feature, fs.model.trim(), asr_protocol);
     Some(ResolvedFeature {
         feature,
         provider,
-        model: fs.model.trim().to_string(),
+        model,
         asr_protocol,
         tts_protocol,
         voice_protocol,
         voice,
         max_concurrency: fs.max_concurrency.clamp(*ASR_MAX_CONCURRENCY.start(), *ASR_MAX_CONCURRENCY.end()),
     })
+}
+
+/// The built-in preset a vendor-specific protocol belongs to (`None`: any provider may use it).
+fn protocol_owner(protocol: &str) -> Option<&'static str> {
+    match protocol {
+        "qwen-asr" | "qwen-asr-realtime" | "dashscope-tts" | "qwen-livetranslate" => Some(PRESET_BAILIAN),
+        "openai-transcriptions" | "openai-speech" => Some(PRESET_OPENAI),
+        _ => None,
+    }
+}
+
+/// The saved model, unless it is a model another built-in preset offers and this built-in
+/// provider does not (a Bailian model left behind after switching to OpenAI, which answers 404
+/// `model_not_found`); then this provider's default for the feature. Typed-in model names and
+/// custom providers are left alone.
+fn model_for(provider: &ApiProvider, feature: Feature, saved: &str, asr_protocol: AsrProtocol) -> String {
+    let own = provider.preset();
+    if saved.is_empty() || own.id == PRESET_CUSTOM {
+        return saved.to_string();
+    }
+    let lists = |p: &Preset| -> Vec<&'static str> {
+        [p.asr, p.asr_streaming, p.translation, p.summary, p.tts, p.speech_translation].into_iter().flatten().flat_map(|f| f.models.iter().copied()).collect()
+    };
+    if lists(own).contains(&saved) || !PRESETS.iter().filter(|p| p.id != own.id).any(|p| lists(p).contains(&saved)) {
+        return saved.to_string();
+    }
+    let default = match feature {
+        Feature::Asr if asr_protocol.is_streaming() => own.asr_streaming.map(|f| f.model),
+        _ => own.feature(feature).map(|f| f.model),
+    };
+    default.unwrap_or_default().to_string()
 }
 
 impl ResolvedFeature {
@@ -1226,6 +1261,42 @@ mod tests {
         assert_eq!(provider_from_preset(PRESET_BAILIAN, "x").region, "cn");
         assert_eq!(p.dialect(), ChatDialect::Classic);
         assert_eq!(provider_from_preset(PRESET_OPENAI, "").dialect(), ChatDialect::OpenAi);
+    }
+
+    #[test]
+    fn switching_the_primary_drops_the_old_providers_protocol_and_model() {
+        let bailian = ApiProvider { id: "a".into(), preset: PRESET_BAILIAN.into(), ..ApiProvider::default() };
+        let openai = ApiProvider { id: "b".into(), preset: PRESET_OPENAI.into(), ..ApiProvider::default() };
+        let custom = ApiProvider { id: "c".into(), preset: PRESET_CUSTOM.into(), ..ApiProvider::default() };
+        let providers = vec![bailian, openai, custom];
+        let mut f = ApiFeatures {
+            asr: FeatureSettings { model: "qwen3-asr-flash".into(), protocol: "qwen-asr".into(), ..FeatureSettings::default() },
+            translation: FeatureSettings { model: "qwen-flash".into(), ..FeatureSettings::default() },
+            summary: FeatureSettings::default(),
+            tts: FeatureSettings { model: "qwen3-tts-flash".into(), protocol: "dashscope-tts".into(), ..FeatureSettings::default() },
+            speech_translation: FeatureSettings { model: "qwen3.5-livetranslate-flash-realtime".into(), protocol: "qwen-livetranslate".into(), ..FeatureSettings::default() },
+        };
+
+        // Still on Bailian: everything as saved.
+        let asr = resolve_feature(&providers, "a", &f, Feature::Asr).unwrap();
+        assert_eq!((asr.asr_protocol, asr.model.as_str()), (AsrProtocol::QwenAsr, "qwen3-asr-flash"));
+
+        // Primary switched to OpenAI: its own protocol and default model, not a 404.
+        let asr = resolve_feature(&providers, "b", &f, Feature::Asr).unwrap();
+        assert_eq!((asr.asr_protocol, asr.model.as_str()), (AsrProtocol::OpenAiTranscriptions, "gpt-transcribe"));
+        let tr = resolve_feature(&providers, "b", &f, Feature::Translation).unwrap();
+        assert_eq!(tr.model, "gpt-5.4-mini");
+        let tts = resolve_feature(&providers, "b", &f, Feature::Tts).unwrap();
+        assert_eq!((tts.tts_protocol, tts.model.as_str()), (TtsProtocol::OpenAiSpeech, "gpt-4o-mini-tts"));
+        let speech = resolve_feature(&providers, "b", &f, Feature::SpeechTranslation).unwrap();
+        assert_eq!(speech.voice_protocol, VoiceProtocol::Pipeline);
+
+        // A typed-in model name the presets don't know is kept; so is anything on a custom provider.
+        f.translation.model = "gpt-5.4-mini-2026-11-01".into();
+        assert_eq!(resolve_feature(&providers, "b", &f, Feature::Translation).unwrap().model, "gpt-5.4-mini-2026-11-01");
+        f.translation.model = "qwen-flash".into();
+        assert_eq!(resolve_feature(&providers, "c", &f, Feature::Translation).unwrap().model, "qwen-flash");
+        assert_eq!(resolve_feature(&providers, "c", &f, Feature::Asr).unwrap().asr_protocol, AsrProtocol::QwenAsr);
     }
 
     #[test]

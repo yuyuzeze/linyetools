@@ -1019,6 +1019,11 @@ pub struct MinutesJob<'a> {
 impl MinutesJob<'_> {
     /// Writes `minutes.json` and `meeting-minutes.md`.
     pub fn write(&self, minutes: &Minutes, segments: &[SummarySegment]) -> Result<(), ApiError> {
+        // The meeting was deleted while this pass ran: nothing to write to, and not an error.
+        if !self.dir.is_dir() {
+            tracing::info!("meeting folder is gone; minutes not written");
+            return Ok(());
+        }
         let io = |e: std::io::Error| ApiError::new(TranslationErrorCode::Unknown, format!("写入纪要失败：{e}"));
         save(&self.dir, minutes).map_err(io)?;
         write_markdown(&self.dir, minutes, segments, &self.date, &self.template).map_err(io)
