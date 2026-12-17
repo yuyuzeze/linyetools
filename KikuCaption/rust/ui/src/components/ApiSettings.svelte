@@ -259,7 +259,11 @@
 
   async function setPrimary(id: string) {
     if (!features) return;
+    // Features that follow the primary switch with it: a different kind of provider gets its own
+    // model and protocol (a Bailian model sent to OpenAI answers 404 model_not_found).
+    const before = new Map(FEATURES.map((f) => [f, resolvedProvider(f, fs(f))?.Preset]));
     primary = id;
+    for (const f of FEATURES) if (!fs(f).ProviderId) onFeatureProviderChange(f, before.get(f));
     await saveFeatures(false);
   }
 
