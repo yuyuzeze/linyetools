@@ -7,7 +7,7 @@ use crate::engine::{collect_utterance, AudioIn, EngineEvent, EngineOutcome, Voic
 use crate::wav::{decode_wav, resample_linear};
 use crate::{VoiceError, MIC_RATE, OUTPUT_RATE};
 use async_trait::async_trait;
-use kiku_ai::{ApiSegmentTranscriber, SharedSettings, TranslationRequest, Translator, TtsClient};
+use kiku_ai::{ApiSegmentTranscriber, Glossary, SharedSettings, TranslationRequest, Translator, TtsClient};
 use kiku_speech::TranscribeContext;
 use std::sync::Arc;
 use tokio::sync::mpsc;
@@ -48,6 +48,9 @@ pub struct Pipeline {
     pub translator: Arc<dyn Translator>,
     /// The translation feature's live settings (its model is read per utterance).
     pub translation_settings: SharedSettings,
+    /// The spellings of the source language's active dictionary, resolved per utterance (there is
+    /// no meeting here, so no temporary terms). An empty glossary leaves the prompt unchanged.
+    pub glossary: Arc<dyn Fn(&str) -> Glossary + Send + Sync>,
     pub synthesizer: Arc<dyn Synthesize>,
     pub source_language: String,
     pub target_language: String,
@@ -78,8 +81,7 @@ impl Pipeline {
                 target_language: target_language.to_string(),
                 model,
                 prompt_version: kiku_ai::prompt_version_for(&src, target_language),
-                // Push-to-talk has no meeting dictionary: the versioned prompt alone.
-                glossary: Default::default(),
+                glossary: (self.glossary)(&src),
             };
             self.translator.translate(&req).await.map_err(VoiceError::from)?
         };
@@ -150,6 +152,7 @@ mod tests {
                 recognizer: Arc::new(FakeAsr(asr)),
                 translator: tr.clone(),
                 translation_settings: settings,
+                glossary: Arc::new(|_| Glossary::default()),
                 synthesizer: Arc::new(FakeTts(tts)),
                 source_language: source.into(),
                 target_language: target.into(),
@@ -185,10 +188,29 @@ mod tests {
         let req = tr.0.lock().unwrap()[0].clone();
         assert_eq!((req.source_language.as_str(), req.target_language.as_str(), req.model.as_str()), ("auto", "en", "gpt-x"));
         assert_eq!(req.prompt_version, kiku_ai::translation::PROMPT_VERSION);
+        assert!(req.glossary.is_empty(), "no dictionary: the versioned prompt alone");
         // 12 kHz → 24 kHz doubles the length (about).
         let audio: Vec<i16> = evs.iter().filter_map(|e| if let EngineEvent::Audio(a) = e { Some(a.clone()) } else { None }).flatten().collect();
         assert!((7..=8).contains(&audio.len()), "{}", audio.len());
         assert!(matches!(evs[0], EngineEvent::SourceText { is_final: true, .. }));
+    }
+
+    #[tokio::test]
+    async fn the_dictionary_glossary_reaches_the_translation_request() {
+        let wav = crate::wav::encode_wav(&[0, 1000, 2000, 3000], 12_000);
+        let (mut p, tr) = pipeline("ジェミニを使う", wav, "ja", "en");
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let recorded = seen.clone();
+        p.glossary = Arc::new(move |language: &str| {
+            recorded.lock().unwrap().push(language.to_string());
+            Glossary::new(vec!["Gemini".into()], vec![("ジェミニ".into(), "Gemini".into())])
+        });
+        let (r, _) = run(&p, 16_000).await;
+        assert!(r.is_ok());
+        assert_eq!(*seen.lock().unwrap(), vec!["ja"], "resolved per utterance, from the source language");
+        let req = tr.0.lock().unwrap()[0].clone();
+        assert_eq!(req.glossary.terms, vec!["Gemini"]);
+        assert_eq!(req.glossary.corrections, vec![("ジェミニ".to_string(), "Gemini".to_string())]);
     }
 
     #[tokio::test]

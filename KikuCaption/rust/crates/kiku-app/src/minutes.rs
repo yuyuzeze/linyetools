@@ -475,6 +475,49 @@ mod tests {
     }
 
     #[test]
+    fn the_translation_glossary_of_a_stored_meeting_has_its_dictionary_and_its_own_terms() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = kiku_storage::TranscriptStore::new(dir.path().join("db.sqlite"));
+        let seeds = std::collections::BTreeMap::from([(
+            "ja".to_string(),
+            kiku_config::SpeechContext { initial_prompt: None, hotwords: vec!["Kubernetes".into(), "ジェミニ :2.0".into()] },
+        )]);
+        let dictionaries = kiku_config::DictionaryStore::open(&dir.path().join("dict"), seeds).unwrap();
+        let meeting_dir = dir.path().join("meeting");
+        std::fs::create_dir_all(&meeting_dir).unwrap();
+        kiku_storage::materials::save_terms(&meeting_dir, &[MeetingTerm { name: "Claude".into(), heard: vec!["クロード".into()] }]).unwrap();
+        let id = Uuid::new_v4();
+        store
+            .create_session(&kiku_core::MeetingSession {
+                id,
+                started_at: kiku_core::time::now_local(),
+                ended_at: None,
+                recognition_language: "ja".into(),
+                output_directory: meeting_dir.to_string_lossy().into_owned(),
+                recording_path: None,
+                translation_enabled: Some(true),
+                translation_source: Some("ja".into()),
+                translation_target: Some("zh".into()),
+                translation_model: Some("m".into()),
+            })
+            .unwrap();
+        let settings = Mutex::new(kiku_config::UserSettings::default());
+
+        // What the translation queue sends: display forms (no score suffix), plus the meeting's
+        // own temporary term and its heard hint.
+        let g = session_glossary(&store, &dictionaries, &settings, id);
+        assert_eq!(g.terms, vec!["Kubernetes", "ジェミニ", "Claude"]);
+        assert_eq!(
+            g.translation_prompt(),
+            "GLOSSARY (spellings for this meeting): Kubernetes, ジェミニ, Claude\n\
+             If the source contains a misrecognized or phonetic form (e.g. katakana) of one of these, write the listed spelling in the translation.\n\
+             Known misrecognitions: クロード → Claude\n"
+        );
+        // A meeting that cannot be read gets no block at all: the versioned prompt alone.
+        assert_eq!(session_glossary(&store, &dictionaries, &settings, Uuid::new_v4()).translation_prompt(), "");
+    }
+
+    #[test]
     fn languages() {
         let s = kiku_config::UserSettings { local_recognition_language: "en".into(), ui_language: "ja-JP".into(), ..Default::default() };
         assert_eq!(dictionary_language("zh-CN", &s), "zh");

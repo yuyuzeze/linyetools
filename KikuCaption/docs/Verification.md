@@ -483,7 +483,7 @@ kiku-sherpa 36 + `real` 8、kiku-speech 55、kiku-storage 6 + `storage` 16、kik
 - 超过 64 条 / 40 字 / 1000 字上限的条目跳过，而不是让文件读不进来；提示同样受这套上限约束。
 - 只读取不改写；`replacements` 键在下次保存词典时才消失。
 
-**翻译术语表**（`kiku_ai::glossary::Glossary::translation_prompt`，接在版本化 Prompt 之后，Prompt 版本不变；任务执行时按会议 ID 解析）：
+**翻译术语表**（`kiku_ai::glossary::Glossary::translation_prompt`，接在版本化 Prompt 之后；没有术语时整块省略，版本化 Prompt 逐字不变）：
 
 ```text
 GLOSSARY (spellings for this meeting): Gemini, Kubernetes
@@ -491,18 +491,22 @@ If the source contains a misrecognized or phonetic form (e.g. katakana) of one o
 Known misrecognitions: ジェミニ → Gemini
 ```
 
+- 术语用显示形式（去掉 ` :分数`）并去重，受合并后的 64 条 / 1000 字上限约束。
+- Prompt 版本不变：术语表是按会议附加的提示，没有改动任何已有指令，旧任务照常重放。
+- 覆盖范围：实时会议字幕翻译（`TranslationQueue` 在任务执行时按会议 ID 解析：识别语言的当前词典 + 会议目录的 `materials.json`）；按键同传的流水线引擎（同一个 Prompt 构造器，每句按源语言取当前词典，没有会议临时术语）。文件转写没有翻译；按键同传的百炼实时同传与 Azure 原生语音翻译不走这个 Prompt；`kiku-cli translate` 和 API 连通性测试没有词典，Prompt 不变。
+
 **界面文案**：日语本地模型现在会在字幕里把英文产品名写成片假名，翻译和纪要使用术语的正确写法（词典页、会前资料、模型提示三处都写明）。
 
 | 命令 | 结果 |
 |---|---|
-| `scripts/cargo-ucrt.sh test --workspace --no-fail-fast` | 495 通过，0 失败，1 忽略（kiku-audio 真机播放）。未设 `KIKU_SHERPA_REAL` / `KIKU_REAL_AUDIO` / `KIKU_REAL_FFMPEG`，对应真实设备与整文件测试直接返回并计为通过 |
+| `scripts/cargo-ucrt.sh test --workspace --no-fail-fast` | 497 通过，0 失败，1 忽略（kiku-audio 真机播放）。未设 `KIKU_SHERPA_REAL` / `KIKU_REAL_AUDIO` / `KIKU_REAL_FFMPEG`，对应真实设备与整文件测试直接返回并计为通过 |
 | `scripts/cargo-ucrt.sh clippy --no-deps -p kiku-core -p kiku-config -p kiku-ai -p kiku-speech -p kiku-storage -p kiku-app -p kiku-cli -p kiku-voice --tests -- -D warnings` | 本次改动无告警。未改动的文件里已有六处告警：kiku-core `lang.rs` 的 `collapsible_if`、kiku-speech `split.rs` 的 `chunks_exact_to_as_chunks`、kiku-ai `minutes.rs` 测试的 `cloned_ref_to_slice_refs`、kiku-ai `transcription.rs` 测试的 `needless_update`（3 处）、kiku-config `api.rs` 测试的 `field_reassign_with_default`、kiku-voice `session.rs` 的 `redundant_closure` |
 | `npm run check`（`rust/ui`） | 0 错误 0 警告 |
 | `npm run build`（`rust/ui`） | 成功（JS 353.60 KB / gzip 110.88 KB） |
 
-各 crate 测试数：kiku-ai 98 + `queue` 8、kiku-app 34、kiku-audio 6 + `real_devices` 2、kiku-cli 26 + `local_transcribe` 1、
+各 crate 测试数：kiku-ai 98 + `queue` 8、kiku-app 35、kiku-audio 6 + `real_devices` 2、kiku-cli 26 + `local_transcribe` 1、
 kiku-components 30、kiku-config 42、kiku-core 37、kiku-ctc 23 + `real` 1、kiku-recording 16 + `real_ffmpeg` 1、
-kiku-sherpa 36 + `real` 8、kiku-speech 55、kiku-storage 6 + `storage` 16、kiku-voice 49。
+kiku-sherpa 36 + `real` 8、kiku-speech 55、kiku-storage 6 + `storage` 16、kiku-voice 50。
 
 新增 / 改写的测试：
 - kiku-ai `materials`：提示词收紧、守卫逐条规则、每项最多 3 个听错写法、停用表。
@@ -510,6 +514,8 @@ kiku-sherpa 36 + `real` 8、kiku-speech 55、kiku-storage 6 + `storage` 16、kik
 - kiku-ai `translation` / `queue`：术语表接在版本化 Prompt 之后、没有术语表时 Prompt 逐字不变、会议的术语表到达翻译器且字幕原文不变。
 - kiku-config：提示往返与保存后不再写 `replacements`；用户「AI」词典式的 fixture（10 条规则）迁移结果；超限时填满而不是失败。
 - kiku-core / kiku-speech / kiku-cli / kiku-app：听错写法不占热词名额、术语到达识别器且结果不被改写、旧两栏格式导入替换一栏的写法、「加入词典」只加术语、会议术语与词典提示一起进入纪要和翻译的术语表。
+- kiku-app `session_glossary`：翻译队列拿到的术语表 = 显示形式的词典术语 + 会议 `materials.json` 的临时术语及其听错提示；读不到的会议整块省略。
+- kiku-voice：按键同传的翻译请求带上按源语言解析的术语表；没有词典时为空（版本化 Prompt 不变）。
 
 未做 / 待确认：
 - 没有用真实密钥重新提取一遍，新提示词和守卫只由单元测试覆盖。

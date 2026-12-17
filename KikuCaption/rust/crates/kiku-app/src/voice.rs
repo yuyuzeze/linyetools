@@ -145,6 +145,16 @@ fn build_engine(state: &AppState, settings: &UserSettings, opts: &VoiceOptions) 
                 recognizer: Arc::new(ApiSegmentTranscriber::new(state.asr_segments.clone(), state.feature_keys(Feature::Asr))),
                 translator: Arc::new(ChatClient::new(state.api.clone(), state.feature_keys(Feature::Translation))),
                 translation_settings: state.api.clone(),
+                // Same prompt builder as the caption translation: the source language's active
+                // dictionary (no meeting here, so no temporary terms).
+                glossary: {
+                    let (dictionaries, settings) = (state.dictionaries.clone(), state.settings.clone());
+                    Arc::new(move |language: &str| {
+                        let language = crate::minutes::dictionary_language(language, &settings.lock().unwrap_or_else(|p| p.into_inner()));
+                        let profile = dictionaries.active_profile(&language);
+                        crate::minutes::glossary_of(&profile.hotwords, &profile.misheard, &[])
+                    })
+                },
                 synthesizer: Arc::new(TtsClient::new(state.tts.clone(), state.feature_keys(Feature::Tts))),
                 source_language: opts.source_language.clone(),
                 target_language: opts.target_language.clone(),
