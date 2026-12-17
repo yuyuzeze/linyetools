@@ -132,6 +132,20 @@ pub fn utf16_len(s: &str) -> usize {
     s.encode_utf16().count()
 }
 
+/// Case- and width-insensitive key used to tell whether two terms are the same: full-width ASCII
+/// folded to half-width, the ideographic space to a space, letters lower-cased, whitespace removed.
+pub fn fold_key(s: &str) -> String {
+    s.chars()
+        .map(|c| match c as u32 {
+            0xFF01..=0xFF5E => char::from_u32(c as u32 - 0xFEE0).unwrap_or(c),
+            0x3000 => ' ',
+            _ => c,
+        })
+        .flat_map(char::to_lowercase)
+        .filter(|c| !c.is_whitespace())
+        .collect()
+}
+
 fn truncate(s: &str) -> String {
     if utf16_len(s) <= 12 {
         s.to_string()
@@ -198,5 +212,12 @@ mod tests {
         assert!(normalize(&many).unwrap_err().contains("条目数"));
         let long: Vec<String> = (0..30).map(|i| format!("{i:02}{}", "y".repeat(36))).collect();
         assert!(normalize(&long).unwrap_err().contains("总字符数"));
+    }
+
+    #[test]
+    fn fold_key_ignores_case_width_and_spaces() {
+        assert_eq!(fold_key(" ＧＥＭＩＮＩ "), "gemini");
+        assert_eq!(fold_key("クロード コード"), "クロードコード");
+        assert_eq!(fold_key(""), "");
     }
 }
