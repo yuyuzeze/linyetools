@@ -42,6 +42,14 @@ pub const MAX_CONCLUSIONS: usize = 5;
 pub const TOPIC_MAX_POINTS: usize = 8;
 /// An open topic this long gets a reminder to check for a subject change inside it.
 pub const TOPIC_CHECK_AFTER: Duration = Duration::from_secs(6 * 60);
+/// Reply budget of a rolling request: the open topic and a few new ones.
+const ROLLING_MAX_TOKENS: u32 = 3000;
+/// Reply budget of the closing pass, which rewrites every unfrozen topic, the conclusions, todos and
+/// the glossary at once: 3000 tokens cut qwen-plus off at about 8000 characters on a 25-minute
+/// window. 8192 is the output limit of qwen-plus and below that of the other presets.
+const FINAL_MAX_TOKENS: u32 = 8192;
+/// The closing pass may take this long at least (8192 tokens at ~50 tokens/s ≈ 160 s).
+const FINAL_TIMEOUT: Duration = Duration::from_secs(240);
 const MAX_ITEMS: usize = 60;
 const MAX_STRING: usize = 2000;
 
@@ -1205,7 +1213,9 @@ impl MinutesJob<'_> {
         let system = build_system(meeting_type_of(&self.meeting_type), &self.language, final_pass, &self.glossary);
         let user = build_user(minutes, lines);
         tracing::info!(lines = lines.len(), chars = user.chars().count(), final_pass, model = %model, "minutes request");
-        let chat = ChatRequest::text(model, &system, &user, 3000, self.options.timeout, self.options.max_response_bytes);
+        let (max_tokens, timeout) =
+            if final_pass { (FINAL_MAX_TOKENS, self.options.timeout.max(FINAL_TIMEOUT)) } else { (ROLLING_MAX_TOKENS, self.options.timeout) };
+        let chat = ChatRequest::text(model, &system, &user, max_tokens, timeout, self.options.max_response_bytes);
         let reply = with_retries(self.options.max_retries, Duration::from_secs(1), Duration::from_secs(60), "minutes", |_| {
             self.client.complete(&chat, true)
         })
