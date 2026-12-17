@@ -12,7 +12,7 @@ use crate::local::LocalHotwords;
 #[command(
     name = "kiku-cli",
     version,
-    about = "本地转写 16 kHz WAV，或调用字幕用的 ASR / 翻译 / 语音合成 API。密钥不会被打印。"
+    about = "本地转写 16 kHz WAV，或调用字幕用的 ASR / 翻译 / 语音合成 / 术语提取 API。密钥不会被打印。"
 )]
 pub struct Cli {
     #[command(subcommand)]
@@ -94,6 +94,15 @@ pub struct Cli {
     /// 翻译 API Key。请优先用环境变量 KIKU_TRANSLATION_API_KEY。不会被打印。
     #[arg(long, global = true)]
     translation_api_key: Option<String>,
+    /// 会议要点（纪要）Endpoint，用于 `extract`。也可用环境变量 KIKU_SUMMARY_ENDPOINT。
+    #[arg(long, global = true)]
+    summary_endpoint: Option<String>,
+    /// 会议要点（纪要）模型名。也可用环境变量 KIKU_SUMMARY_MODEL。
+    #[arg(long, global = true)]
+    summary_model: Option<String>,
+    /// 会议要点（纪要）API Key。请优先用环境变量 KIKU_SUMMARY_API_KEY。不会被打印。
+    #[arg(long, global = true)]
+    summary_api_key: Option<String>,
     /// 语音合成的完整请求 URL。也可用环境变量 KIKU_TTS_ENDPOINT。
     #[arg(long, global = true)]
     tts_endpoint: Option<String>,
@@ -196,6 +205,26 @@ pub enum Command {
         /// 目标语言。默认 zh；`--use-app-settings` 且未指定时跟随界面语言。
         #[arg(long)]
         to: Option<String>,
+        /// 术语表：逗号分隔的正确拼写（如 `--glossary "Kirin,Milvus"`），可重复给出。
+        /// 省略时没有术语表，Prompt 与没有词典的桌面版一致。
+        #[arg(long, value_delimiter = ',')]
+        glossary: Vec<String>,
+        /// 已知误识别：`听到的形式=正确拼写`（如 `--hint "ミルバス=Milvus"`），可重复给出。
+        #[arg(long)]
+        hint: Vec<String>,
+    },
+    /// 从会前资料（.txt / .md / .docx / .pptx）本地提取文字，再让会议要点（纪要）API 提取术语。
+    /// 走与桌面版相同的 Prompt；文字只发给该服务商，不保存。
+    Extract {
+        /// 资料文件，可多个。
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+        /// 只打印本地提取的文字，不调用 API。
+        #[arg(long)]
+        text_only: bool,
+        /// 以 JSON 输出术语（默认每行一个）。
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -261,6 +290,17 @@ impl Cli {
             endpoint: self.translation_endpoint.clone(),
             model: self.translation_model.clone(),
             api_key: self.translation_api_key.clone(),
+            auth_mode: None,
+            protocol: None,
+            voice: None,
+        }
+    }
+
+    pub(crate) fn summary_override(&self) -> ApiOverride {
+        ApiOverride {
+            endpoint: self.summary_endpoint.clone(),
+            model: self.summary_model.clone(),
+            api_key: self.summary_api_key.clone(),
             auth_mode: None,
             protocol: None,
             voice: None,
@@ -408,9 +448,25 @@ mod tests {
             "ja",
             "--to",
             "zh",
+            "--glossary",
+            "Kirin,Milvus",
+            "--glossary",
+            "EKS",
+            "--hint",
+            "ミルバス=Milvus",
         ]);
-        assert!(matches!(cli.command, Command::Translate { text, from, to }
-            if text == "こんにちは" && from.as_deref() == Some("ja") && to.as_deref() == Some("zh")));
+        assert!(matches!(cli.command, Command::Translate { text, from, to, glossary, hint }
+            if text == "こんにちは" && from.as_deref() == Some("ja") && to.as_deref() == Some("zh")
+                && glossary == ["Kirin", "Milvus", "EKS"] && hint == ["ミルバス=Milvus"]));
+        // Without the flags there is no glossary: the prompt stays the versioned one.
+        let cli = parse(&["kiku-cli", "translate", "こんにちは"]);
+        assert!(matches!(cli.command, Command::Translate { glossary, hint, .. } if glossary.is_empty() && hint.is_empty()));
+
+        let cli = parse(&["kiku-cli", "extract", "a.docx", "b.pptx", "--json"]);
+        assert!(matches!(cli.command, Command::Extract { files, text_only, json }
+            if files == [PathBuf::from("a.docx"), PathBuf::from("b.pptx")] && !text_only && json));
+        let cli = parse(&["kiku-cli", "extract", "a.txt"]);
+        assert!(matches!(cli.command, Command::Extract { text_only, json, .. } if !text_only && !json));
     }
 
     #[test]

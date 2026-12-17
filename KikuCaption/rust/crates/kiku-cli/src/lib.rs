@@ -7,6 +7,8 @@
 //! `realtime` feeds audio on the wall clock into the same caption pipeline as the app (local CTC,
 //! or with `--engine api` the streaming cloud recognizer).
 //! `tts` synthesizes a phrase with the TTS settings and writes the audio file.
+//! `translate` takes an optional glossary (`--glossary` / `--hint`), and `extract` reads
+//! pre-meeting materials locally and asks the summary provider for their terms.
 
 #![recursion_limit = "256"]
 
@@ -23,11 +25,12 @@ pub use args::Cli;
 pub use error::CliError;
 
 use args::{Command, RealtimeEngine, TranscribeMode};
-use commands::{TranscribeJob, resolve_transcribe_language, run_test_api, run_transcribe, run_translate, run_tts};
+use commands::{TranscribeJob, parse_hints, resolve_transcribe_language, run_extract, run_test_api, run_transcribe, run_translate, run_tts};
 use config::{
-    ASR_DEFAULTS, ProcessEnv, TRANSLATION_DEFAULTS, TTS_DEFAULTS, language_or, load_app_snapshot, resolve_api,
+    ASR_DEFAULTS, ProcessEnv, SUMMARY_DEFAULTS, TRANSLATION_DEFAULTS, TTS_DEFAULTS, language_or, load_app_snapshot, resolve_api,
     resolve_layout, speakers_enabled,
 };
+use kiku_ai::Glossary;
 use kiku_config::api::Feature;
 
 /// Sets the Windows console to UTF-8 so Japanese transcripts are readable.
@@ -67,6 +70,7 @@ pub async fn execute(cli: Cli) -> Result<(), CliError> {
     let env = ProcessEnv::capture();
     let asr_flags = cli.asr_override();
     let translation_flags = cli.translation_override();
+    let summary_flags = cli.summary_override();
     let cli_tts = cli.tts_override(match &cli.command {
         Command::Tts { voice, .. } => voice.clone(),
         _ => None,
@@ -187,7 +191,7 @@ pub async fn execute(cli: Cli) -> Result<(), CliError> {
             let _ = voice; // already applied through `tts_override`
             run_tts(&api, &text, &out).await
         }
-        Command::Translate { text, from, to } => {
+        Command::Translate { text, from, to, glossary, hint } => {
             let api = resolve_api(
                 &translation_flags,
                 &env.translation,
@@ -199,7 +203,18 @@ pub async fn execute(cli: Cli) -> Result<(), CliError> {
             let from = language_or(from.as_deref(), app_from, "ja");
             let app_to = app.as_ref().map(|s| kiku_core::ui_target_language(&s.ui_language).to_string());
             let to = language_or(to.as_deref(), app_to.as_deref(), "zh");
-            run_translate(&api, &text, &from, &to).await
+            let corrections = parse_hints(&hint)?;
+            run_translate(&api, &text, &from, &to, Glossary::new(glossary, corrections)).await
+        }
+        Command::Extract { files, text_only, json } => {
+            let api = resolve_api(
+                &summary_flags,
+                &env.summary,
+                app_api(Feature::Summary),
+                SUMMARY_DEFAULTS,
+            )
+            .map_err(CliError::new)?;
+            run_extract(&api, &files, text_only, json).await
         }
     }
 }

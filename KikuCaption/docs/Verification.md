@@ -521,3 +521,73 @@ kiku-sherpa 36 + `real` 8、kiku-speech 55、kiku-storage 6 + `storage` 16、kik
 - 没有用真实密钥重新提取一遍，新提示词和守卫只由单元测试覆盖。
 - 迁移只用 fixture 验证，没有碰 `%LOCALAPPDATA%\KikuCaption\dictionaries.json`。
 - 没有在真机上点测词典页和开始对话框。
+
+## 2026-12-17 翻译术语表不再改变输出语言；提取不再凑数；迁移的大小写修正
+
+用真实 API（百炼，密钥只在进程内读取）验证上一节的翻译术语表和提取提示词，发现三个问题并修正：
+
+1. **翻译术语表改变输出语言。** 带术语表时日→中 3 句里 2 句变成英文（其中一句根本没有术语）：英文的术语表接在 Prompt 末尾，模型跟着用英文回答。现在术语表放在版本化 Prompt **之前**，并在最后加一句输出语言（`translation::output_requirement`，复用 `language_name`）：`Output only the translation, in Simplified Chinese (zh). The glossary never changes the output language.` 没有术语时整块省略，版本化 Prompt 逐字不变。Prompt 版本不变。
+2. **提取凑数。** 「最多 30 项」被当成配额：回复 30 项，尾部是 プロジェクト、スライド、テキストボックス、指標、目標、レイテンシ、概要、制御、ダッシュボード。提示词改为只返回真正符合条件的项、绝不凑数、典型 5–20 项、空列表也可以；普通词和片假名外来语的 Bad 例子里加了 プロジェクト / スライド / ダッシュボード / レイテンシ / テキストボックス。界面没有改动：默认全选，按返回顺序追加。
+3. **迁移的大小写。** `chatgpt` → `ChatGPT` 折叠后相同，原来整条跳过，术语保持小写，而提示 チャットGPT → ChatGPT 指向词典里没有的写法。现在原地换成替换一栏的写法（` :分数` 后缀保留），不留提示；文件里没有这个术语时按普通规则补上。
+
+`kiku-cli` 新增：`translate` 的 `--glossary "Kirin,Milvus"`（逗号分隔，可重复）和 `--hint "ミルバス=Milvus"`（可重复）；`extract <文件…>`（本地读取 `.txt` / `.md` / `.docx` / `.pptx`，再让会议要点（纪要）API 按与桌面版相同的 Prompt 提取术语；`--text-only` 不调用 API，`--json` 输出原始 JSON）。两者都用 `--use-app-settings` 取桌面版的服务商、模型和 DPAPI 密钥。
+
+**真实 API 复测：翻译**（`kiku-cli --use-app-settings translate … --from … --to … --glossary "Kirin,Milvus" --hint "ミルバス=Milvus"`，翻译模型取设置里的模型；原文与译文逐字）：
+
+| 方向 | 原文 | 译文 |
+|---|---|---|
+| ja→zh | 来週からキリンプロジェクトでミルバスを導入して、検索基盤のレイテンシを下げます。 | 从下周开始，将在Kirin项目中引入Milvus，以降低搜索基础架构的延迟。 |
+| ja→zh | この件は佐藤さんが担当します。 | 此事由佐藤负责。 |
+| ja→zh | ダッシュボードの指標を来月のリリースまでに整理してください。 | 请在下个月发布前整理好仪表板的指标。 |
+| ja→en | ミルバスの導入はキリンプロジェクトの対象に含まれます。 | Milvus integration is included in the Kirin project scope. |
+| ja→en | 会議は来週の火曜日の10時から始まります。 | The meeting will start next Tuesday at 10:00. |
+| zh→ja | 我们下周在麒麟项目里引入 Milvus。 | 来週、キリンプロジェクトにMilvusを導入します。 |
+| zh→ja | 这件事由佐藤先生负责。 | この件は佐藤様が担当します。 |
+| en→zh | We will introduce Milvus into the Kirin project next week. | 下周我们将把 Milvus 引入 Kirin 项目。 |
+| en→zh | Mr. Sato will be in charge of this matter. | 佐藤先生将负责此事。 |
+
+9 句全部是目标语言；没有术语的句子（表中第 2、3、5、7、9 行）也是目标语言。
+
+**真实 API 复测：提取**（自己构造的合成 docx + pptx，zh / ja / en 混合，没有用用户的任何文件；`kiku-cli --use-app-settings extract … --json`，模型 qwen-plus）：15 项，没有凑数，プロジェクト / スライド / テキストボックス / 指標 / 目標 / レイテンシ / 概要 / 制御 / ダッシュボード 都不在结果里。
+
+| 术语 | note | heard |
+|---|---|---|
+| キリンプロジェクト | プロジェクト名 | |
+| Milvus | ベクトル検索データベース | ミルバス |
+| 佐藤 | 担当者 | |
+| 鈴木 | 担当者 | |
+| Kubernetes | コンテナオーケストレーション | クバネティス |
+| EKS | Amazon Elastic Kubernetes Service | |
+| Grafana | 監視ダッシュボード | |
+| Claude Code | AIコーディングツール | |
+| Gemini | AIモデル | |
+| Node.js | ランタイム環境 | |
+| 王建国 | 後端担当 | |
+| 張偉 | フロントエンド担当 | |
+| KIKU | 字幕システム | |
+| TTFT | トークン生成遅延 | |
+| pipeline | CI/CDパイプライン | |
+
+这次看到、但没有改的两点：`pipeline`（材料里是 CI/CD 语境）仍被当成术语；材料里写的是简体「张伟」，模型返回了日文汉字「張偉」（提示词要求照材料原样写）。
+
+| 命令 | 结果 |
+|---|---|
+| `scripts/cargo-ucrt.sh test --workspace --no-fail-fast` | 499 通过，0 失败，1 忽略（kiku-audio 真机播放）。未设 `KIKU_SHERPA_REAL` / `KIKU_REAL_AUDIO` / `KIKU_REAL_FFMPEG`，对应真实设备与整文件测试直接返回并计为通过 |
+| `scripts/cargo-ucrt.sh clippy --no-deps -p kiku-core -p kiku-config -p kiku-ai -p kiku-speech -p kiku-storage -p kiku-app -p kiku-cli -p kiku-voice --tests -- -D warnings`（放行上一节列出的六处既有告警） | 无告警 |
+| `npm run check`（`rust/ui`） | 0 错误 0 警告 |
+| `npm run build`（`rust/ui`） | 成功（JS 353.60 KB / gzip 110.88 KB） |
+
+各 crate 测试数：kiku-ai 98 + `queue` 8、kiku-app 35、kiku-audio 6 + `real_devices` 2、kiku-cli 27 + `local_transcribe` 1、
+kiku-components 30、kiku-config 43、kiku-core 37、kiku-ctc 23 + `real` 1、kiku-recording 16 + `real_ffmpeg` 1、
+kiku-sherpa 36 + `real` 8、kiku-speech 55、kiku-storage 6 + `storage` 16、kiku-voice 50。
+
+新增 / 改写的测试：
+- kiku-ai `translation`：带术语表时 Prompt 以输出语言那一句结尾（zh / ja / en 目标，版本 1 与 2），术语表在任务之前，没有术语表时逐字不变。
+- kiku-ai `materials`：提示词写明不凑数、5–20 项、空列表可以，片假名外来语在 Bad 列表里。
+- kiku-config：用户「AI」词典式的 fixture 加入 `chatgpt`（原地改成 `ChatGPT`，不留提示）；新测试覆盖分数后缀保留、全角与小写重复折叠、文件里没有的术语按普通规则补上。
+- kiku-cli：`--glossary` / `--hint` 的解析、`extract` 的参数、`--hint` 缺少 `=` 或两边为空时报错。
+
+未做 / 待确认：
+- 迁移只用 fixture 验证，没有碰 `%LOCALAPPDATA%\KikuCaption\dictionaries.json`。
+- 没有在真机上点测词典页和开始对话框。
+- 提取只用合成的 docx / pptx 验证，没有用真实的 Word / PowerPoint 文件。

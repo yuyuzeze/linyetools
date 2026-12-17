@@ -10,7 +10,7 @@ use crate::user::write_atomic;
 use kiku_core::hotwords::{self, MAX_COUNT, MAX_TERM_LENGTH, MAX_TOTAL_CHARACTERS};
 use kiku_core::time::{now_utc, parse_iso, to_iso, Instant};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use uuid::Uuid;
@@ -157,7 +157,11 @@ fn normalize_misheard(misheard: &[Misheard]) -> Vec<Misheard> {
 
 /// Turns the replacement rules of an older file into what the app uses now: every rule's
 /// replacement becomes a hotword (the correct spelling), the rule's hotword (the katakana form) is
-/// dropped as a hotword and kept as a hint for the minutes and the translation.
+/// dropped as a hotword and kept as a hint for the minutes and the translation. A rule whose
+/// hotword is the replacement in another case or width (`chatgpt` → `ChatGPT`) is a spelling fix,
+/// not a misrecognition: the hotword takes the replacement's spelling in place (its score suffix
+/// stays) and no hint is kept, so nothing points at a spelling the dictionary does not have. Such
+/// a rule for a term the file does not list adds the spelling like any other rule.
 ///
 /// Hotwords keep their file order, the new ones follow in rule order; duplicates are dropped by
 /// folded key, and anything that would break the 64 / 40 / 1000 limits is skipped rather than
@@ -167,7 +171,10 @@ fn migrate_legacy_replacements(profile: &mut DictionaryProfile) {
         return;
     }
     let rows = std::mem::take(&mut profile.legacy_replacements);
+    // What the file lists as hotwords, by folded key: a case-only rule respells one of these.
+    let listed: HashSet<String> = profile.hotwords.iter().map(|t| hotwords::fold_key(hotwords::bare(t))).collect();
     let mut dropped: HashSet<String> = HashSet::new();
+    let mut respelled: HashMap<String, String> = HashMap::new();
     let mut added: Vec<String> = Vec::new();
     for row in rows {
         let name = row.replacement.trim();
@@ -177,7 +184,16 @@ fn migrate_legacy_replacements(profile: &mut DictionaryProfile) {
         let heard = hotwords::bare(row.hotword.trim()).trim().to_string();
         let (heard_key, name_key) = (hotwords::fold_key(&heard), hotwords::fold_key(name));
         if heard_key == name_key {
-            // A rule that only rewrote a term to itself: the term simply stays as it is.
+            // The same term in another spelling: the hotword is respelled where it stands, and a
+            // term the file does not list gets the replacement's spelling as a new hotword.
+            if heard_key.is_empty() {
+                continue;
+            }
+            if listed.contains(&heard_key) {
+                respelled.entry(heard_key).or_insert_with(|| name.to_string());
+            } else {
+                added.push(name.to_string());
+            }
             continue;
         }
         if !heard.is_empty() {
@@ -192,23 +208,31 @@ fn migrate_legacy_replacements(profile: &mut DictionaryProfile) {
     let mut out: Vec<String> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     let mut total = 0usize;
-    // The file's own hotwords keep their order (minus the katakana forms the rules replaced), then
-    // the correct spellings follow in rule order.
+    // The file's own hotwords keep their order (minus the katakana forms the rules replaced, and
+    // with the case-only ones respelled), then the correct spellings follow in rule order.
     let mut push = |term: &str, drop_replaced: bool| {
         let term = term.trim();
         if term.is_empty() {
             return;
         }
         let key = hotwords::fold_key(hotwords::bare(term));
-        if key.is_empty() || (drop_replaced && dropped.contains(&key)) || !seen.insert(key) {
+        if key.is_empty() || (drop_replaced && dropped.contains(&key)) || !seen.insert(key.clone()) {
             return;
         }
-        let len = hotwords::utf16_len(term);
+        // A case-only rule respells the term in place; its score suffix stays.
+        let term = match respelled.get(&key) {
+            Some(spelling) if drop_replaced => match hotwords::split_score(term).1 {
+                Some(score) => format!("{spelling} :{score}"),
+                None => spelling.clone(),
+            },
+            _ => term.to_string(),
+        };
+        let len = hotwords::utf16_len(&term);
         if out.len() + 1 > MAX_COUNT || len > MAX_TERM_LENGTH || total + len > MAX_TOTAL_CHARACTERS {
             return;
         }
         total += len;
-        out.push(term.to_string());
+        out.push(term);
     };
     for term in &profile.hotwords {
         push(term, true);
@@ -586,13 +610,14 @@ mod tests {
         assert_eq!(text.matches("\"misheard\"").count(), 1);
     }
 
-    /// A file like the user's 「AI」 dictionary: hotwords plus ten replacement rules.
+    /// A file like the user's 「AI」 dictionary: hotwords plus ten replacement rules, one of which
+    /// only fixes the case of a term the file lists (`chatgpt` → `ChatGPT`).
     const LEGACY_AI: &str = r#"{
   "schemaVersion": 1,
   "activeByLanguage": { "ja": "5f0c6b1e-1111-4222-8333-444455556666" },
   "profiles": [
     { "id": "5f0c6b1e-1111-4222-8333-444455556666", "name": "AI", "languageCode": "ja",
-      "hotwords": ["ジェミニ", "クロード", "チャットGPT", "K8s", "Kubernetes", "EKS", "施策"],
+      "hotwords": ["ジェミニ", "クロード", "チャットGPT", "chatgpt", "K8s", "Kubernetes", "EKS", "施策"],
       "replacements": [
         { "hotword": "ジェミニ", "replacement": "Gemini" },
         { "hotword": "クロード", "replacement": "Claude" },
@@ -618,9 +643,10 @@ mod tests {
         let store = DictionaryStore::open(dir.path(), BTreeMap::new()).unwrap();
         let ai = store.active_profile("ja");
         // The katakana forms are gone; the correct spellings took their place after the terms the
-        // file already had, in rule order, without duplicates. `EKS → EKS` only rewrote a term to
-        // itself, so the term stayed.
-        assert_eq!(ai.hotwords, vec!["Kubernetes", "EKS", "施策", "Gemini", "Claude", "ChatGPT", "Claude Code", "Node"]);
+        // file already had, in rule order, without duplicates. `chatgpt → ChatGPT` only fixes the
+        // case of a term the file lists, so the term is respelled where it stands; `EKS → EKS`
+        // rewrites a term to itself, so the term stays.
+        assert_eq!(ai.hotwords, vec!["ChatGPT", "Kubernetes", "EKS", "施策", "Gemini", "Claude", "Claude Code", "Node"]);
         // The dropped forms are kept as hints for the minutes and the translation. `chatgpt` is
         // only the term in another case, so it is not a hint of its own.
         assert_eq!(
@@ -649,6 +675,30 @@ mod tests {
         let reloaded = again.active_profile("ja");
         assert_eq!(reloaded.hotwords, edited.hotwords);
         assert_eq!(reloaded.misheard, ai.misheard);
+    }
+
+    #[test]
+    fn case_only_rules_respell_the_hotword_in_place_and_keep_its_score() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("dictionaries.json"),
+            r#"{ "schemaVersion": 1, "activeByLanguage": { "ja": "5f0c6b1e-1111-4222-8333-444455556666" },
+  "profiles": [ { "id": "5f0c6b1e-1111-4222-8333-444455556666", "name": "AI", "languageCode": "ja",
+      "hotwords": ["chatgpt :2.5", "ＥＫＳ", "eks"], "replacements": [
+        { "hotword": "chatgpt", "replacement": "ChatGPT" },
+        { "hotword": "eks", "replacement": "EKS" },
+        { "hotword": "terraform", "replacement": "Terraform" }
+      ], "isBuiltIn": false,
+      "createdAt": "2026-01-02T03:04:05+00:00", "updatedAt": "2026-01-02T03:04:05+00:00" } ] }"#,
+        )
+        .unwrap();
+        let store = DictionaryStore::open(dir.path(), BTreeMap::new()).unwrap();
+        let ai = store.active_profile("ja");
+        // Each listed term keeps its place and its score, with the replacement's spelling; the
+        // full-width and lower-case duplicates of EKS fold into the first one. A case-only rule for
+        // a term the file does not list adds the spelling like any other rule.
+        assert_eq!(ai.hotwords, vec!["ChatGPT :2.5", "EKS", "Terraform"]);
+        assert!(ai.misheard.is_empty(), "a spelling fix is not a misrecognition");
     }
 
     #[test]

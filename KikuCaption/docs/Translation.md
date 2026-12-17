@@ -59,12 +59,16 @@ Content-Type: application/json
 ```
 
 - system 与原文**分离在不同 message**；原文**绝不拼进 system prompt**。
-- 版本化 Prompt 之后追加本场会议的术语表（活动词典 + 会前资料的临时术语，以及已知误听），没有术语时只发版本化 Prompt。术语表只是提示，**不改写字幕原文**：
+- 有本场会议的术语表时（活动词典 + 会前资料的临时术语，以及已知误听），术语表放在版本化 Prompt **之前**，并在最后再写一遍输出语言；没有术语时只发版本化 Prompt，逐字不变。术语表是英文的参考文字：接在 Prompt 末尾时，模型会跟着用英文回答（实测日→中 3 句里 2 句变成英文，其中一句根本没有术语），所以目标语言必须是模型最后读到的那一句（`output_requirement`）。术语表只是提示，**不改写字幕原文**：
 
 ```text
 GLOSSARY (spellings for this meeting): Gemini, Kubernetes
 If the source contains a misrecognized or phonetic form (e.g. katakana) of one of these, write the listed spelling in the translation.
 Known misrecognitions: ジェミニ → Gemini
+
+<版本化 Prompt>
+
+Output only the translation, in Simplified Chinese (zh). The glossary never changes the output language.
 ```
 
   术语表在任务执行时解析（`TranslationQueue::start` 收到的 `GlossaryProvider`，按会议 ID 读识别语言的当前词典和会议目录的 `materials.json`），Prompt 版本不变。

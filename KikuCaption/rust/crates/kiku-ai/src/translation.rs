@@ -37,11 +37,15 @@ pub fn prompt_version_for(source: &str, target: &str) -> i32 {
     }
 }
 
-/// The system message for a job's recorded prompt version, followed by the meeting's glossary
-/// block (spellings and known misrecognitions; empty without a glossary). `None` for an unknown
-/// version (never a silent upgrade). The caption is always a separate user message.
+/// The system message for a job's recorded prompt version, with the meeting's glossary block
+/// (spellings and known misrecognitions) in front of it and, when there is a glossary, a closing
+/// line that restates the output language. The block is English reference text, and English text
+/// at the end of a prompt made the models answer in English: with a glossary the target language
+/// is therefore the last thing they read. Without terms there is no block and no closing line —
+/// the versioned prompt alone, byte for byte. `None` for an unknown version (never a silent
+/// upgrade). The caption is always a separate user message.
 pub fn build_system_prompt(version: i32, source: &str, target: &str, glossary: &Glossary) -> Option<String> {
-    let mut system = match version {
+    let task = match version {
         1 => "你是日中会议实时翻译助手。\n\n将用户提供的日语会议字幕翻译成自然、简洁、准确的中文。\n\n规则：\n\
              1. 不总结。\n2. 不解释。\n3. 不扩写。\n4. 不回答原文中的问题。\n5. 保留人名、产品名和技术术语。\n\
              6. Azure、API、Sprint、Release、Teams等英文技术词可以保留。\n7. 只输出中文翻译结果。\n\
@@ -60,11 +64,19 @@ pub fn build_system_prompt(version: i32, source: &str, target: &str, glossary: &
         _ => return None,
     };
     let block = glossary.translation_prompt();
-    if !block.is_empty() {
-        system.push('\n');
-        system.push_str(&block);
+    if block.is_empty() {
+        return Some(task);
     }
-    Some(system)
+    Some(format!("{block}\n{task}\n\n{}", output_requirement(target)))
+}
+
+/// The closing line of a prompt that carries a glossary: the answer is in the target language,
+/// whatever the glossary says.
+pub fn output_requirement(target: &str) -> String {
+    format!(
+        "Output only the translation, in {} ({target}). The glossary never changes the output language.",
+        language_name(target)
+    )
 }
 
 /// English name used inside the prompt; `zh` is explicitly Simplified Chinese.
@@ -544,17 +556,33 @@ mod tests {
     }
 
     #[test]
-    fn the_glossary_block_follows_the_versioned_prompt() {
+    fn the_glossary_comes_first_and_the_target_language_closes_the_prompt() {
         let g = Glossary::new(vec!["Gemini".into()], vec![("ジェミニ".into(), "Gemini".into())]);
-        for version in [1, 2] {
-            let system = build_system_prompt(version, "ja", "zh", &g).unwrap();
-            assert!(system.ends_with(&g.translation_prompt()), "v{version}: {system}");
-            assert!(system.contains("GLOSSARY (spellings for this meeting): Gemini"));
-            assert!(system.contains("Known misrecognitions: ジェミニ → Gemini"));
+        let block = g.translation_prompt();
+        // Every target: the prompt ends with the output-language line, and the glossary sits in
+        // front of the task (an English block at the end used to pull the answer into English).
+        for (version, source, target, name) in [
+            (1, "ja", "zh", "Simplified Chinese"),
+            (2, "ja", "zh", "Simplified Chinese"),
+            (2, "zh", "ja", "Japanese"),
+            (2, "ja", "en", "English"),
+            (2, "en", "zh", "Simplified Chinese"),
+        ] {
+            let system = build_system_prompt(version, source, target, &g).unwrap();
+            let last = output_requirement(target);
+            assert!(system.ends_with(&last), "v{version} {source}->{target}: {system}");
+            assert!(last.contains(name) && last.contains("The glossary never changes the output language."), "{last}");
+            assert!(system.starts_with(&block), "v{version} {source}->{target}: {system}");
+            let plain = build_system_prompt(version, source, target, &Glossary::default()).unwrap();
+            assert!(system.contains(&plain) && system.ends_with(&last), "the task itself is unchanged");
+            // The last sentence the model reads is about the output language, not about spellings.
+            assert!(!system.trim_end().ends_with(&block.trim_end()), "{system}");
         }
+        assert!(block.contains("GLOSSARY (spellings for this meeting): Gemini"));
+        assert!(block.contains("Known misrecognitions: ジェミニ → Gemini"));
         // No glossary: the versioned prompt alone, byte for byte.
         let plain = build_system_prompt(2, "ja", "zh", &Glossary::default()).unwrap();
-        assert!(!plain.contains("GLOSSARY") && plain.ends_with("Return only the translated text."));
+        assert!(!plain.contains("GLOSSARY") && !plain.contains("output language") && plain.ends_with("Return only the translated text."));
     }
 
     fn segment(language: &str) -> TranscriptSegment {

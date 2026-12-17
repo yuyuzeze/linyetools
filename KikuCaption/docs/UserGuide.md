@@ -255,7 +255,7 @@ speakers.json                                # 说话人显示名（改名后才
 
 ## 15. 命令行 kiku-cli
 
-发布包或自行构建后可以得到 `kiku-cli.exe`，用来转写 WAV、测试语音识别 API、翻译一句文本，或把一句文本合成为 WAV。
+发布包或自行构建后可以得到 `kiku-cli.exe`，用来转写 WAV、测试语音识别 API、翻译一句文本、把一句文本合成为 WAV，或从会前资料里提取术语。
 加 `--use-app-settings` 时使用桌面版「API 设置」里每个功能选的服务商和密钥，再加 `--provider <名称或 ID>` 可临时让所有功能都用某个服务商。它不打开窗口。进度写在黑色窗口的错误输出里，字幕写在标准输出或 `--out` 指定的文件里。用法、环境变量和路径默认值见 [Rust.md](Rust.md) 第 10 节。密钥不会被打印。
 
 WAV 必须是 16 kHz、单声道、signed 16-bit。其他文件先转换：
@@ -278,7 +278,11 @@ kiku-cli --use-app-settings realtime 会议.wav --engine api --language ja --out
 ```text
 kiku-cli test-api --use-app-settings
 kiku-cli tts "这是语音合成测试。" --out 测试.wav --use-app-settings
+kiku-cli translate "本日の会議を始めます。" --from ja --to zh --use-app-settings
+kiku-cli extract 议程.docx 资料.pptx --use-app-settings
 ```
+
+`translate` 可以带术语表（`--glossary "Kirin,Milvus"`）和已知误识别（`--hint "ミルバス=Milvus"`），用来试验术语表对译文的影响；不带时与没有词典的桌面版完全一样。`extract` 在本机读取 `.txt` / `.md` / `.docx` / `.pptx`，再把文字交给会议要点（纪要）功能的服务商提取术语（`--text-only` 只打印本地读到的文字，不调用 API）；提取出的文字不保存。
 
 ## 16. 按键同传
 

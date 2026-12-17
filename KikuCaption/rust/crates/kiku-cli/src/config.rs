@@ -148,6 +148,11 @@ pub(crate) const TRANSLATION_DEFAULTS: ApiDefaults = ApiDefaults {
     max_retries: 3,
     max_concurrency: 2,
 };
+pub(crate) const SUMMARY_DEFAULTS: ApiDefaults = ApiDefaults {
+    timeout_seconds: 90,
+    max_retries: 3,
+    max_concurrency: 1,
+};
 pub(crate) const TTS_DEFAULTS: ApiDefaults = ApiDefaults {
     timeout_seconds: 60,
     max_retries: 2,
@@ -176,6 +181,7 @@ pub(crate) struct ResolvedApi {
 pub(crate) struct ProcessEnv {
     pub asr: ApiOverride,
     pub translation: ApiOverride,
+    pub summary: ApiOverride,
     pub tts: ApiOverride,
 }
 
@@ -195,6 +201,14 @@ impl ProcessEnv {
                 model: env_var("KIKU_TRANSLATION_MODEL"),
                 api_key: env_var("KIKU_TRANSLATION_API_KEY"),
                 auth_mode: env_var("KIKU_TRANSLATION_AUTH_MODE"),
+                protocol: None,
+                voice: None,
+            },
+            summary: ApiOverride {
+                endpoint: env_var("KIKU_SUMMARY_ENDPOINT"),
+                model: env_var("KIKU_SUMMARY_MODEL"),
+                api_key: env_var("KIKU_SUMMARY_API_KEY"),
+                auth_mode: None,
                 protocol: None,
                 voice: None,
             },

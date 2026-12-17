@@ -141,7 +141,7 @@ final 字幕 ─► SQLite + 导出（防抖）─► 事件 caption ─► 前�
 
 日语热词（`kiku-ctc`）：开始会议（或文件转写）时，如果当前日语词典里有热词，本地识别改用 `kiku-ctc`，不再创建 sherpa 的 `CtcRecognizer`；词典为空时仍是 sherpa 贪心解码。词典在会话开始时取一次快照。`kiku-ctc` 用 `ort`（`load-dynamic`）打开**与 sherpa 同一个** `onnxruntime.dll`（`SherpaRuntime::onnxruntime_path()` 给出完整路径，必须在 sherpa 之后加载；一个进程只能初始化一次）。前端与 sherpa 一致（80 维 fbank、per-feature 归一化，与 knf 最大差 6e-5），解码只取前 `T/8` 帧。束搜索默认 beam 32、每帧候选 60、热词分 3.0（每个词可写 `词 :2.5` 单独设分）。未完成的热词前缀超过 3 个输出帧没有进展会退回奖励，另保留 8 条「退回后」排序的备用路径（同 sherpa-onnx PR #4193），避免半个热词吞掉后面的句子。LLM API 模式不做热词解码，词典只进提示词。
 
-词典条目只有术语一列（`dictionaries.json` 里 `hotwords` 仍是字符串数组，可带 ` :分数`）。**没有任何替换规则**：字幕永远按识别结果原样送出、入库、翻译和导出；术语只加权识别，并作为权威写法进入纪要和翻译的提示词。旧文件里的 `replacements: [{hotword, replacement}]` 在读取时迁移：替换一栏的写法成为术语，规则里的热词（如片假名写法）不再作为术语，改存为 `misheard: [{heard, name}]`（已知误听，只用于纪要和翻译的提示）；按折叠键去重，超过 64 条 / 40 字 / 1000 字上限的条目跳过而不是让文件读不进来；`replacements` 键不再写回，文件在下次保存词典时按新格式重写。Parakeet-ja 的词表没有大写字母，也没有多字母的拉丁 token，所以 Gemini、ChatGPT 这类词在日语本地模型的字幕里只会被写成片假名或小写字母；翻译和纪要会按术语表写成正确的写法。界面的「批量粘贴」和 `kiku-cli --hotwords` 文件每行一个术语；旧的两栏格式（`热词 = 替换`，也可以用 Tab 分隔）仍然能导入，导入的是替换一栏的写法：
+词典条目只有术语一列（`dictionaries.json` 里 `hotwords` 仍是字符串数组，可带 ` :分数`）。**没有任何替换规则**：字幕永远按识别结果原样送出、入库、翻译和导出；术语只加权识别，并作为权威写法进入纪要和翻译的提示词。旧文件里的 `replacements: [{hotword, replacement}]` 在读取时迁移：替换一栏的写法成为术语，规则里的热词（如片假名写法）不再作为术语，改存为 `misheard: [{heard, name}]`（已知误听，只用于纪要和翻译的提示）；热词与替换折叠后相同（`chatgpt` → `ChatGPT`、`EKS` → `EKS`）的规则只是写法修正：文件里已有的那个术语原地换成替换一栏的写法（分数后缀保留），不留提示；文件里没有这个术语时按普通规则补上；按折叠键去重，超过 64 条 / 40 字 / 1000 字上限的条目跳过而不是让文件读不进来；`replacements` 键不再写回，文件在下次保存词典时按新格式重写。Parakeet-ja 的词表没有大写字母，也没有多字母的拉丁 token，所以 Gemini、ChatGPT 这类词在日语本地模型的字幕里只会被写成片假名或小写字母；翻译和纪要会按术语表写成正确的写法。界面的「批量粘贴」和 `kiku-cli --hotwords` 文件每行一个术语；旧的两栏格式（`热词 = 替换`，也可以用 Tab 分隔）仍然能导入，导入的是替换一栏的写法：
 
 ```text
 Gemini
@@ -267,6 +267,14 @@ KIKU_ASR_ENDPOINT=https://api.openai.com/v1/audio/transcriptions KIKU_ASR_PROTOC
 KIKU_ASR_MODEL=gpt-transcribe KIKU_ASR_API_KEY=... kiku-cli test-api --language auto
 
 kiku-cli translate "本日の会議を始めます。" --from ja --to zh
+# 带术语表和已知误识别（调 Prompt 用；省略时没有术语表，Prompt 与没有词典的桌面版一致）
+kiku-cli --use-app-settings translate "来週からキリンプロジェクトでミルバスを導入します。" --from ja --to zh \
+  --glossary "Kirin,Milvus" --hint "ミルバス=Milvus"
+
+# 会前资料：本地读取 .txt / .md / .docx / .pptx，再让会议要点（纪要）API 按与桌面版相同的 Prompt 提取术语
+kiku-cli --use-app-settings extract 议程.docx 资料.pptx            # 每行一个术语
+kiku-cli --use-app-settings extract 议程.docx 资料.pptx --json     # 原始 JSON
+kiku-cli extract 议程.docx --text-only                              # 只看本地提取出的文字，不调用 API
 
 # 语音合成到文件（测试 TTS 设置）
 kiku-cli tts "这是语音合成测试。" --out speech.wav --use-app-settings
@@ -279,7 +287,7 @@ KIKU_TTS_ENDPOINT=https://japaneast.tts.speech.microsoft.com/cognitiveservices/v
 
 路径默认：运行库 `<exe 目录>/tools/sherpa-onnx`（没有则 `./tools/sherpa-onnx`），模型 `<exe 目录>/models/sherpa`。
 可用 `--runtime-dir`、`--model-dir`，以及 `--model` / `--tokens` / `--vad` / `--speaker-model` 单独覆盖。
-翻译的环境变量是 `KIKU_TRANSLATION_ENDPOINT`、`KIKU_TRANSLATION_MODEL`、`KIKU_TRANSLATION_API_KEY`（可选 `KIKU_TRANSLATION_AUTH_MODE`）；
+翻译的环境变量是 `KIKU_TRANSLATION_ENDPOINT`、`KIKU_TRANSLATION_MODEL`、`KIKU_TRANSLATION_API_KEY`（可选 `KIKU_TRANSLATION_AUTH_MODE`）；`extract` 用会议要点（纪要）的服务商、模型和密钥，对应 `KIKU_SUMMARY_ENDPOINT`、`KIKU_SUMMARY_MODEL`、`KIKU_SUMMARY_API_KEY`（参数 `--summary-endpoint`、`--summary-model`、`--summary-api-key`）；
 ASR 另有 `KIKU_ASR_PROTOCOL`（`chat-audio` | `qwen-asr` | `openai-transcriptions` | `azure-fast-transcription` | `azure-short-audio`，参数 `--asr-protocol`）；
 语音合成是 `KIKU_TTS_ENDPOINT`、`KIKU_TTS_MODEL`、`KIKU_TTS_API_KEY`、`KIKU_TTS_PROTOCOL`（`openai-speech` | `dashscope-tts` | `azure-tts`）、
 `KIKU_TTS_VOICE`（参数 `--tts-endpoint`、`--tts-model`、`--tts-api-key`、`--tts-protocol`、`--voice`）。

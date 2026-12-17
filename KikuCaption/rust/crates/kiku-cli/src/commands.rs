@@ -7,7 +7,7 @@ use crate::error::CliError;
 use crate::output::render;
 use crate::wav::load_wav;
 use kiku_ai::{
-    ApiSegmentTranscriber, ApiSettings, AuthMode, ChatClient, FnKeySource, KeySource,
+    ApiSegmentTranscriber, ApiSettings, AuthMode, ChatClient, FnKeySource, Glossary, KeySource,
     SharedSettings, TranslationRequest, Translator, TtsClient,
 };
 use kiku_ai::{prompt_version_for, test_asr_api};
@@ -211,12 +211,33 @@ pub(crate) async fn run_tts(api: &ResolvedApi, text: &str, out: &Path) -> Result
     Ok(())
 }
 
+/// `--hint "heard=name"` pairs. A hint without `=` is an error, so a typo cannot vanish silently.
+pub(crate) fn parse_hints(hints: &[String]) -> Result<Vec<(String, String)>, CliError> {
+    hints
+        .iter()
+        .map(|hint| {
+            let (heard, name) = hint
+                .split_once('=')
+                .ok_or_else(|| CliError::new(format!("--hint 需要「听到的形式=正确拼写」：{hint}")))?;
+            let (heard, name) = (heard.trim(), name.trim());
+            if heard.is_empty() || name.is_empty() {
+                return Err(CliError::new(format!("--hint 的两边都不能为空：{hint}")));
+            }
+            Ok((heard.to_string(), name.to_string()))
+        })
+        .collect()
+}
+
 pub(crate) async fn run_translate(
     api: &ResolvedApi,
     text: &str,
     from: &str,
     to: &str,
+    glossary: Glossary,
 ) -> Result<(), CliError> {
+    if !glossary.is_empty() {
+        eprintln!("kiku-cli: 术语表 {} 项，已知误识别 {} 条", glossary.terms.len(), glossary.corrections.len());
+    }
     let client = ChatClient::new(api.to_shared(from, to), api.key_source());
     let translated = client
         .translate(&TranslationRequest {
@@ -225,11 +246,54 @@ pub(crate) async fn run_translate(
             target_language: to.to_string(),
             model: api.model.clone(),
             prompt_version: prompt_version_for(from, to),
-            // One sentence from the command line: no meeting dictionary.
-            glossary: Default::default(),
+            // One sentence from the command line: only the glossary the flags asked for.
+            glossary,
         })
         .await?;
     println!("{translated}");
+    Ok(())
+}
+
+/// Reads the materials locally (nothing leaves the machine for this step) and asks the summary
+/// provider for the terms, exactly as the start dialog's 「提取术语」 does.
+pub(crate) async fn run_extract(
+    api: &ResolvedApi,
+    files: &[PathBuf],
+    text_only: bool,
+    json: bool,
+) -> Result<(), CliError> {
+    let mut parts: Vec<String> = Vec::new();
+    for file in files {
+        let (text, truncated) = kiku_ai::materials::extract_file(file)
+            .map_err(|e| CliError::new(format!("{}：{e}", file.display())))?;
+        if truncated {
+            eprintln!("kiku-cli: {} 超过 {} 字符，已截断", file.display(), kiku_ai::materials::MAX_MATERIAL_CHARS);
+        }
+        parts.push(text);
+    }
+    let text = parts.join("\n\n");
+    if text_only {
+        println!("{text}");
+        return Ok(());
+    }
+    let client = ChatClient::new(api.to_shared("auto", "auto"), api.key_source());
+    let terms = kiku_ai::materials::extract_terms(&client, &api.model, &text).await?;
+    eprintln!("kiku-cli: 提取到 {} 个术语（模型 {}）", terms.len(), api.model);
+    if json {
+        let out = serde_json::to_string_pretty(&terms).map_err(|e| CliError::new(e.to_string()))?;
+        println!("{out}");
+        return Ok(());
+    }
+    for term in &terms {
+        let mut line = term.name.clone();
+        if let Some(note) = &term.note {
+            line.push_str(&format!(" — {note}"));
+        }
+        if !term.heard.is_empty() {
+            line.push_str(&format!("  [heard: {}]", term.heard.join(", ")));
+        }
+        println!("{line}");
+    }
     Ok(())
 }
 
@@ -284,5 +348,20 @@ mod tests {
         assert_eq!(resolve_transcribe_language(TranscribeMode::Local, "ko".into()), "ja");
         assert_eq!(resolve_transcribe_language(TranscribeMode::Api, "auto".into()), "auto");
         assert_eq!(resolve_transcribe_language(TranscribeMode::Api, "zh".into()), "zh");
+    }
+
+    #[test]
+    fn hints_need_both_sides_of_the_equals_sign() {
+        let hints = ["ミルバス=Milvus".to_string(), " クロード = Claude ".to_string()];
+        assert_eq!(
+            parse_hints(&hints).unwrap(),
+            vec![("ミルバス".to_string(), "Milvus".to_string()), ("クロード".to_string(), "Claude".to_string())]
+        );
+        assert!(parse_hints(&[]).unwrap().is_empty());
+        // A name containing `=` keeps everything after the first one.
+        assert_eq!(parse_hints(&["a=b=c".to_string()]).unwrap(), vec![("a".to_string(), "b=c".to_string())]);
+        for bad in ["ミルバス", "=Milvus", "ミルバス=", " = "] {
+            assert!(parse_hints(&[bad.to_string()]).is_err(), "{bad}");
+        }
     }
 }
