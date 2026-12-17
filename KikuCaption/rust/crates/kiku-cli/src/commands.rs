@@ -225,6 +225,8 @@ pub(crate) async fn run_translate(
             target_language: to.to_string(),
             model: api.model.clone(),
             prompt_version: prompt_version_for(from, to),
+            // One sentence from the command line: no meeting dictionary.
+            glossary: Default::default(),
         })
         .await?;
     println!("{translated}");

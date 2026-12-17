@@ -1,7 +1,7 @@
 //! Composition root: the long-lived services shared by the Tauri commands.
 
 use kiku_ai::translation::QueueTiming;
-use kiku_ai::{ApiSegmentTranscriber, ApiSettings, ChatClient, KeySource, RealtimeAsr, SharedSettings, TranslationQueue};
+use kiku_ai::{ApiSegmentTranscriber, ApiSettings, ChatClient, GlossaryProvider, KeySource, RealtimeAsr, SharedSettings, TranslationQueue};
 use kiku_config::api::{resolve_feature, Feature, LegacyDefaults, ResolvedFeature};
 use kiku_components::{
     model_directory, probe_sherpa_runtime, sherpa_runtime_dir, LocalModelType, ModelCatalog, ModelDownloadCoordinator,
@@ -16,9 +16,9 @@ use kiku_sherpa::{
     SpeakerEmbedder as SherpaSpeaker, SpeakerEmbedderConfig, VadConfig,
 };
 use kiku_speech::{
-    ApiPipelineOptions, CaptionEngine, FileBackend, LocalVadOptions, LocalVadPipeline, ReplacingTranscriber, SegmentTranscriber,
-    SegmentedApiPipeline, SpeakerConfig, SpeakerEmbedder, SpeechError, SpeechOptions, SpeechOptionsProvider,
-    SpeechRecognizerPrewarmer, StreamingApiPipeline, TranscriberLoader, VadFactory, VoiceActivityDetector,
+    ApiPipelineOptions, CaptionEngine, FileBackend, LocalVadOptions, LocalVadPipeline, SegmentTranscriber, SegmentedApiPipeline,
+    SpeakerConfig, SpeakerEmbedder, SpeechError, SpeechOptions, SpeechOptionsProvider, SpeechRecognizerPrewarmer,
+    StreamingApiPipeline, TranscriberLoader, VadFactory, VoiceActivityDetector,
 };
 use kiku_storage::{Exporter, SessionRecorder, StorageOptions, TranscriptStore};
 use std::path::{Path, PathBuf};
@@ -222,6 +222,12 @@ impl AppState {
         let keys: Arc<dyn KeySource> = Arc::new(FeatureKeys { feature: Feature::Translation, settings: settings.clone(), secrets: secrets.clone() });
         let app: AppSlot = Arc::new(OnceLock::new());
         let sink_app = app.clone();
+        // Each translation job gets the spellings of its own meeting (active dictionary + the
+        // meeting's temporary terms), resolved when the job runs.
+        let glossary: GlossaryProvider = {
+            let (store, dictionaries, settings) = (store.clone(), dictionaries.clone(), settings.clone());
+            Arc::new(move |session_id| crate::minutes::session_glossary(&store, &dictionaries, &settings, session_id))
+        };
         let translation = Some(Arc::new(TranslationQueue::start(
             store.clone(),
             Arc::new(ChatClient::new(api.clone(), keys)),
@@ -233,6 +239,7 @@ impl AppState {
                     let _ = app.emit("translation", &crate::views::TranslationView::from(&outcome));
                 }
             }),
+            glossary,
         )));
 
         let downloader = SecureDownloader::new(Arc::new(ReqwestTransport::new().map_err(|e| e.to_string())?), config.model_download.max_redirects);
@@ -437,13 +444,12 @@ impl AppState {
         let backend = match settings.caption_mode {
             CaptionMode::LocalCtc => {
                 let options = provider.for_language(&language);
-                let replacer = options.replacer();
                 let loader = self.loader.clone();
                 let transcriber = tokio::task::spawn_blocking(move || loader(&options))
                     .await
                     .map_err(|e| e.to_string())?
                     .map_err(|e| e.message)?;
-                FileBackend::Local(ReplacingTranscriber::wrap(transcriber, replacer))
+                FileBackend::Local(transcriber)
             }
             CaptionMode::LlmApi => {
                 let transcriber: Arc<dyn SegmentTranscriber> =
@@ -501,7 +507,6 @@ impl AppState {
             num_threads: self.num_threads.max(1) as usize,
             initial_prompt: None,
             hotwords: Vec::new(),
-            replacements: Vec::new(),
         })
         .with_dictionaries(self.dictionaries.clone())
     }

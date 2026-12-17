@@ -78,6 +78,8 @@ impl Pipeline {
                 target_language: target_language.to_string(),
                 model,
                 prompt_version: kiku_ai::prompt_version_for(&src, target_language),
+                // Push-to-talk has no meeting dictionary: the versioned prompt alone.
+                glossary: Default::default(),
             };
             self.translator.translate(&req).await.map_err(VoiceError::from)?
         };

@@ -5,7 +5,6 @@ pub mod hotwords;
 pub mod lang;
 pub mod materials;
 pub mod model;
-pub mod replace;
 pub mod session;
 pub mod time;
 

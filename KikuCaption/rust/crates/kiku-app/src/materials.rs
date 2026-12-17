@@ -20,6 +20,8 @@ type Res<T> = Result<T, String>;
 #[serde(rename_all = "camelCase")]
 pub struct MaterialInput {
     pub name: String,
+    /// Forms a recognizer is likely to produce instead of `name`. Kept as hints for the minutes
+    /// and the translation; they never change a caption.
     #[serde(default)]
     pub heard: Vec<String>,
     /// 「同时存入词典」: also add it to the active user dictionary (it then persists).
@@ -28,6 +30,7 @@ pub struct MaterialInput {
 }
 
 impl MaterialInput {
+    /// The term as the meeting keeps it: the name with its heard hints.
     fn term(&self) -> MeetingTerm {
         MeetingTerm { name: self.name.clone(), heard: self.heard.clone() }
     }
@@ -81,12 +84,13 @@ pub(crate) fn materials_preview(state: State<AppState>, items: Vec<MaterialInput
     );
     let options = state.provider_for(&settings).for_language(&language);
     let terms: Vec<MeetingTerm> = items.iter().map(MaterialInput::term).collect();
-    Ok(merge(&options.hotwords, &options.replacements, &terms))
+    Ok(merge(&options.hotwords, &terms))
 }
 
 /// Manual entry: one term per line, the same formats as the dictionary paste (`hotword`,
-/// `hotword<TAB>replacement`, `hotword = replacement`). A line with a replacement is the heard
-/// form and its replacement is the name; blank and `#` lines are skipped.
+/// `hotword<TAB>replacement`, `hotword = replacement`). A two-part line is the heard form and its
+/// correct spelling: the spelling is the term, the other form is kept as a hint. Blank and `#`
+/// lines are skipped.
 #[tauri::command]
 pub(crate) fn materials_parse_lines(text: String) -> Res<Vec<MaterialInput>> {
     Ok(text
@@ -98,16 +102,13 @@ pub(crate) fn materials_parse_lines(text: String) -> Res<Vec<MaterialInput>> {
 
 /// The meeting's temporary terms from the dialog's ticked terms. Items marked 「同时存入词典」 are
 /// added to the active user dictionary first (built-in → copied to 「我的词典」), so they persist;
-/// everything else is layered after that dictionary for this meeting only.
+/// everything else is layered after that dictionary for this meeting only. The heard forms stay
+/// with their terms as hints for the minutes and the translation.
 pub(crate) fn prepare(state: &AppState, items: &[MaterialInput], language: &str) -> Vec<MeetingTerm> {
     if items.is_empty() {
         return Vec::new();
     }
-    let to_save: Vec<(String, Vec<String>)> = items
-        .iter()
-        .filter(|item| item.save_to_dictionary)
-        .map(|item| (item.name.clone(), item.heard.clone()))
-        .collect();
+    let to_save: Vec<String> = items.iter().filter(|item| item.save_to_dictionary).map(|item| item.name.clone()).collect();
     if !to_save.is_empty() {
         let dictionary_language = crate::minutes::dictionary_language(language, &state.settings());
         match crate::minutes::add_to_active_dictionary(state, &dictionary_language, &to_save) {
@@ -119,7 +120,7 @@ pub(crate) fn prepare(state: &AppState, items: &[MaterialInput], language: &str)
     let settings = state.settings();
     let options = state.provider_for(&settings).for_language(language);
     let terms: Vec<MeetingTerm> = items.iter().map(MaterialInput::term).collect();
-    merge(&options.hotwords, &options.replacements, &terms).temp
+    merge(&options.hotwords, &terms).temp
 }
 
 /// Opens the native file picker (multiple files) and returns the chosen paths.
@@ -178,14 +179,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_dialog_sends_a_name_heard_forms_and_the_dictionary_flag() {
-        let items: Vec<MaterialInput> = serde_json::from_str(
-            r#"[{"name":"Claude","heard":["クロード"],"saveToDictionary":true},{"name":"KIKU"}]"#,
-        )
-        .unwrap();
+    fn the_dialog_sends_a_name_its_heard_forms_and_the_dictionary_flag() {
+        let items: Vec<MaterialInput> =
+            serde_json::from_str(r#"[{"name":"Claude","heard":["クロード"],"saveToDictionary":true},{"name":"KIKU"}]"#).unwrap();
         assert_eq!(items[0].term(), MeetingTerm { name: "Claude".into(), heard: vec!["クロード".into()] });
         assert!(items[0].save_to_dictionary);
         assert!(items[1].heard.is_empty() && !items[1].save_to_dictionary);
+    }
+
+    #[test]
+    fn heard_forms_stay_as_hints_and_never_become_entries() {
+        let item = MaterialInput { name: "Claude".into(), heard: vec!["クロード".into()], save_to_dictionary: false };
+        // What the preview and the meeting merge see: the term is a hotword, the heard form is a
+        // hint that takes no slot and rewrites nothing.
+        let plan = merge(&[], &[item.term()]);
+        assert_eq!(plan.hotwords, vec!["Claude"]);
+        assert_eq!(plan.temp, vec![MeetingTerm { name: "Claude".into(), heard: vec!["クロード".into()] }]);
+        // A term the active dictionary already has adds nothing.
+        let plan = merge(&["claude".to_string()], &[item.term()]);
+        assert_eq!((plan.hotwords.len(), plan.states), (1, vec![kiku_core::materials::TermState::Present]));
     }
 
     #[test]

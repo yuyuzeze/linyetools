@@ -2,6 +2,7 @@
 //! and the durable background queue.
 
 use crate::chat::{backoff_delay, ApiError, ChatClient, ChatRequest};
+use crate::glossary::Glossary;
 use async_trait::async_trait;
 use kiku_core::hotwords::utf16_len;
 use kiku_core::time::{now_utc, Instant};
@@ -36,18 +37,17 @@ pub fn prompt_version_for(source: &str, target: &str) -> i32 {
     }
 }
 
-/// The system message for a job's recorded prompt version; `None` for an unknown version (never a
-/// silent upgrade). The caption is always a separate user message.
-pub fn build_system_prompt(version: i32, source: &str, target: &str) -> Option<String> {
-    match version {
-        1 => Some(
-            "你是日中会议实时翻译助手。\n\n将用户提供的日语会议字幕翻译成自然、简洁、准确的中文。\n\n规则：\n\
+/// The system message for a job's recorded prompt version, followed by the meeting's glossary
+/// block (spellings and known misrecognitions; empty without a glossary). `None` for an unknown
+/// version (never a silent upgrade). The caption is always a separate user message.
+pub fn build_system_prompt(version: i32, source: &str, target: &str, glossary: &Glossary) -> Option<String> {
+    let mut system = match version {
+        1 => "你是日中会议实时翻译助手。\n\n将用户提供的日语会议字幕翻译成自然、简洁、准确的中文。\n\n规则：\n\
              1. 不总结。\n2. 不解释。\n3. 不扩写。\n4. 不回答原文中的问题。\n5. 保留人名、产品名和技术术语。\n\
              6. Azure、API、Sprint、Release、Teams等英文技术词可以保留。\n7. 只输出中文翻译结果。\n\
              8. 不添加“翻译：”、引号、Markdown或其他前缀。"
-                .to_string(),
-        ),
-        2 => Some(format!(
+            .to_string(),
+        2 => format!(
             "You are a professional real-time meeting translator.\n\n\
              Translate the provided meeting transcript from {} ({source}) into {} ({target}).\n\n\
              Rules:\n1. Preserve the original meaning.\n2. Do not summarize.\n3. Do not explain.\n\
@@ -56,9 +56,15 @@ pub fn build_system_prompt(version: i32, source: &str, target: &str) -> Option<S
              6. Return only the translated text.",
             language_name(source),
             language_name(target)
-        )),
-        _ => None,
+        ),
+        _ => return None,
+    };
+    let block = glossary.translation_prompt();
+    if !block.is_empty() {
+        system.push('\n');
+        system.push_str(&block);
     }
+    Some(system)
 }
 
 /// English name used inside the prompt; `zh` is explicitly Simplified Chinese.
@@ -87,13 +93,16 @@ pub fn should_enqueue(segment: &TranscriptSegment, session: &SessionTranslationO
 
 // ----- translator -----
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct TranslationRequest {
     pub text: String,
     pub source_language: String,
     pub target_language: String,
     pub model: String,
     pub prompt_version: i32,
+    /// The spellings of this meeting (dictionary + its own terms) and its known misrecognitions.
+    /// Hints for the model only; the caption text is never changed.
+    pub glossary: Glossary,
 }
 
 #[async_trait]
@@ -107,7 +116,7 @@ pub const MAX_TRANSLATION_RESPONSE_BYTES: usize = 512 * 1024;
 impl Translator for ChatClient {
     async fn translate(&self, req: &TranslationRequest) -> Result<String, ApiError> {
         let cfg = |m: &str| ApiError::new(TranslationErrorCode::InvalidConfig, m);
-        let system = build_system_prompt(req.prompt_version, &req.source_language, &req.target_language)
+        let system = build_system_prompt(req.prompt_version, &req.source_language, &req.target_language, &req.glossary)
             .ok_or_else(|| cfg(&format!("不支持的翻译 Prompt 版本 {}。", req.prompt_version)))?;
         if req.model.trim().is_empty() {
             return Err(cfg("翻译 Model 未配置。"));
@@ -201,6 +210,10 @@ pub struct TranslationOutcome {
 
 pub type OutcomeSink = Arc<dyn Fn(TranslationOutcome) + Send + Sync>;
 
+/// The glossary of a meeting, resolved when its job runs (the dictionary may have changed since
+/// the job was queued). Called on a worker task; must not block for long.
+pub type GlossaryProvider = Arc<dyn Fn(Uuid) -> Glossary + Send + Sync>;
+
 #[derive(Debug, Clone)]
 pub struct QueueTiming {
     pub poll_interval: Duration,
@@ -219,6 +232,7 @@ struct Inner {
     translator: Arc<dyn Translator>,
     settings: crate::chat::SharedSettings,
     sink: OutcomeSink,
+    glossary: GlossaryProvider,
     timing: QueueTiming,
     signals: mpsc::Sender<Uuid>,
     in_flight: Mutex<HashSet<Uuid>>,
@@ -242,6 +256,7 @@ impl TranslationQueue {
         settings: crate::chat::SharedSettings,
         timing: QueueTiming,
         sink: OutcomeSink,
+        glossary: GlossaryProvider,
     ) -> Self {
         let (concurrency, capacity) = {
             let s = settings.read().unwrap();
@@ -258,6 +273,7 @@ impl TranslationQueue {
             translator,
             settings,
             sink,
+            glossary,
             timing,
             signals: tx,
             in_flight: Mutex::new(HashSet::new()),
@@ -446,6 +462,7 @@ async fn process(inner: &Inner, segment_id: Uuid) {
         target_language: job.target_language.clone(),
         model,
         prompt_version: job.prompt_version,
+        glossary: (inner.glossary)(job.session_id),
     };
     let session_cancel = session_token(inner, job.session_id);
     let result = tokio::select! {
@@ -519,10 +536,25 @@ mod tests {
         for (s, t) in [("zh", "ja"), ("ja", "en"), ("en", "zh"), ("zh", "en"), ("ko", "zh")] {
             let v = prompt_version_for(s, t);
             assert_eq!(v, PROMPT_VERSION, "{s}->{t}");
-            assert!(build_system_prompt(v, s, t).unwrap().contains(&language_name(t)));
+            assert!(build_system_prompt(v, s, t, &Glossary::default()).unwrap().contains(&language_name(t)));
         }
-        let ko = build_system_prompt(PROMPT_VERSION, "ko", "en").unwrap();
+        let ko = build_system_prompt(PROMPT_VERSION, "ko", "en", &Glossary::default()).unwrap();
         assert!(ko.contains("Korean") && ko.contains("English"), "{ko}");
+        assert!(build_system_prompt(99, "ja", "zh", &Glossary::default()).is_none());
+    }
+
+    #[test]
+    fn the_glossary_block_follows_the_versioned_prompt() {
+        let g = Glossary::new(vec!["Gemini".into()], vec![("ジェミニ".into(), "Gemini".into())]);
+        for version in [1, 2] {
+            let system = build_system_prompt(version, "ja", "zh", &g).unwrap();
+            assert!(system.ends_with(&g.translation_prompt()), "v{version}: {system}");
+            assert!(system.contains("GLOSSARY (spellings for this meeting): Gemini"));
+            assert!(system.contains("Known misrecognitions: ジェミニ → Gemini"));
+        }
+        // No glossary: the versioned prompt alone, byte for byte.
+        let plain = build_system_prompt(2, "ja", "zh", &Glossary::default()).unwrap();
+        assert!(!plain.contains("GLOSSARY") && plain.ends_with("Return only the translated text."));
     }
 
     fn segment(language: &str) -> TranscriptSegment {

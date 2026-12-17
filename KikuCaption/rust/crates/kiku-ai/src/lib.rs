@@ -5,6 +5,7 @@
 pub mod azure;
 pub mod chat;
 pub mod coordinator;
+pub mod glossary;
 pub mod materials;
 pub mod multipart;
 pub mod minutes;
@@ -23,4 +24,5 @@ pub use providers::{endpoint_url, probe_settings, provider_auth, provider_endpoi
 pub use realtime_asr::{test_realtime_asr, RealtimeAsr, RealtimeAsrTestReport};
 pub use tts::{test_tts, SynthesizedAudio, TtsClient};
 pub use transcription::{error_code, test_asr_api, ApiSegmentTranscriber, AsrTestReport};
-pub use translation::{prompt_version_for, TranslationOutcome, TranslationQueue, TranslationRequest, Translator};
+pub use glossary::Glossary;
+pub use translation::{prompt_version_for, GlossaryProvider, TranslationOutcome, TranslationQueue, TranslationRequest, Translator};

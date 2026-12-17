@@ -125,13 +125,34 @@ pub(crate) fn dictionary_language(recognition: &str, settings: &kiku_config::Use
 fn glossary(state: &AppState, language: &str, directory: &Path) -> Glossary {
     let profile = state.dictionaries.active_profile(&dictionary_language(language, &state.settings()));
     let terms = kiku_storage::materials::load_terms(directory);
-    glossary_of(&profile.hotwords, &profile.replacements, &terms)
+    glossary_of(&profile.hotwords, &profile.misheard, &terms)
 }
 
-/// The glossary of a dictionary plus a meeting's temporary terms (see `kiku_core::materials`).
-pub(crate) fn glossary_of(hotwords: &[String], replacements: &[kiku_core::hotwords::Replacement], terms: &[MeetingTerm]) -> Glossary {
-    let plan = kiku_core::materials::merge(hotwords, replacements, terms);
-    Glossary::from_dictionary(&plan.hotwords, &plan.replacements)
+/// The same glossary for a stored meeting, for the translation queue (which has no `AppState`).
+/// A meeting that cannot be read gets an empty glossary: the versioned prompt alone.
+pub(crate) fn session_glossary(
+    store: &kiku_storage::TranscriptStore,
+    dictionaries: &kiku_config::DictionaryStore,
+    settings: &Mutex<kiku_config::UserSettings>,
+    id: Uuid,
+) -> Glossary {
+    let Ok(Some(stored)) = store.get_session(id) else { return Glossary::default() };
+    let language = dictionary_language(&stored.session.recognition_language, &settings.lock().unwrap_or_else(|p| p.into_inner()));
+    let profile = dictionaries.active_profile(&language);
+    let terms = kiku_storage::materials::load_terms(Path::new(&stored.session.output_directory));
+    glossary_of(&profile.hotwords, &profile.misheard, &terms)
+}
+
+/// The glossary of a dictionary plus a meeting's temporary terms (see `kiku_core::materials`):
+/// the spellings after the merge, and the misrecognitions — the dictionary's own hints plus the
+/// heard forms of the meeting's terms. All of it is prompt material; no caption is ever rewritten.
+pub(crate) fn glossary_of(hotwords: &[String], misheard: &[kiku_config::Misheard], terms: &[MeetingTerm]) -> Glossary {
+    let plan = kiku_core::materials::merge(hotwords, terms);
+    let mut corrections: Vec<(String, String)> = misheard.iter().map(|m| (m.heard.clone(), m.name.clone())).collect();
+    for term in &plan.temp {
+        corrections.extend(term.heard.iter().map(|heard| (heard.clone(), term.name.clone())));
+    }
+    Glossary::new(plan.hotwords, corrections)
 }
 
 /// `template.md` next to the exe wins over the one in `%LOCALAPPDATA%\KikuCaption`.
@@ -359,17 +380,16 @@ pub(crate) async fn minutes_generate(app: AppHandle, state: State<'_, AppState>,
     run(&app, sid, !live, reset).await
 }
 
-/// 加入词典: adds `name` (correct form) to the active dictionary of the meeting's language, with
-/// each misheard form as a replacement row. Only ever called from an explicit click. A built-in
-/// active dictionary is first copied into a user dictionary, which becomes active.
-/// Returns the dictionary name.
+/// 加入词典: adds `name` (the correct spelling) to the active dictionary of the meeting's
+/// language. Only ever called from an explicit click. A built-in active dictionary is first
+/// copied into a user dictionary, which becomes active. Returns the dictionary name.
 #[tauri::command]
-pub(crate) fn minutes_add_term(state: State<AppState>, session_id: String, name: String, heard: Vec<String>) -> Res<String> {
+pub(crate) fn minutes_add_term(state: State<AppState>, session_id: String, name: String) -> Res<String> {
     let sid = id(&session_id)?;
     let m = meeting(&state, sid)?;
     let language = dictionary_language(&m.language, &state.settings());
     let active = state.dictionaries.active_profile(&language);
-    let saved = add_to_active_dictionary(&state, &language, &[(name, heard)])?.unwrap_or(active.name);
+    let saved = add_to_active_dictionary(&state, &language, &[name])?.unwrap_or(active.name);
     // The term is in the dictionary now: drop it from the minutes' glossary.
     if let Some(mut current) = minutes::load(&m.directory) {
         let g = glossary(&state, &m.language, &m.directory);
@@ -380,21 +400,21 @@ pub(crate) fn minutes_add_term(state: State<AppState>, session_id: String, name:
     Ok(saved)
 }
 
-/// Adds every `(name, heard)` to the active dictionary of `language` (each misheard form as a
-/// replacement row, heard → name). A built-in active dictionary is first copied into a user
-/// dictionary, which becomes active. Returns the dictionary the terms are in, or `None` when
-/// nothing had to be saved. Limits are checked by the store's validation on save.
-pub(crate) fn add_to_active_dictionary(state: &AppState, language: &str, items: &[(String, Vec<String>)]) -> Res<Option<String>> {
-    if items.is_empty() {
+/// Adds every name in `names` to the active dictionary of `language`. A built-in active
+/// dictionary is first copied into a user dictionary, which becomes active. Returns the
+/// dictionary the terms are in, or `None` when nothing had to be saved. Limits are checked by
+/// the store's validation on save.
+pub(crate) fn add_to_active_dictionary(state: &AppState, language: &str, names: &[String]) -> Res<Option<String>> {
+    if names.is_empty() {
         return Ok(None);
     }
     let active = state.dictionaries.active_profile(language);
     let mut profile = active.clone();
     let mut changed = false;
-    for (name, heard) in items {
-        let before = (profile.hotwords.len(), profile.replacements.len());
-        profile = add_term(&profile, name, heard)?;
-        changed |= (profile.hotwords.len(), profile.replacements.len()) != before;
+    for name in names {
+        let before = profile.hotwords.len();
+        profile = add_term(&profile, name)?;
+        changed |= profile.hotwords.len() != before;
     }
     if !changed {
         return Ok(None);
@@ -416,9 +436,10 @@ pub(crate) fn add_to_active_dictionary(state: &AppState, language: &str, items: 
     Ok(Some(saved.name))
 }
 
-/// The profile with `name` as a hotword and each misheard form as a replacement row
-/// (heard → name). Limits are checked by the store's validation on save.
-fn add_term(profile: &kiku_config::DictionaryProfile, name: &str, heard: &[String]) -> Res<kiku_config::DictionaryProfile> {
+/// The profile with `name` as a hotword (the term alone: nothing here rewrites captions, so a
+/// misheard form is not worth a dictionary entry). Limits are checked by the store's validation
+/// on save.
+fn add_term(profile: &kiku_config::DictionaryProfile, name: &str) -> Res<kiku_config::DictionaryProfile> {
     let name = name.trim();
     if name.is_empty() || name.contains(['\n', '\r']) {
         return Err("术语为空或无效。".into());
@@ -430,13 +451,6 @@ fn add_term(profile: &kiku_config::DictionaryProfile, name: &str, heard: &[Strin
     if !has(&p, name) {
         p.hotwords.push(name.to_string());
     }
-    for h in heard.iter().map(|h| h.trim()).filter(|h| !h.is_empty() && !h.contains(['\n', '\r'])) {
-        if minutes::fold_key(h) == minutes::fold_key(name) || has(&p, h) {
-            continue;
-        }
-        p.hotwords.push(h.to_string());
-        p.replacements.push(kiku_core::hotwords::Replacement { hotword: h.to_string(), replacement: name.to_string() });
-    }
     Ok(p)
 }
 
@@ -445,19 +459,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn add_term_adds_hotword_and_replacement_rows() {
+    fn add_term_adds_only_the_hotword() {
         let profile: kiku_config::DictionaryProfile = serde_json::from_value(serde_json::json!({
             "id": Uuid::nil(), "name": "d", "languageCode": "ja", "hotwords": ["Kubernetes :2.0"]
         }))
         .unwrap();
-        let p = add_term(&profile, " Gemini ", &["ジェミニ".into(), "gemini".into(), " ".into(), "Kubernetes".into()]).unwrap();
-        assert_eq!(p.hotwords, vec!["Kubernetes :2.0", "Gemini", "ジェミニ"]);
-        assert_eq!(p.replacements, vec![kiku_core::hotwords::Replacement { hotword: "ジェミニ".into(), replacement: "Gemini".into() }]);
+        let p = add_term(&profile, " Gemini ").unwrap();
+        assert_eq!(p.hotwords, vec!["Kubernetes :2.0", "Gemini"]);
+        assert!(p.misheard.is_empty(), "a misheard form is a hint, never a dictionary entry");
         assert!(p.normalized().is_ok());
-        // Already there: nothing new.
-        let again = add_term(&p, "ＧＥＭＩＮＩ", &[]).unwrap();
-        assert_eq!(again.hotwords.len(), 3);
-        assert!(add_term(&profile, "  ", &[]).is_err());
+        // Already there (width- and case-insensitive): nothing new.
+        let again = add_term(&p, "ＧＥＭＩＮＩ").unwrap();
+        assert_eq!(again.hotwords.len(), 2);
+        assert!(add_term(&profile, "  ").is_err());
     }
 
     #[test]
@@ -472,29 +486,31 @@ mod tests {
 
     #[test]
     fn a_meetings_own_terms_reach_the_minutes_glossary() {
-        let hot = vec!["Kubernetes".to_string(), "ジェミニ".to_string()];
-        let reps = vec![kiku_core::hotwords::Replacement { hotword: "ジェミニ".into(), replacement: "Gemini".into() }];
+        // What a migrated dictionary looks like: the correct spelling is the hotword, the katakana
+        // form is a known misrecognition.
+        let hot = vec!["Kubernetes".to_string(), "Gemini".to_string()];
+        let hints = vec![kiku_config::Misheard { heard: "ジェミニ".into(), name: "Gemini".into() }];
         let terms = vec![
             MeetingTerm { name: "Gemini".into(), heard: vec!["ジェミニ".into()] },
             MeetingTerm { name: "Claude".into(), heard: vec!["クロード".into()] },
         ];
-        let g = glossary_of(&hot, &reps, &terms);
-        // Authoritative spellings, plus the heard forms as corrections.
+        let g = glossary_of(&hot, &hints, &terms);
+        // Authoritative spellings, plus the heard forms as hints (the duplicate pair is dropped).
         assert_eq!(g.terms, vec!["Kubernetes", "Gemini", "Claude"]);
-        assert!(g.corrections.contains(&("クロード".to_string(), "Claude".to_string())));
-        // The active dictionary wins: its own row is not replaced by the meeting's.
-        assert!(g.corrections.contains(&("ジェミニ".to_string(), "Gemini".to_string())));
-        assert_eq!(g.corrections.len(), 2);
-        // Terms the model proposes for them are dropped from `terms`.
+        assert_eq!(g.corrections, vec![("ジェミニ".to_string(), "Gemini".to_string()), ("クロード".to_string(), "Claude".to_string())]);
+        // The active dictionary wins: its own term is not added twice.
+        assert!(g.knows("Gemini"));
+        // Terms the model proposes for a spelling the glossary has are dropped from `terms`; a
+        // heard form is not a spelling, so it stays.
         let mut proposed = vec![
             kiku_ai::minutes::Term { name: "クロード".into(), note: String::new(), heard: vec![] },
+            kiku_ai::minutes::Term { name: "Gemini".into(), note: String::new(), heard: vec![] },
             kiku_ai::minutes::Term { name: "Other".into(), note: String::new(), heard: vec![] },
         ];
         minutes::drop_known_terms(&mut proposed, &g);
-        assert_eq!(proposed.len(), 1);
-        assert_eq!(proposed[0].name, "Other");
+        assert_eq!(proposed.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), vec!["クロード", "Other"]);
         // Without meeting terms the glossary is the dictionary's alone.
-        assert_eq!(glossary_of(&hot, &reps, &[]).terms, vec!["Kubernetes", "Gemini"]);
+        assert_eq!(glossary_of(&hot, &hints, &[]).terms, vec!["Kubernetes", "Gemini"]);
     }
 
     #[test]
