@@ -1,7 +1,7 @@
 <script lang="ts">
   // 纪要 view of the main card: rolling meeting minutes (minutes.json), live while a meeting runs.
   import { onMount } from "svelte";
-  import { api, clock, errorText, on, type Meeting, type MinutesView } from "../api";
+  import { api, clock, errorText, on, type Meeting, type MinutesTopic, type MinutesView } from "../api";
   import { t } from "../i18n.svelte";
   import { app, timeline } from "../store.svelte";
 
@@ -80,6 +80,17 @@
     }
   }
 
+  /** A topic's start time, or null when it is unknown (old minutes.json without a start line). */
+  function topicTime(topic: MinutesTopic): number | null {
+    return topic.start > 0 || topic.startLine > 0 ? topic.start : null;
+  }
+
+  /** A point's time, or null when no caption line could be attributed to it (shown without a link, not as 00:00). */
+  function pointTime(topic: MinutesTopic, j: number): number | null {
+    const ms = topic.pointTimes[j] ?? 0;
+    return ms > 0 ? ms : null;
+  }
+
   function play(ms: number) {
     api.openPlayback(meeting.id, ms).catch(app.fail.bind(app));
   }
@@ -146,10 +157,13 @@
       <section>
         <h3>{t("Minutes.Topics")}</h3>
         {#each m.topics as topic, i (i)}
+          {@const start = topicTime(topic)}
           <article class="topic" class:open={!topic.closed}>
             <div class="row head">
-              <button class="link mono" title={t("Minutes.JumpCaption")} onclick={() => timeline.jump(topic.start)}>{clock(topic.start)}</button>
-              {#if view?.hasRecording}<button class="link" title={t("Minutes.JumpPlayback")} onclick={() => play(topic.start)}>▶</button>{/if}
+              {#if start !== null}
+                <button class="link mono" title={t("Minutes.JumpCaption")} onclick={() => timeline.jump(start)}>{clock(start)}</button>
+                {#if view?.hasRecording}<button class="link" title={t("Minutes.JumpPlayback")} onclick={() => play(start)}>▶</button>{/if}
+              {/if}
               <strong>{i + 1}. {names(topic.title)}</strong>
               {#if !topic.closed}<span class="chip live">{t("Minutes.Ongoing")}</span>{/if}
             </div>
@@ -157,10 +171,10 @@
             {#if topic.points.length}
               <ul>
                 {#each topic.points as point, j (j)}
-                  {@const ms = topic.pointTimes[j] ?? 0}
+                  {@const ms = pointTime(topic, j)}
                   <li>
                     {names(point)}
-                    {#if ms > 0}
+                    {#if ms !== null}
                       <button class="link mono small" title={t("Minutes.JumpCaption")} onclick={() => timeline.jump(ms)}>{clock(ms)}</button>
                       {#if view?.hasRecording}<button class="link small" title={t("Minutes.JumpPlayback")} onclick={() => play(ms)}>▶</button>{/if}
                     {/if}
