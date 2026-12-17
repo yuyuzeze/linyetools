@@ -621,6 +621,18 @@ pub fn find_preset(id: &str) -> Option<&'static Preset> {
     PRESETS.iter().find(|p| p.id.eq_ignore_ascii_case(id.trim()))
 }
 
+/// The model for rolling (incremental) minutes passes: a cheap, fast chat model of the summary
+/// provider's preset. The closing pass and manual generation use the summary model itself.
+/// Unknown and custom presets keep the summary model.
+pub fn minutes_fast_model(preset: &str, summary_model: &str) -> String {
+    let fast = match preset.trim().to_ascii_lowercase().as_str() {
+        PRESET_BAILIAN => "qwen-flash",
+        PRESET_OPENAI => "gpt-5.4-nano",
+        _ => "",
+    };
+    if fast.is_empty() || summary_model.trim().is_empty() { summary_model.trim().to_string() } else { fast.to_string() }
+}
+
 /// The preset for an id; unknown ids are `custom`.
 pub fn preset(id: &str) -> &'static Preset {
     find_preset(id).unwrap_or(&PRESETS[PRESETS.len() - 1])
@@ -1046,6 +1058,29 @@ pub fn migrate_legacy(
     apply_plan(settings, &plan);
     store.save(settings).map_err(|e| e.to_string())?;
     Ok(MigrationReport { migrated: true, providers: plan.providers.len(), backup, unreadable })
+}
+
+#[cfg(test)]
+mod minutes_model_tests {
+    use super::*;
+
+    #[test]
+    fn fast_minutes_model_per_preset() {
+        assert_eq!(minutes_fast_model("bailian", "qwen-plus"), "qwen-flash");
+        assert_eq!(minutes_fast_model("openai", "gpt-5.4-mini"), "gpt-5.4-nano");
+        assert_eq!(minutes_fast_model("custom", "my-model"), "my-model");
+        assert_eq!(minutes_fast_model("azure", "x"), "x");
+        assert_eq!(minutes_fast_model("unknown", " m "), "m");
+        // No summary model means the feature is not configured: do not invent one.
+        assert_eq!(minutes_fast_model("bailian", ""), "");
+        // Every fast model is one the preset offers for chat.
+        for p in PRESETS.iter() {
+            if let Some(s) = &p.summary {
+                let fast = minutes_fast_model(p.id, "x");
+                assert!(fast == "x" || s.models.contains(&fast.as_str()) || p.translation.as_ref().is_some_and(|t| t.models.contains(&fast.as_str())), "{}", p.id);
+            }
+        }
+    }
 }
 
 #[cfg(test)]

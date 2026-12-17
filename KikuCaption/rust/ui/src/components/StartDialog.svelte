@@ -18,6 +18,7 @@
   let recordSystem = $state(s.RecordSystemAudio);
   let recordMic = $state(s.RecordMicrophone);
   let micId = $state<string | null>(s.MicrophoneDeviceId);
+  let meetingType = $state(s.MeetingType === "single" ? "single" : "group");
   let screens = $state<CapturePreview[]>([]);
   let windowCards = $state<CapturePreview[]>([]);
   let mics = $state<CaptureDevice[]>([]);
@@ -129,6 +130,7 @@
       recordSystemAudio: recordSystem,
       recordMicrophone: recordMic,
       microphoneDeviceId: recordMic ? micId : null,
+      meetingType,
     });
   }
 </script>
@@ -213,6 +215,15 @@
       {#if micUnavailable}<p class="notice warn small">{t("StartDialog.MicUnavailable")}</p>{/if}
     {/if}
     {#if !hasInput}<p class="notice warn small">{t("StartDialog.NoAudioInput")}</p>{/if}
+  </section>
+
+  <section class="group">
+    <h3>{t("StartDialog.MeetingType")}</h3>
+    <div class="row">
+      <label class="check"><input type="radio" bind:group={meetingType} value="group" /> {t("Summary.Group")}</label>
+      <label class="check"><input type="radio" bind:group={meetingType} value="single" /> {t("Summary.Single")}</label>
+    </div>
+    <p class="small muted">{t("StartDialog.MeetingTypeHint")}</p>
   </section>
 
   <section class="group">

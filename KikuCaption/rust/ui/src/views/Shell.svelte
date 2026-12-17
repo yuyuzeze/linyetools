@@ -8,6 +8,7 @@
   import Audio from "../pages/Audio.svelte";
   import Dictionary from "../pages/Dictionary.svelte";
   import Settings from "../pages/Settings.svelte";
+  import MinutesPrivacy from "../components/MinutesPrivacy.svelte";
 
   type Page = "home" | "environment" | "audio" | "dictionary" | "settings";
   const pages: Array<{ id: Page; key: string }> = [
@@ -82,6 +83,8 @@
     <div class="toast notice {app.toast.kind}" role="status">{app.toast.text}</div>
   {/if}
 </div>
+
+<MinutesPrivacy />
 
 <style>
   .shell {

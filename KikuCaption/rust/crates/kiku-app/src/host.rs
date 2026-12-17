@@ -55,6 +55,8 @@ pub struct StartOptions {
     pub record_system_audio: Option<bool>,
     pub record_microphone: Option<bool>,
     pub microphone_device_id: Option<String>,
+    /// `single` (one presenter) or `group` (discussion); the minutes use it.
+    pub meeting_type: Option<String>,
 }
 
 impl StartOptions {
@@ -87,6 +89,9 @@ impl StartOptions {
         }
         if let Some(v) = self.record_microphone {
             s.record_microphone = v;
+        }
+        if let Some(v) = self.meeting_type.as_ref().filter(|v| !v.trim().is_empty()) {
+            s.meeting_type = kiku_storage::meta::normalize_meeting_type(v);
         }
         if self.record_microphone.is_some() {
             s.microphone_device_id = self
@@ -177,6 +182,9 @@ pub async fn start(
         publish_session(state, app);
         return Err(e.to_string());
     }
+    if let Err(e) = kiku_storage::meta::save_meeting_type(&directory, &settings.meeting_type) {
+        tracing::warn!(error = %e, "meeting type was not saved");
+    }
 
     let brought_up = bring_up(
         state,
@@ -200,6 +208,9 @@ pub async fn start(
             };
             let _ = app.emit("meeting", MeetingView::from_stored(&stored, true));
             publish_session(state, app);
+            if caps.speech_recognition_enabled {
+                crate::minutes::start_rolling(app, session_id);
+            }
             Ok(report)
         }
         Err(error) => {
@@ -476,6 +487,7 @@ pub async fn stop(state: &AppState, app: &AppHandle) -> Result<(), String> {
         if let Ok(Some(stored)) = state.store.get_session(live.session_id) {
             let _ = app.emit("meeting", MeetingView::from_stored(&stored, false));
         }
+        crate::minutes::on_stop(app, live.session_id);
         drop(live);
         state.schedule_prewarm();
     } else {

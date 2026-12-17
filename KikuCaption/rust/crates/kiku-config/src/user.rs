@@ -46,7 +46,14 @@ pub struct UserSettings {
     pub microphone_device_id: Option<String>,
     pub close_to_tray: bool,
     pub enable_speech_recognition: bool,
+    /// Output language of the meeting minutes (zh / ja / en); `None` follows the UI language.
     pub summary_output_language: Option<String>,
+    /// Rolling meeting minutes while a meeting runs (滚动生成纪要). Missing from older files: on.
+    pub minutes_rolling: bool,
+    /// The user dismissed the one-time notice that minutes send meeting text to the cloud API.
+    pub minutes_privacy_ack: bool,
+    /// Last meeting type chosen in the start dialog: `single` or `group`.
+    pub meeting_type: String,
     pub translation_enabled: bool,
     /// Cut long speech into caption-sized pieces at breathing pauses (`kiku_speech::split`).
     /// Off, a caption waits for the speaker to pause. Missing from older files: on.
@@ -167,6 +174,9 @@ impl Default for UserSettings {
             close_to_tray: false,
             enable_speech_recognition: true,
             summary_output_language: None,
+            minutes_rolling: true,
+            minutes_privacy_ack: false,
+            meeting_type: "group".into(),
             translation_enabled: false,
             sentence_split_enabled: true,
             translation_model: String::new(),

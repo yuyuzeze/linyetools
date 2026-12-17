@@ -27,7 +27,14 @@ export interface Settings {
   MicrophoneDeviceId: string | null;
   CloseToTray: boolean;
   EnableSpeechRecognition: boolean;
+  /** Output language of the meeting minutes (zh / ja / en); null follows the UI language. */
   SummaryOutputLanguage: string | null;
+  /** 滚动生成纪要 while a meeting runs. */
+  MinutesRolling: boolean;
+  /** The one-time notice about sending meeting text to the cloud API was dismissed. */
+  MinutesPrivacyAck: boolean;
+  /** Last meeting type from the start dialog: `single` | `group`. */
+  MeetingType: string;
   TranslationEnabled: boolean;
   SentenceSplitEnabled: boolean;
   SubtitleFontSize: number;
@@ -355,13 +362,56 @@ export interface FeatureTestResult {
   mime: string | null;
 }
 
-export interface SummaryStats {
-  count: number;
-  startMs: number;
-  endMs: number;
-  canGenerate: boolean;
-  exists: boolean;
-  summaryPath: string;
+/** minutes.json (kiku_ai::minutes). Speakers appear as `{S1}` tokens. */
+export interface MinutesFishbone {
+  head: string;
+  bones: { category: string; items: string[] }[];
+}
+
+export interface MinutesTopic {
+  start: number;
+  startLine: number;
+  title: string;
+  summary: string;
+  points: string[];
+  pointTimes: number[];
+  pointLines: number[];
+  fishbone?: MinutesFishbone | null;
+  closed: boolean;
+}
+
+export interface Minutes {
+  title: string;
+  summary: string;
+  topics: MinutesTopic[];
+  conclusions: string[];
+  todos: { task: string; owner: string; due?: string | null }[];
+  terms: { name: string; note: string; heard: string[] }[];
+  covered: number;
+  final: boolean;
+  meetingType: string;
+  language: string;
+  model: string;
+  updatedAt: string;
+}
+
+export interface MinutesStatus {
+  /** idle | generating | error | consent | unavailable */
+  state: string;
+  error: string;
+}
+
+export interface MinutesView {
+  minutes: Minutes | null;
+  names: Record<string, string>;
+  status: MinutesStatus;
+  mdPath: string;
+  mdExists: boolean;
+  live: boolean;
+  rolling: boolean;
+  apiReady: boolean;
+  hasRecording: boolean;
+  captionCount: number;
 }
 
 export interface WavStatus {
@@ -382,6 +432,8 @@ export interface StartOptions {
   recordSystemAudio?: boolean;
   recordMicrophone?: boolean;
   microphoneDeviceId?: string | null;
+  /** `single` | `group` (used by the minutes). */
+  meetingType?: string;
 }
 
 export const api = {
@@ -402,11 +454,12 @@ export const api = {
   hideOverlay: () => invoke<void>("hide_overlay"),
   overlayVisible: () => invoke<boolean>("overlay_visible"),
   setClickThrough: (enabled: boolean) => invoke<void>("set_click_through", { enabled }),
-  openPlayback: (sessionId: string) => invoke<void>("open_playback", { sessionId }),
+  openPlayback: (sessionId: string, startMs: number | null = null) => invoke<void>("open_playback", { sessionId, startMs }),
 
-  summaryStats: (sessionId: string) => invoke<SummaryStats>("summary_stats", { sessionId }),
-  summaryGenerate: (sessionId: string, meetingType: string, language: string, versioned: boolean) =>
-    invoke<string>("summary_generate", { sessionId, meetingType, language, versioned }),
+  minutes: (sessionId: string) => invoke<MinutesView>("minutes_get", { sessionId }),
+  minutesGenerate: (sessionId: string, reset: boolean) => invoke<void>("minutes_generate", { sessionId, reset }),
+  /** Adds a glossary term to the active dictionary; returns the dictionary name. */
+  minutesAddTerm: (sessionId: string, name: string, heard: string[]) => invoke<string>("minutes_add_term", { sessionId, name, heard }),
   wavStart: () => invoke<WavStatus>("wav_capture_start"),
   wavStatus: () => invoke<WavStatus>("wav_capture_status"),
   wavStop: () => invoke<WavStatus>("wav_capture_stop"),
@@ -465,8 +518,10 @@ export interface Events {
   "settings-changed": Settings;
   "overlay-visible": boolean;
   "model-progress": { which: string; progress: InstallProgress };
-  "summary-progress": string;
-  "playback-open": string;
+  minutes: { sessionId: string; status: MinutesStatus };
+  "minutes-privacy": string;
+  "speaker-names-changed": string;
+  "playback-open": string | { sessionId: string; startMs: number | null };
   voice: VoiceStatus;
 }
 

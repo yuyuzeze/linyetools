@@ -3,7 +3,7 @@
   import { clock } from "../api";
   import SpeakerBadge from "./SpeakerBadge.svelte";
   import { t } from "../i18n.svelte";
-  import type { Entry } from "../store.svelte";
+  import { timeline, type Entry } from "../store.svelte";
 
   let {
     entries,
@@ -44,6 +44,31 @@
     }
   });
 
+  // A jump from the minutes: scroll to the line at that time and highlight it for a moment.
+  let focusedId = $state<string | null>(null);
+  $effect(() => {
+    const focus = timeline.focus;
+    if (!focus || !scroller) return;
+    timeline.focus = null;
+    let hit: Entry | undefined;
+    for (const e of entries) {
+      if (e.startMs > focus.ms) break;
+      hit = e;
+    }
+    hit ??= entries[0];
+    if (!hit) return;
+    const id = hit.id;
+    focusedId = id;
+    // After the follow-to-bottom scrolls of a fresh mount (they settle on microtasks).
+    setTimeout(() => {
+      scroller?.querySelector(`[data-id="${id}"]`)?.scrollIntoView({ block: "center" });
+      onscroll();
+    }, 0);
+    setTimeout(() => {
+      if (focusedId === id) focusedId = null;
+    }, 2500);
+  });
+
   // The partial line grows in place; keep it visible while following.
   $effect(() => {
     partial;
@@ -61,7 +86,7 @@
       </div>
     {/if}
     {#each entries as entry (entry.id)}
-      <article class="line">
+      <article class="line" class:focused={focusedId === entry.id} data-id={entry.id}>
         <time class="mono faint">{clock(entry.startMs)}</time>
         <div class="text">
           <p class="original"><SpeakerBadge speaker={entry.speaker} />{entry.text}</p>
@@ -122,6 +147,10 @@
   }
   .line:hover {
     background: var(--surface-2);
+  }
+  .line.focused {
+    background: var(--accent-soft);
+    transition: background 0.3s;
   }
   time {
     padding-top: 3px;

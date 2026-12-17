@@ -5,13 +5,12 @@
   import { app, history, timeline } from "../store.svelte";
   import Timeline from "../components/Timeline.svelte";
   import StartDialog from "../components/StartDialog.svelte";
-  import SummaryDialog from "../components/SummaryDialog.svelte";
+  import Minutes from "../components/Minutes.svelte";
   import Modal from "../components/Modal.svelte";
 
   let showStart = $state(false);
   let opening = $state(false);
   let startPreviews = $state<CapturePreview[]>([]);
-  let showSummary = $state(false);
   let confirmDelete = $state(false);
   let blocked = $state<string[]>([]);
   let busy = $state(false);
@@ -235,6 +234,12 @@
     <section class="main card">
       <div class="meta">
         {#if meeting}
+          <div class="seg" role="tablist">
+            <button role="tab" class:on={timeline.view === "captions"} onclick={() => (timeline.view = "captions")}>{t("Home.ViewCaptions")}</button>
+            <button role="tab" class:on={timeline.view === "minutes"} onclick={() => (timeline.view = "minutes")}>{t("Home.ViewMinutes")}</button>
+          </div>
+        {/if}
+        {#if meeting}
           <div class="row">
             {#if meeting.isLive && running}
               <span class="chip live">● {stateLabel(app.session)}</span>
@@ -249,10 +254,6 @@
               {#if meeting.hasRecording}
                 <button onclick={() => api.openPlayback(meeting.id).catch(app.fail.bind(app))}>{t("Home.Playback")}</button>
               {/if}
-              <button disabled={timeline.entries.length === 0} onclick={() => (showSummary = true)}>{t("Summary.Generate")}</button>
-              {#if meeting.summaryExists}
-                <button onclick={() => api.openPath(meeting.summaryPath).catch(app.fail.bind(app))}>{t("Summary.Open")}</button>
-              {/if}
               <button onclick={() => api.openPath(meeting.directory).catch(app.fail.bind(app))}>{t("Home.OpenFolder")}</button>
               <button class="danger" onclick={() => (confirmDelete = true)}>{t("History.Delete")}</button>
               <button class="ghost" title={t("Timeline.ClearDisplay")} onclick={() => timeline.clear()}>✕</button>
@@ -265,6 +266,9 @@
           </div>
         {/if}
       </div>
+      {#if meeting && timeline.view === "minutes"}
+        <Minutes {meeting} />
+      {:else}
       <Timeline
         entries={timeline.entries}
         partial={timeline.partial}
@@ -273,6 +277,7 @@
         live={meeting?.isLive && running}
         showTranslation={meeting?.isLive ? s.TranslationEnabled || timeline.entries.some((e) => e.translationState !== "none") : true}
       />
+      {/if}
     </section>
 
     <aside class="history card">
@@ -310,10 +315,6 @@
 
 {#if showStart}
   <StartDialog initial={startPreviews} onstart={start} onclose={() => (showStart = false)} />
-{/if}
-
-{#if showSummary && meeting}
-  <SummaryDialog {meeting} onclose={() => (showSummary = false)} />
 {/if}
 
 {#if confirmDelete && meeting}
@@ -376,6 +377,23 @@
   .meta {
     padding: 10px 14px;
     border-bottom: 1px solid var(--line);
+  }
+  .seg {
+    display: inline-flex;
+    margin-bottom: 8px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  .seg button {
+    border: 0;
+    border-radius: 0;
+    padding: 4px 14px;
+    background: transparent;
+  }
+  .seg button.on {
+    background: var(--accent-soft);
+    font-weight: 600;
   }
   .history {
     min-height: 0;
