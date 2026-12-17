@@ -15,6 +15,7 @@ mod commands;
 mod config;
 mod error;
 mod local;
+mod minutes;
 mod output;
 mod realtime;
 mod wav;
@@ -25,9 +26,10 @@ pub use error::CliError;
 use args::{Command, RealtimeEngine, TranscribeMode};
 use commands::{TranscribeJob, resolve_transcribe_language, run_test_api, run_transcribe, run_translate, run_tts};
 use config::{
-    ASR_DEFAULTS, ProcessEnv, TRANSLATION_DEFAULTS, TTS_DEFAULTS, language_or, load_app_snapshot, resolve_api,
+    ASR_DEFAULTS, ProcessEnv, SUMMARY_DEFAULTS, TRANSLATION_DEFAULTS, TTS_DEFAULTS, language_or, load_app_snapshot, resolve_api,
     resolve_layout, speakers_enabled,
 };
+use config::ApiOverride;
 use kiku_config::api::Feature;
 
 /// Sets the Windows console to UTF-8 so Japanese transcripts are readable.
@@ -180,6 +182,26 @@ pub async fn execute(cli: Cli) -> Result<(), CliError> {
                 speaker_model: layout.speaker_model,
                 hotwords,
             })
+            .await
+        }
+        Command::Minutes { transcript, out, from, to, language, meeting_type, summary_model, fast_model, no_final, trace } => {
+            let snapshot = app.as_ref().ok_or_else(|| CliError::new("minutes 需要 --use-app-settings。"))?;
+            let app_summary = app_api(Feature::Summary).ok_or_else(|| CliError::new("桌面版没有配置会议要点（纪要）API。"))?;
+            let preset = app_summary.preset.clone();
+            let api = resolve_api(&ApiOverride::default(), &ApiOverride::default(), Some(app_summary), SUMMARY_DEFAULTS).map_err(CliError::new)?;
+            if let Some(e) = &api.config_error {
+                return Err(CliError::new(e.clone()));
+            }
+            let model = summary_model.unwrap_or_else(|| api.model.clone());
+            let fast_model = fast_model.unwrap_or_else(|| kiku_config::api::minutes_fast_model(&preset, &model));
+            let language = language
+                .or_else(|| snapshot.summary_output_language.clone())
+                .unwrap_or_else(|| kiku_core::ui_target_language(&snapshot.ui_language).to_string());
+            let client = kiku_ai::ChatClient::new(api.to_shared("auto", &language), api.key_source());
+            minutes::run(
+                minutes::MinutesRun { transcript, out, from, to, language, meeting_type, model, fast_model, no_final, trace },
+                client,
+            )
             .await
         }
         Command::Tts { text, out, voice } => {

@@ -91,6 +91,8 @@ pub(crate) struct ApiOverride {
 pub(crate) struct AppApi {
     /// Provider display name (for messages).
     pub provider: String,
+    /// Provider preset id (`bailian`, `openai`, …).
+    pub preset: String,
     /// The request URL of the feature's protocol.
     pub endpoint: String,
     /// Why this provider cannot serve the feature (e.g. an exact chat URL used for TTS).
@@ -117,6 +119,8 @@ pub(crate) struct AppSnapshot {
     pub local_recognition_language: String,
     pub speaker_labels: bool,
     pub ui_language: String,
+    /// The minutes' output language when chosen (zh / ja / en).
+    pub summary_output_language: Option<String>,
     /// Features with a provider (absent when the app has no provider for it). Speech
     /// recognition here is always segmented (file transcription, `test-api`).
     pub features: BTreeMap<Feature, AppApi>,
@@ -147,6 +151,11 @@ pub(crate) const TRANSLATION_DEFAULTS: ApiDefaults = ApiDefaults {
     timeout_seconds: 30,
     max_retries: 3,
     max_concurrency: 2,
+};
+pub(crate) const SUMMARY_DEFAULTS: ApiDefaults = ApiDefaults {
+    timeout_seconds: 90,
+    max_retries: 3,
+    max_concurrency: 1,
 };
 pub(crate) const TTS_DEFAULTS: ApiDefaults = ApiDefaults {
     timeout_seconds: 60,
@@ -494,6 +503,7 @@ pub(crate) fn load_app_snapshot_from(
             let p = &resolved.provider;
             AppApi {
                 provider: p.display_name(),
+                preset: p.preset.clone(),
                 endpoint: live.endpoint,
                 config_error: live.config_error,
                 model: resolved.model.clone(),
@@ -526,6 +536,10 @@ pub(crate) fn load_app_snapshot_from(
         local_recognition_language: settings.local_recognition_language,
         speaker_labels: settings.speaker_labels,
         ui_language: settings.ui_language,
+        summary_output_language: settings
+            .summary_output_language
+            .map(|l| l.trim().to_string())
+            .filter(|l| matches!(l.as_str(), "zh" | "ja" | "en")),
         features,
         asr_stream,
     })
@@ -649,6 +663,7 @@ mod tests {
     fn app_api() -> AppApi {
         AppApi {
             provider: "app".into(),
+            preset: String::new(),
             config_error: None,
             asr_protocol: AsrProtocol::QwenAsr,
             tts_protocol: TtsProtocol::DashScopeTts,

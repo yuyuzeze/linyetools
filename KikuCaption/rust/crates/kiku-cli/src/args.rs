@@ -166,6 +166,39 @@ pub enum Command {
         #[arg(long, action = clap::ArgAction::SetTrue, overrides_with = "speakers")]
         no_speakers: bool,
     },
+    /// 用一份字幕 JSON 模拟会议进行中的滚动纪要（12 行 / 150 秒触发，滚动用快速模型，最后用纪要模型收尾），
+    /// 与桌面版同一套 Prompt、分块和合并。需要 `--use-app-settings`（纪要 API）。会产生费用。
+    Minutes {
+        /// `transcribe --format json` 的输出，或会议目录里的 transcript.json。
+        transcript: PathBuf,
+        /// 输出目录：minutes.json、meeting-minutes.md，以及 `--trace` 时的 trace.jsonl。
+        #[arg(long)]
+        out: PathBuf,
+        /// 只用从这一秒开始的字幕。
+        #[arg(long, default_value_t = 0.0)]
+        from: f64,
+        /// 只用这一秒之前开始的字幕。
+        #[arg(long)]
+        to: Option<f64>,
+        /// 纪要语言：zh、ja、en。默认跟随设置（纪要输出语言，否则界面语言）。
+        #[arg(long)]
+        language: Option<String>,
+        /// 会议形式：group（默认）或 single。
+        #[arg(long, default_value = "group")]
+        meeting_type: String,
+        /// 收尾用的纪要模型。默认用设置里的。
+        #[arg(long)]
+        summary_model: Option<String>,
+        /// 滚动用的快速模型。默认按服务商预设（百炼 qwen-flash）。
+        #[arg(long)]
+        fast_model: Option<String>,
+        /// 不跑收尾。
+        #[arg(long)]
+        no_final: bool,
+        /// 把每次请求的用户消息和原始回复写进 trace.jsonl（不含密钥）。
+        #[arg(long)]
+        trace: bool,
+    },
     /// 向 ASR API 发送 1 秒测试音，打印延迟与识别字数。不发送会议音频，不打印密钥。
     TestApi {
         /// 测试用的语言提示：`ja`、`zh`、`en` 或 `auto`。默认 ja。

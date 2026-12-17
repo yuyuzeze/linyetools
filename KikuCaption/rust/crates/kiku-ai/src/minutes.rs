@@ -1065,6 +1065,9 @@ pub struct MinutesJob<'a> {
     pub glossary: Glossary,
     pub template: String,
     pub date: String,
+    /// Debug trace: each request's user message and raw reply are appended here as one JSON
+    /// line (`kiku-cli minutes --trace`). `None` in the app.
+    pub trace: Option<PathBuf>,
 }
 
 impl MinutesJob<'_> {
@@ -1089,6 +1092,15 @@ impl MinutesJob<'_> {
             self.client.complete(&chat, true)
         })
         .await?;
+        if let Some(path) = &self.trace {
+            let first = lines.first().map(|s| s.sequence).unwrap_or(0);
+            let last = lines.last().map(|s| s.sequence).unwrap_or(0);
+            let entry = json!({ "model": model, "final": final_pass, "lines": [first, last], "user": user, "reply": reply });
+            use std::io::Write as _;
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+                let _ = writeln!(f, "{entry}");
+            }
+        }
         parse_step(&reply).ok_or_else(|| ApiError::new(TranslationErrorCode::InvalidResponse, "纪要回复不是有效的 JSON。"))
     }
 }

@@ -175,6 +175,7 @@ async fn run_locked(app: &AppHandle, id: Uuid, finalize: bool, reset: bool) -> R
         glossary: glossary(&state, &m.language),
         template: minutes::load_template(&template_candidates(&state)),
         date: m.date,
+        trace: None,
     };
     let mut current = if reset { Minutes::default() } else { minutes::load(&m.directory).unwrap_or_default() };
     if current.is_final && !reset {
