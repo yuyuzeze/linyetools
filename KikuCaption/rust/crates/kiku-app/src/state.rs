@@ -376,13 +376,15 @@ impl AppState {
         Ok(())
     }
 
-    /// The engine for the current settings. Local mode keeps the prewarmer; API mode does not.
-    pub(crate) async fn caption_engine(&self) -> Result<CaptionEngine, String> {
+    /// The engine for the current settings, with a meeting's temporary terms (会前资料): they
+    /// reach every engine exactly like the active dictionary's, for this meeting only. Local mode
+    /// keeps the prewarmer; API mode does not.
+    pub(crate) async fn caption_engine_with(&self, terms: &[kiku_core::materials::MeetingTerm]) -> Result<CaptionEngine, String> {
         let settings = self.settings();
         self.sync_api_settings(&settings);
         self.ensure_runtime().await?;
         let speakers = self.speakers_for(&settings).await;
-        let provider = self.provider_for(&settings);
+        let provider = self.provider_for(&settings).with_meeting_terms(terms.to_vec());
         match settings.caption_mode {
             CaptionMode::LocalCtc => Ok(CaptionEngine::Local(self.local_pipeline(provider, speakers)?)),
             CaptionMode::LlmApi if asr_streaming(&settings) => Ok(CaptionEngine::Stream(self.stream_pipeline(provider, speakers)?)),
@@ -490,7 +492,7 @@ impl AppState {
         }
     }
 
-    fn provider_for(&self, settings: &UserSettings) -> SpeechOptionsProvider {
+    pub(crate) fn provider_for(&self, settings: &UserSettings) -> SpeechOptionsProvider {
         SpeechOptionsProvider::new(SpeechOptions {
             mode: settings.caption_mode,
             language: settings.recognition_language.clone(),
