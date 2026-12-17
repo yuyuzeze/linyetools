@@ -7,12 +7,13 @@
   const params = new URLSearchParams(location.search);
   const view = params.get("view");
   const session = params.get("session");
+  const start = params.get("t");
 </script>
 
 {#if view === "overlay"}
   <Overlay />
 {:else if view === "playback"}
-  <Playback initialSession={session} />
+  <Playback initialSession={session} initialStartMs={start ? Number(start) : null} />
 {:else}
   <Shell />
 {/if}

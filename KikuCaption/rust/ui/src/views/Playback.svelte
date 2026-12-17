@@ -6,7 +6,7 @@
   import SpeakerBadge from "../components/SpeakerBadge.svelte";
   import { langName, setLang, t } from "../i18n.svelte";
 
-  let { initialSession }: { initialSession: string | null } = $props();
+  let { initialSession, initialStartMs = null }: { initialSession: string | null; initialStartMs?: number | null } = $props();
 
   let meeting = $state<Meeting | null>(null);
   let segments = $state<Segment[]>([]);
@@ -21,6 +21,8 @@
   let query = $state("");
   let follow = $state(true);
   let list = $state<HTMLElement | null>(null);
+  /** A start time asked for by the minutes' ▶ link, applied once the video can seek. */
+  let pendingSeekMs = $state<number | null>(null);
 
   const source = $derived(meeting?.hasRecording && meeting.recordingPath ? convertFileSrc(meeting.recordingPath) : null);
   const filtered = $derived.by(() => {
@@ -37,7 +39,13 @@
     return hit;
   });
 
-  async function load(id: string) {
+  async function load(id: string, startMs: number | null = null) {
+    if (meeting?.id === id && startMs != null) {
+      pendingSeekMs = startMs;
+      applySeek();
+      return;
+    }
+    pendingSeekMs = startMs;
     loading = true;
     error = "";
     try {
@@ -55,9 +63,9 @@
 
   onMount(() => {
     api.settings().then((s) => setLang(s.UiLanguage)).catch(() => {});
-    if (initialSession) load(initialSession);
+    if (initialSession) load(initialSession, initialStartMs);
     const stops = [
-      on("playback-open", (id) => load(id)),
+      on("playback-open", (p) => (typeof p === "string" ? load(p) : load(p.sessionId, p.startMs ?? null))),
       on("settings-changed", (s) => setLang(s.UiLanguage)),
       on("meeting-deleted", (id) => {
         if (meeting?.id === id) {
@@ -86,6 +94,13 @@
     video.play().catch(() => {});
   }
 
+  function applySeek() {
+    if (pendingSeekMs == null || !video || video.readyState < 1) return;
+    video.currentTime = Math.max(0, (pendingSeekMs + offsetMs) / 1000);
+    pendingSeekMs = null;
+    video.play().catch(() => {});
+  }
+
   function nudge(deltaMs: number) {
     offsetMs = Math.round((offsetMs + deltaMs) / 100) * 100;
   }
@@ -109,7 +124,7 @@
       </header>
       {#if source}
         <!-- svelte-ignore a11y_media_has_caption -->
-        <video bind:this={video} src={source} controls ontimeupdate={() => (currentMs = (video?.currentTime ?? 0) * 1000)}></video>
+        <video bind:this={video} src={source} controls onloadedmetadata={applySeek} ontimeupdate={() => (currentMs = (video?.currentTime ?? 0) * 1000)}></video>
       {:else}
         <div class="novideo muted">{t("Playback.NoRecording")}</div>
       {/if}

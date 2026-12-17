@@ -243,6 +243,19 @@
         <label class="check"><input type="checkbox" bind:checked={draft.SentenceSplitEnabled} /> {t("General.SentenceSplit")}</label>
         <span>{t("General.SentenceSplitHint")}</span>
       </div>
+      <div class="field">
+        <label class="check"><input type="checkbox" bind:checked={draft.MinutesRolling} /> {t("Minutes.RollingSetting")}</label>
+        <span>{t("Minutes.RollingSettingHint")}</span>
+      </div>
+      <label class="field">
+        <span>{t("Minutes.OutputLanguage")}</span>
+        <select value={draft.SummaryOutputLanguage ?? ""} onchange={(e) => (draft.SummaryOutputLanguage = e.currentTarget.value || null)}>
+          <option value="">{t("Minutes.FollowUi")}</option>
+          <option value="zh">{langName("zh")}</option>
+          <option value="ja">{langName("ja")}</option>
+          <option value="en">{langName("en")}</option>
+        </select>
+      </label>
       <label class="field">
         <span>{t("General.OutputDirectory")}</span>
         <input bind:value={draft.OutputDirectory} placeholder={app.outputRoot} />

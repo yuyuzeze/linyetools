@@ -92,6 +92,16 @@ class TimelineStore {
   partialActive = $state(false);
   partialSpeaker = $state<string | null>(null);
   loading = $state(false);
+  /** Main card view: captions (timeline) or minutes. */
+  view = $state<"captions" | "minutes">("captions");
+  /** A jump request from the minutes: the timeline scrolls to and highlights this time. */
+  focus = $state<{ ms: number; n: number } | null>(null);
+
+  /** Switches to the captions and scrolls to the line at `ms`. */
+  jump(ms: number) {
+    this.view = "captions";
+    this.focus = { ms, n: (this.focus?.n ?? 0) + 1 };
+  }
 
   get isLive() {
     return this.meeting?.isLive ?? false;
