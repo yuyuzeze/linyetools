@@ -59,6 +59,15 @@ Content-Type: application/json
 ```
 
 - system 与原文**分离在不同 message**；原文**绝不拼进 system prompt**。
+- 版本化 Prompt 之后追加本场会议的术语表（活动词典 + 会前资料的临时术语，以及已知误听），没有术语时只发版本化 Prompt。术语表只是提示，**不改写字幕原文**：
+
+```text
+GLOSSARY (spellings for this meeting): Gemini, Kubernetes
+If the source contains a misrecognized or phonetic form (e.g. katakana) of one of these, write the listed spelling in the translation.
+Known misrecognitions: ジェミニ → Gemini
+```
+
+  术语表在任务执行时解析（`TranslationQueue::start` 收到的 `GlossaryProvider`，按会议 ID 读识别语言的当前词典和会议目录的 `materials.json`），Prompt 版本不变。
 - 对输出做去空白、非空、长度、大小（≤ 512 KB）与 JSON 结构校验；空/非 JSON/错误 HTML/超大响应一律视为失败。
 - 输入超过 4000 字（代码常量，不再读 `MaxInputCharacters`）直接拒绝（`InputTooLong`），不发送。
 - Prompt 带版本号。`prompt_version_for(source, target)` 决定写入任务的版本：只有日语→中文用版本 1（固定的日中会议 Prompt）；

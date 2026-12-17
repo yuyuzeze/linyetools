@@ -119,7 +119,7 @@ final 字幕 ─► SQLite + 导出（防抖）─► 事件 caption ─► 前�
 **流式云端识别**（`kiku-speech::stream`，`StreamingApiPipeline`；`ApiFeatures.Asr.Protocol` 是流式协议时 `AppState::caption_engine` 选它，目前只有百炼 `qwen-asr-realtime`）：
 
 - **接口**：`StreamingRecognizer::connect(&TranscribeContext) -> StreamConnection`，连接是一对通道：`StreamCommand::{Audio(Vec<i16>), Commit, Finish}` 发往服务端，`StreamEvent::{Partial{text, stash}, Completed{transcript}, ItemFailed{code}, Finished}` 或错误（`SpeechError.code`）回来。`text` 是服务端已确认、只会追加的部分，`stash` 是还会变的尾巴。管线不认识任何具体协议；百炼的实现是 `kiku-ai::RealtimeAsr`（`realtime_asr.rs`）。
-- **百炼协议**：`wss://{host}/api-ws/v1/realtime?model=qwen3-asr-flash-realtime`，`Authorization: Bearer`；`session.update` 设 `input_audio_format: pcm`、16 kHz、`input_audio_transcription.language`（auto 时省略）、**`turn_detection: null`（手动提交）**；音频按 100 ms 一条 `input_audio_buffer.append`（base64 PCM16），`input_audio_buffer.commit` 结束一段，`session.finish` → `session.finished` 收尾。事件 `conversation.item.input_audio_transcription.text`（`text` + `stash`）/ `.completed`（`transcript`）/ `.failed`，`error`。实测服务端 VAD 模式下再发 commit 会卡住、而且日语几乎不断句（5 分钟只出 2 段），所以用手动模式、由客户端决定何时提交。服务端不接受上下文/热词（只有 `language`），词典只做替换。
+- **百炼协议**：`wss://{host}/api-ws/v1/realtime?model=qwen3-asr-flash-realtime`，`Authorization: Bearer`；`session.update` 设 `input_audio_format: pcm`、16 kHz、`input_audio_transcription.language`（auto 时省略）、**`turn_detection: null`（手动提交）**；音频按 100 ms 一条 `input_audio_buffer.append`（base64 PCM16），`input_audio_buffer.commit` 结束一段，`session.finish` → `session.finished` 收尾。事件 `conversation.item.input_audio_transcription.text`（`text` + `stash`）/ `.completed`（`transcript`）/ `.failed`，`error`。实测服务端 VAD 模式下再发 commit 会卡住、而且日语几乎不断句（5 分钟只出 2 段），所以用手动模式、由客户端决定何时提交。服务端不接受上下文/热词（只有 `language`），词典只进纪要和翻译的术语表。
 - **闸门**：本地 Silero VAD（不经过「长句自动断句」的切分，`split` 恒为关）判定开始说话时打开，先补发 800 ms 预滚；连续 800 ms 无语音就提交当前段并停止推流（静音不计费）。一段持续说话时，在 VAD 停顿处、段内音频已超过 `commit_min_item`（默认 6 s）时提交；没有停顿的段 45 s 强制提交。
 - **切句**（`kiku-speech::sentence`）：只切**已确认**的文本：遇到 。！？!? 等强句末（ASCII `.` 后面要有空格）且已有 ≥4 个单位（CJK 一字 1 个单位、ASCII 半个）出一句 final（`PunctuationStable`）；超过 50 个单位（约 50 个汉字/假名，英文约 100 个字符）时在 、，,；: 后切（至少保留 1/3），否则在空格处，否则硬切（`MaxSentenceLength`）。`completed` 到达时剩余文本按同样规则全部出完，最后一句以 VAD 语音结束点为结束时间（`Silence`）。partial 的 `stable_text` 是已确认未出句的部分，`partial_text` 是 `stash`。
 - **时间戳**：服务端不给时间。每个字第一次出现时记下当时已发送的音频位置，减去约 400 ms 服务端延迟，再换算回输入时间轴（发送的音频段与输入音频的对应表 `runs`），1 秒内有 VAD 语音结束点时吸附过去。说话人标签用这个时间范围从本地环形缓冲取音频交给 `SpeakerLabeler`。
@@ -141,15 +141,14 @@ final 字幕 ─► SQLite + 导出（防抖）─► 事件 caption ─► 前�
 
 日语热词（`kiku-ctc`）：开始会议（或文件转写）时，如果当前日语词典里有热词，本地识别改用 `kiku-ctc`，不再创建 sherpa 的 `CtcRecognizer`；词典为空时仍是 sherpa 贪心解码。词典在会话开始时取一次快照。`kiku-ctc` 用 `ort`（`load-dynamic`）打开**与 sherpa 同一个** `onnxruntime.dll`（`SherpaRuntime::onnxruntime_path()` 给出完整路径，必须在 sherpa 之后加载；一个进程只能初始化一次）。前端与 sherpa 一致（80 维 fbank、per-feature 归一化，与 knf 最大差 6e-5），解码只取前 `T/8` 帧。束搜索默认 beam 32、每帧候选 60、热词分 3.0（每个词可写 `词 :2.5` 单独设分）。未完成的热词前缀超过 3 个输出帧没有进展会退回奖励，另保留 8 条「退回后」排序的备用路径（同 sherpa-onnx PR #4193），避免半个热词吞掉后面的句子。LLM API 模式不做热词解码，词典只进提示词。
 
-词典条目分「热词」和可选的「替换」两列（`dictionaries.json` 里 `hotwords` 仍是字符串数组，另加可选的 `replacements: [{hotword, replacement}]`，键是去掉 ` :分数` 的热词；旧文件照常读入，旧版本会忽略这个字段）。Parakeet-ja 的词表没有大写字母，也没有多字母的拉丁 token，所以 Gemini、ChatGPT 这类词只会被写成片假名或小写字母：热词按模型的写法填（`ジェミニ`、`chatgpt`），替换填要显示的写法（`Gemini`、`ChatGPT`），多个热词可以对应同一个替换。替换由 `kiku_core::replace::Replacer` 完成：从左到右、最长匹配优先、不重叠；拉丁字母和数字不分大小写和全半角，并且不能紧挨着其他拉丁字母或数字（`api` 不会命中 `rapid`）；假名和汉字要求完全一致。本地模式在会话开始时把它包在模型外面（`ReplacingTranscriber`），partial 和 final 在送出、入库、翻译和导出之前都已经替换；API 模式的提示词改为发送显示形式（有替换用替换，没有就用热词本身，去重，不带分数），返回的结果也做同样的替换。替换文本每条最多 40 字、只能一行，合计最多 1000 字，和热词分开计数。示例（界面的「批量粘贴」和 `kiku-cli --hotwords` 文件都用这个格式，也可以用 Tab 分隔）：
+词典条目只有术语一列（`dictionaries.json` 里 `hotwords` 仍是字符串数组，可带 ` :分数`）。**没有任何替换规则**：字幕永远按识别结果原样送出、入库、翻译和导出；术语只加权识别，并作为权威写法进入纪要和翻译的提示词。旧文件里的 `replacements: [{hotword, replacement}]` 在读取时迁移：替换一栏的写法成为术语，规则里的热词（如片假名写法）不再作为术语，改存为 `misheard: [{heard, name}]`（已知误听，只用于纪要和翻译的提示）；按折叠键去重，超过 64 条 / 40 字 / 1000 字上限的条目跳过而不是让文件读不进来；`replacements` 键不再写回，文件在下次保存词典时按新格式重写。Parakeet-ja 的词表没有大写字母，也没有多字母的拉丁 token，所以 Gemini、ChatGPT 这类词在日语本地模型的字幕里只会被写成片假名或小写字母；翻译和纪要会按术语表写成正确的写法。界面的「批量粘贴」和 `kiku-cli --hotwords` 文件每行一个术语；旧的两栏格式（`热词 = 替换`，也可以用 Tab 分隔）仍然能导入，导入的是替换一栏的写法：
 
 ```text
-ジェミニ = Gemini
-クロードコード = Claude Code
-クロード = Claude
-チャットGPT = ChatGPT
-チャットジーピーティー = ChatGPT
-chatgpt = ChatGPT
+Gemini
+Claude Code
+Claude
+ChatGPT
+chatgpt
 施策 :2.5
 ```
 
@@ -287,7 +286,7 @@ ASR 另有 `KIKU_ASR_PROTOCOL`（`chat-audio` | `qwen-asr` | `openai-transcripti
 参数优先于环境变量，环境变量优先于 `--use-app-settings`。给了 ENDPOINT 的功能是临时服务商，不沿用桌面版该功能的协议（没给协议时 ASR 用 `chat-audio`、TTS 用 `openai-speech`，与旧版一致）。
 `--use-app-settings` 遇到还没迁移的旧设置时只在内存里迁移，不写桌面版的文件。标准错误会打印每个功能用的服务商名称（不打印地址和密钥）。
 
-本地模式（`transcribe --mode local` 与 `realtime`）用 `--language ja|en|zh` 选模型（`--use-app-settings` 时默认用设置里的本地识别语言，否则 ja），英语、中文模型按 `--model-dir` 下的 catalog 布局查找；`--model` / `--tokens` 只覆盖日语 CTC。可加 `--hotwords <文件>`（每行 `热词`、`热词<Tab>替换` 或 `热词 = 替换`，`#` 开头为注释，热词可带 ` :2.5`）和 `--hotword-score <分>`（默认日语 3.0、英语和中文 1.5）。给了热词文件时，日语走 `kiku-ctc`，英语、中文走 sherpa `modified_beam_search`；没给时都是 sherpa 贪心。`realtime` 的 JSON 里有 `language` 和 `model`。`realtime --engine api` 用桌面版语音识别服务商的流式协议（设置里是分段协议时用该预设的流式模型）；调参用环境变量 `KIKU_STREAM_COMMIT_MIN`（秒）、`KIKU_STREAM_TRAIL`（毫秒）、`KIKU_STREAM_MAX_UNITS`，`KIKU_RT_EVENTS=<文件>` 把每个字幕事件写成 JSONL（两种引擎都可用）。
+本地模式（`transcribe --mode local` 与 `realtime`）用 `--language ja|en|zh` 选模型（`--use-app-settings` 时默认用设置里的本地识别语言，否则 ja），英语、中文模型按 `--model-dir` 下的 catalog 布局查找；`--model` / `--tokens` 只覆盖日语 CTC。可加 `--hotwords <文件>`（每行一个术语，可带 ` :2.5`；旧格式 `热词<Tab>替换` 或 `热词 = 替换` 导入替换一栏的写法，`#` 开头为注释）和 `--hotword-score <分>`（默认日语 3.0、英语和中文 1.5）。给了热词文件时，日语走 `kiku-ctc`，英语、中文走 sherpa `modified_beam_search`；没给时都是 sherpa 贪心。`realtime` 的 JSON 里有 `language` 和 `model`。`realtime --engine api` 用桌面版语音识别服务商的流式协议（设置里是分段协议时用该预设的流式模型）；调参用环境变量 `KIKU_STREAM_COMMIT_MIN`（秒）、`KIKU_STREAM_TRAIL`（毫秒）、`KIKU_STREAM_MAX_UNITS`，`KIKU_RT_EVENTS=<文件>` 把每个字幕事件写成 JSONL（两种引擎都可用）。
 
 ## 11. API 设置（服务商与功能）
 
@@ -334,7 +333,7 @@ Azure 预设固定用 `Ocp-Apim-Subscription-Key: <密钥>` 认证（`kiku_ai::p
 | 语音识别 | `openai-transcriptions` | multipart：`file`（segment.wav）、`model`、`response_format=json`、`language`（非 auto 且模型不是 `gpt-transcribe*`）、`prompt`；返回 `{"text"}` | `prompt` |
 | 语音合成 | `openai-speech` | JSON `{model, input, voice, response_format: "wav"}` → 音频 | — |
 | 语音合成 | `dashscope-tts` | JSON `{model, input: {text, voice}}` → `output.audio.url`（有效 24 小时，**不带密钥**下载，同一代理）；`output.audio.data` 非空时直接用 | — |
-| 语音识别 | `qwen-asr-realtime` | 流式：DashScope 实时 WebSocket（`wss://{host}/api-ws/v1/realtime?model=…`，host 由 Base URL 推出），只用于实时字幕，见 §4「流式云端识别」 | 不支持（只替换） |
+| 语音识别 | `qwen-asr-realtime` | 流式：DashScope 实时 WebSocket（`wss://{host}/api-ws/v1/realtime?model=…`，host 由 Base URL 推出），只用于实时字幕，见 §4「流式云端识别」 | 不支持（只进纪要和翻译的术语表） |
 | 语音识别 | `azure-fast-transcription` | multipart：`audio`（segment.wav）+ `definition`（JSON）：语言非 auto 时 `locales: ["ja-JP"]`，auto 时不写 `locales`（多语言语种识别）；`profanityFilterMode: "None"`；返回 `combinedPhrases[].text` | `definition.phraseList.phrases`（最多 500 条） |
 | 语音识别 | `azure-short-audio` | 原始 WAV，`Content-Type: audio/wav; codecs=audio/pcm; samplerate=16000`，查询串 `language=ja-JP&format=simple`；返回 `RecognitionStatus` / `DisplayText`；**最长 60 秒，必须指定语言**（auto 报配置错误） | 不支持 |
 | 语音合成 | `azure-tts` | SSML `<speak><voice name="…">文本</voice></speak>`（文本做 XML 转义，`xml:lang` 取音色名的前缀），`X-Microsoft-OutputFormat: riff-24khz-16bit-mono-pcm`、`User-Agent: KikuCaption` → WAV | — |
@@ -342,7 +341,7 @@ Azure 预设固定用 `Ocp-Apim-Subscription-Key: <密钥>` 认证（`kiku_ai::p
 
 聊天请求的体有两种：OpenAI 预设用 `max_completion_tokens` 且不发 `temperature`/`top_p`（GPT-5 系列拒绝 `max_tokens` 与非默认采样）；其他服务商与旧版相同。
 所有协议都要求 HTTPS（流式识别为 WSS）、响应大小上限、错误只记 de-identified 的 code；字幕段最长 120 秒（16 kHz WAV 120 秒约 3.8 MB）。
-替换（`Replacer`）、语言检测、翻译目标 = 界面语言等行为在协议之外，与之前相同。
+语言检测、翻译目标 = 界面语言等行为在协议之外，与之前相同；字幕不做任何词典替换。
 
 **预设**（2026-12-15 核对；页面无法直接访问的部分来自搜索引擎对官方文档的摘录，已在下表注明）
 
