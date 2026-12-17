@@ -1,5 +1,7 @@
 //! Online speaker labelling: a local voiceprint per finished utterance, clustered by cosine
-//! similarity into "S1", "S2", ... Embeddings live only in memory for one meeting / file.
+//! similarity into "S1", "S2", ... The clusterer keeps every embedding in memory for one meeting
+//! or file. Remembering a named voice on disk is opt-in and lives outside this crate; it only
+//! observes [`ClusterNote`]s.
 
 use crate::engines::SpeakerEmbedder;
 use crate::SAMPLE_RATE;
@@ -10,6 +12,28 @@ use std::time::Duration;
 /// the label of the previous labelled segment (`None` before the first one) and never move a
 /// centroid.
 pub const MIN_SPEAKER_SEGMENT: Duration = Duration::from_secs(1);
+
+/// A centroid update is worth matching against remembered voices when its direction moves this
+/// far: cosine with the previous centroid drops below 0.99 (about 8°). Smaller steps, which are
+/// the common case once a cluster has a few utterances, do not trigger a comparison.
+pub const CENTROID_NOTABLE_COSINE: f32 = 0.99;
+
+/// Fired after an embedding is accepted into a cluster. Matching remembered names should run
+/// only when [`Self::created`] or [`Self::notable`] is set; the centroid is still current either way.
+#[derive(Debug, Clone)]
+pub struct ClusterNote {
+    pub label: String,
+    /// L2-normalised running-mean centroid.
+    pub centroid: Vec<f32>,
+    /// Embeddings merged into `centroid` (the enrollment weight).
+    pub weight: u32,
+    pub created: bool,
+    pub notable: bool,
+}
+
+/// Called on the labelling task after each accepted embedding. Must stay cheap: copy the centroid
+/// and, when `created || notable`, hand the note to another task. Do not run file or DPAPI work here.
+pub type SpeakerNotify = std::sync::Arc<dyn Fn(ClusterNote) + Send + Sync>;
 
 /// Online clustering over L2-normalised embeddings with running-mean centroids.
 ///
@@ -22,12 +46,13 @@ pub struct SpeakerClusterer {
     pub max_speakers: usize,
     /// Sum of the normalised embeddings per speaker (the direction of the running mean).
     sums: Vec<Vec<f32>>,
+    counts: Vec<u32>,
     last: Option<usize>,
 }
 
 impl SpeakerClusterer {
     pub fn new(threshold: f32, max_speakers: usize) -> Self {
-        Self { threshold, max_speakers: max_speakers.max(1), sums: Vec::new(), last: None }
+        Self { threshold, max_speakers: max_speakers.max(1), sums: Vec::new(), counts: Vec::new(), last: None }
     }
 
     pub fn speaker_count(&self) -> usize {
@@ -42,9 +67,14 @@ impl SpeakerClusterer {
     /// Assigns one embedding to a speaker and returns its label. A zero / non-finite or
     /// dimension-mismatched embedding is ignored and yields [`Self::last_label`].
     pub fn assign(&mut self, embedding: &[f32]) -> Option<String> {
-        let Some(v) = normalized(embedding) else { return self.last_label() };
+        self.assign_tracking(embedding).0
+    }
+
+    /// Like [`Self::assign`], plus a [`ClusterNote`] when the embedding was accepted.
+    pub fn assign_tracking(&mut self, embedding: &[f32]) -> (Option<String>, Option<ClusterNote>) {
+        let Some(v) = normalized(embedding) else { return (self.last_label(), None) };
         if self.sums.first().is_some_and(|s| s.len() != v.len()) {
-            return self.last_label();
+            return (self.last_label(), None);
         }
         let best = self
             .sums
@@ -56,14 +86,30 @@ impl SpeakerClusterer {
             Some((i, sim)) if sim >= self.threshold || self.sums.len() >= self.max_speakers => i,
             _ => {
                 self.sums.push(vec![0.0; v.len()]);
+                self.counts.push(0);
                 self.sums.len() - 1
             }
         };
+        let created = self.counts[index] == 0;
+        let previous = if created { None } else { unit(&self.sums[index]) };
         for (s, x) in self.sums[index].iter_mut().zip(&v) {
             *s += x;
         }
+        self.counts[index] = self.counts[index].saturating_add(1);
         self.last = Some(index);
-        Some(label(index))
+        let Some(centroid) = unit(&self.sums[index]) else {
+            return (Some(label(index)), None);
+        };
+        let notable = created
+            || previous.as_ref().is_none_or(|prev| dot(prev, &centroid) < CENTROID_NOTABLE_COSINE);
+        let note = ClusterNote {
+            label: label(index),
+            centroid,
+            weight: self.counts[index],
+            created,
+            notable,
+        };
+        (Some(note.label.clone()), Some(note))
     }
 }
 
@@ -77,12 +123,21 @@ fn normalized(v: &[f32]) -> Option<Vec<f32>> {
 }
 
 /// Cosine between a unit vector and the mean direction of a centroid sum.
-fn cosine_to_centroid(sum: &[f32], unit: &[f32]) -> f32 {
+fn cosine_to_centroid(sum: &[f32], unit_vec: &[f32]) -> f32 {
     let norm = sum.iter().map(|x| x * x).sum::<f32>().sqrt();
     if norm <= 1e-12 {
         return -1.0;
     }
-    sum.iter().zip(unit).map(|(a, b)| a * b).sum::<f32>() / norm
+    sum.iter().zip(unit_vec).map(|(a, b)| a * b).sum::<f32>() / norm
+}
+
+fn unit(sum: &[f32]) -> Option<Vec<f32>> {
+    let norm = sum.iter().map(|x| x * x).sum::<f32>().sqrt();
+    (norm.is_finite() && norm > 1e-12).then(|| sum.iter().map(|x| x / norm).collect())
+}
+
+fn dot(a: &[f32], b: &[f32]) -> f32 {
+    a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
 /// Speaker labelling configuration: the embedder plus the clustering parameters.
@@ -93,11 +148,14 @@ pub struct SpeakerConfig {
     pub threshold: f32,
     /// appsettings `MaxSpeakers`, 8.
     pub max_speakers: usize,
+    /// Optional observer for remembered-voice matching. Unset for file transcription and for
+    /// meetings that must stay voiceprint-free.
+    pub notify: Option<SpeakerNotify>,
 }
 
 impl SpeakerConfig {
     pub fn new(embedder: Arc<dyn SpeakerEmbedder>) -> Self {
-        Self { embedder, threshold: 0.6, max_speakers: 8 }
+        Self { embedder, threshold: 0.6, max_speakers: 8, notify: None }
     }
 }
 
@@ -105,11 +163,16 @@ impl SpeakerConfig {
 pub(crate) struct SpeakerLabeler {
     embedder: Arc<dyn SpeakerEmbedder>,
     clusterer: SpeakerClusterer,
+    notify: Option<SpeakerNotify>,
 }
 
 impl SpeakerLabeler {
     pub(crate) fn new(config: &SpeakerConfig) -> Self {
-        Self { embedder: config.embedder.clone(), clusterer: SpeakerClusterer::new(config.threshold, config.max_speakers) }
+        Self {
+            embedder: config.embedder.clone(),
+            clusterer: SpeakerClusterer::new(config.threshold, config.max_speakers),
+            notify: config.notify.clone(),
+        }
     }
 
     /// Labels one utterance (16 kHz f32 samples). Embedding failures are logged and yield the
@@ -120,7 +183,7 @@ impl SpeakerLabeler {
         }
         let embedder = self.embedder.clone();
         match tokio::task::spawn_blocking(move || embedder.embed(&samples)).await {
-            Ok(Ok(embedding)) => self.clusterer.assign(&embedding),
+            Ok(Ok(embedding)) => self.accept(&embedding),
             Ok(Err(e)) => {
                 tracing::warn!(code = %e.code, "speaker embedding failed");
                 self.clusterer.last_label()
@@ -139,12 +202,22 @@ impl SpeakerLabeler {
             return self.clusterer.last_label();
         }
         match self.embedder.embed(samples) {
-            Ok(embedding) => self.clusterer.assign(&embedding),
+            Ok(embedding) => self.accept(&embedding),
             Err(e) => {
                 tracing::warn!(code = %e.code, "speaker embedding failed");
                 self.clusterer.last_label()
             }
         }
+    }
+
+    fn accept(&mut self, embedding: &[f32]) -> Option<String> {
+        let (label, note) = self.clusterer.assign_tracking(embedding);
+        if let Some(note) = note
+            && let Some(notify) = &self.notify
+        {
+            notify(note);
+        }
+        label
     }
 }
 
@@ -180,6 +253,35 @@ pub(crate) mod tests {
         assert_eq!(c.assign(&[f32::NAN, 1.0]).as_deref(), Some("S1"));
         assert_eq!(c.assign(&[1.0, 0.0, 0.0]).as_deref(), Some("S1")); // wrong dimension
         assert_eq!(c.speaker_count(), 1);
+    }
+
+    #[test]
+    fn notes_fire_when_a_cluster_is_created_or_its_centroid_moves() {
+        let mut c = SpeakerClusterer::new(0.6, 8);
+        let (label, note) = c.assign_tracking(&[1.0, 0.0]);
+        assert_eq!(label.as_deref(), Some("S1"));
+        let note = note.unwrap();
+        assert!(note.created && note.notable && note.weight == 1);
+
+        // Almost the same direction: the centroid barely moves, so matching can wait.
+        let (_, quiet) = c.assign_tracking(&[1.0, 0.01]);
+        let quiet = quiet.unwrap();
+        assert!(!quiet.created && !quiet.notable && quiet.weight == 2);
+
+        // Still the same speaker (cos ≈ 0.71) but the centroid turns. That is worth another match.
+        let (_, moved) = c.assign_tracking(&[0.71, 0.71]);
+        let moved = moved.unwrap();
+        assert_eq!(moved.label, "S1");
+        assert!(!moved.created && moved.notable);
+
+        let mut notable = 0;
+        let mut c = SpeakerClusterer::new(0.6, 8);
+        for _ in 0..30 {
+            if c.assign_tracking(&[1.0, 0.02]).1.is_some_and(|n| n.notable) {
+                notable += 1;
+            }
+        }
+        assert!(notable < 5, "a stable voice notified {notable} times in 30 utterances");
     }
 
     #[test]

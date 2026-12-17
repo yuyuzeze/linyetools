@@ -18,6 +18,8 @@ export interface Settings {
   LocalRecognitionLanguage: string;
   /** Local voiceprint labels ("S1", "S2", …) in both caption modes. */
   SpeakerLabels: boolean;
+  /** Remember named speakers' voiceprints on this PC. Off by default. */
+  RememberSpeakerVoices: boolean;
   FFmpegPath: string | null;
   CaptureType: string;
   CaptureTarget: string | null;
@@ -67,6 +69,13 @@ export interface Settings {
   VoiceMinHoldMs: number;
   VoiceMaxHoldSeconds: number;
   [key: string]: unknown;
+}
+
+/** A person remembered across meetings (`voiceprints.bin`). */
+export interface VoiceprintInfo {
+  name: string;
+  updatedAtMs: number;
+  meetingCount: number;
 }
 
 export interface Meeting {
@@ -452,6 +461,10 @@ export const api = {
   speakerNames: (sessionId: string) => invoke<Record<string, string>>("get_speaker_names", { sessionId }),
   setSpeakerNames: (sessionId: string, names: Record<string, string>) =>
     invoke<Record<string, string>>("set_speaker_names", { sessionId, names }),
+  voiceprints: () => invoke<VoiceprintInfo[]>("list_voiceprints"),
+  renameVoiceprint: (from: string, to: string) => invoke<VoiceprintInfo[]>("rename_voiceprint", { from, to }),
+  deleteVoiceprint: (name: string) => invoke<VoiceprintInfo[]>("delete_voiceprint", { name }),
+  deleteAllVoiceprints: () => invoke<void>("delete_all_voiceprints"),
 
   showOverlay: () => invoke<void>("show_overlay"),
   hideOverlay: () => invoke<void>("hide_overlay"),

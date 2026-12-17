@@ -17,7 +17,7 @@ use kiku_sherpa::{
 };
 use kiku_speech::{
     ApiPipelineOptions, CaptionEngine, FileBackend, LocalVadOptions, LocalVadPipeline, ReplacingTranscriber, SegmentTranscriber,
-    SegmentedApiPipeline, SpeakerConfig, SpeakerEmbedder, SpeechError, SpeechOptions, SpeechOptionsProvider,
+    SegmentedApiPipeline, SpeakerConfig, SpeakerEmbedder, SpeakerNotify, SpeechError, SpeechOptions, SpeechOptionsProvider,
     SpeechRecognizerPrewarmer, StreamingApiPipeline, TranscriberLoader, VadFactory, VoiceActivityDetector,
 };
 use kiku_storage::{Exporter, SessionRecorder, StorageOptions, TranscriptStore};
@@ -126,6 +126,9 @@ pub struct AppState {
     /// `Translation.MaxConcurrency` / `SourceLanguage` from appsettings.json.
     translation_defaults: (usize, String),
     pub live: Mutex<Option<Live>>,
+    /// Voiceprints of the latest group meeting that is allowed to remember them.
+    /// Kept after the meeting stops so a rename still enrolls, until the next such meeting.
+    pub voices: Mutex<Option<Arc<crate::voice_memory::MeetingVoices>>>,
     pub download_cancel: Mutex<CancellationToken>,
     pub meter: kiku_audio::meter::LevelMeter,
     pub minimum_free_gb: f64,
@@ -265,6 +268,7 @@ impl AppState {
             speech,
             translation_defaults,
             live: Mutex::new(None),
+            voices: Mutex::new(None),
             download_cancel: Mutex::new(CancellationToken::new()),
             meter: kiku_audio::meter::LevelMeter::default(),
             minimum_free_gb: config.storage.minimum_free_space_gb,
@@ -377,11 +381,11 @@ impl AppState {
     }
 
     /// The engine for the current settings. Local mode keeps the prewarmer; API mode does not.
-    pub(crate) async fn caption_engine(&self) -> Result<CaptionEngine, String> {
+    pub(crate) async fn caption_engine(&self, notify: Option<SpeakerNotify>) -> Result<CaptionEngine, String> {
         let settings = self.settings();
         self.sync_api_settings(&settings);
         self.ensure_runtime().await?;
-        let speakers = self.speakers_for(&settings).await;
+        let speakers = self.speakers_for(&settings, notify).await;
         let provider = self.provider_for(&settings);
         match settings.caption_mode {
             CaptionMode::LocalCtc => Ok(CaptionEngine::Local(self.local_pipeline(provider, speakers)?)),
@@ -430,7 +434,7 @@ impl AppState {
         }
         let guard = self.guard(ids);
         let vad = self.vad_factory()?;
-        let speakers = self.speakers_for(&settings).await;
+        let speakers = self.speakers_for(&settings, None).await;
         let provider = self.provider_for(&settings);
         let backend = match settings.caption_mode {
             CaptionMode::LocalCtc => {
@@ -558,7 +562,7 @@ impl AppState {
 
     /// Speaker labels when the setting is on and the model is on disk. A load failure is logged
     /// and captions continue without labels (preflight already warned).
-    async fn speakers_for(&self, settings: &UserSettings) -> Option<SpeakerConfig> {
+    async fn speakers_for(&self, settings: &UserSettings, notify: Option<SpeakerNotify>) -> Option<SpeakerConfig> {
         if !settings.speaker_labels {
             return None;
         }
@@ -572,7 +576,10 @@ impl AppState {
         let threshold = self.speaker_threshold;
         let max_speakers = self.max_speakers;
         match tokio::task::spawn_blocking(move || load_speaker(&sherpa, path, threads, threshold, max_speakers)).await {
-            Ok(Ok(config)) => Some(config),
+            Ok(Ok(mut config)) => {
+                config.notify = notify;
+                Some(config)
+            }
             Ok(Err(e)) => {
                 tracing::warn!(code = %e.code, error = %e, "speaker model failed to load");
                 None
