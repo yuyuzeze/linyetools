@@ -244,17 +244,9 @@
         <span>{t("General.SentenceSplitHint")}</span>
       </div>
       <label class="field">
-        <span>{t("General.DefaultRecordingTarget")}</span>
-        <select bind:value={draft.CaptureType}>
-          <option value="screen">{t("Capture.screen")}</option>
-          <option value="window">{t("Capture.window")}</option>
-        </select>
-      </label>
-      <label class="field">
         <span>{t("General.OutputDirectory")}</span>
         <input bind:value={draft.OutputDirectory} placeholder={app.outputRoot} />
       </label>
-      <label class="check"><input type="checkbox" bind:checked={draft.MinimizeToTray} /> {t("General.MinimizeToTray")}</label>
       <label class="check"><input type="checkbox" bind:checked={draft.CloseToTray} /> {t("General.CloseToTray")}</label>
       <div class="row">
         {#if status}<span class="small {status.kind === 'bad' ? 'bad' : 'muted'}">{status.text}</span>{/if}

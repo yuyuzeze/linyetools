@@ -516,6 +516,9 @@
         {@const ready = cfg.status.find((x) => x.feature === f)?.ready}
         {@const compatible = cfg.providers.filter((v) => serves(v.provider, f))}
         {@const prim = cfg.providers.find((v) => v.provider.Id === primary)?.provider}
+        {@const followId = prim && serves(prim, f) ? primary : (compatible[0]?.provider.Id ?? primary)}
+        <!-- The provider the first option already follows isn't listed again, unless it is pinned. -->
+        {@const others = compatible.filter((v) => v.provider.Id !== followId || v.provider.Id === s.ProviderId)}
         <div class="feature card">
           <div class="row">
             <strong>{t(`Api.Feature.${f}`)}</strong>
@@ -535,8 +538,8 @@
                   onFeatureProviderChange(f, previous);
                 }}
               >
-                <option value="">{t("Api.UsePrimary", providerName(prim && serves(prim, f) ? primary : (compatible[0]?.provider.Id ?? primary)))}</option>
-                {#each compatible as v (v.provider.Id)}<option value={v.provider.Id}>{providerName(v.provider.Id)}</option>{/each}
+                <option value="">{t("Api.UsePrimary", providerName(followId))}</option>
+                {#each others as v (v.provider.Id)}<option value={v.provider.Id}>{providerName(v.provider.Id)}</option>{/each}
                 {#if s.ProviderId && !compatible.some((v) => v.provider.Id === s.ProviderId)}
                   <option value={s.ProviderId}>{providerName(s.ProviderId)}</option>
                 {/if}

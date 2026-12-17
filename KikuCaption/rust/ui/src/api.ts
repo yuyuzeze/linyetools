@@ -25,7 +25,6 @@ export interface Settings {
   RecordSystemAudio: boolean;
   RecordMicrophone: boolean;
   MicrophoneDeviceId: string | null;
-  MinimizeToTray: boolean;
   CloseToTray: boolean;
   EnableSpeechRecognition: boolean;
   SummaryOutputLanguage: string | null;

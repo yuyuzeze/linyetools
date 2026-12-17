@@ -72,10 +72,8 @@ fn main() {
                 return;
             }
             if let WindowEvent::Resized(_) = event {
-                // Minimizing hides to the tray when MinimizeToTray is on (the tray restores it).
-                if window.is_minimized().unwrap_or(false)
-                    && window.state::<AppState>().settings().minimize_to_tray
-                {
+                // Minimizing always hides to the tray (the tray restores it).
+                if window.is_minimized().unwrap_or(false) {
                     let _ = window.hide();
                 }
                 return;
