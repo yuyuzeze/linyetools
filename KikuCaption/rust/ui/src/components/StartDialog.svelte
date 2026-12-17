@@ -163,6 +163,7 @@
     const known = new Set(items.map((item) => key(item.name)));
     const fresh = terms
       .filter((term) => term.name.trim() && !known.has(key(term.name)))
+      // Heard forms are hints for the minutes and the translation; they never rewrite a caption.
       .map((term) => ({ name: term.name.trim(), heard: term.heard ?? [], saveToDictionary: false, ticked: true, note: term.note }));
     items = [...items, ...fresh];
   }
@@ -240,7 +241,9 @@
 
   /** The merge preview follows every tick and every edited name. */
   $effect(() => {
-    const selected = items.filter((item) => item.ticked).map(({ name, heard }) => ({ name, heard, saveToDictionary: false }));
+    const selected = items
+      .filter((item) => item.ticked)
+      .map(({ name, heard }) => ({ name, heard, saveToDictionary: false }));
     const token = ++previewToken;
     if (selected.length === 0) {
       plan = null;
@@ -411,11 +414,17 @@
           {#each items as item, i (i)}
             <div class="term">
               <input type="checkbox" bind:checked={item.ticked} aria-label={t("Materials.UseTerm")} />
-              <input class="grow" bind:value={item.name} aria-label={t("Materials.TermName")} />
-              <label class="check small" title={t("Materials.AlsoSaveHint")}>
-                <input type="checkbox" bind:checked={item.saveToDictionary} /> {t("Materials.AlsoSave")}
-              </label>
-              {#if stateLabel(i)}<span class="chip small">{stateLabel(i)}</span>{/if}
+              <div class="grow">
+                <div class="row">
+                  <input class="grow" bind:value={item.name} aria-label={t("Materials.TermName")} />
+                  <label class="check small" title={t("Materials.AlsoSaveHint")}>
+                    <input type="checkbox" bind:checked={item.saveToDictionary} /> {t("Materials.AlsoSave")}
+                  </label>
+                  {#if stateLabel(i)}<span class="chip small">{stateLabel(i)}</span>{/if}
+                </div>
+                {#if item.note}<p class="small muted note">{item.note}</p>{/if}
+                {#if item.heard.length}<p class="small muted note">{t("Materials.HeardHint", item.heard.join(" / "))}</p>{/if}
+              </div>
             </div>
           {/each}
         </div>
@@ -535,11 +544,19 @@
   }
   .term {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     gap: 6px;
   }
   .term .grow {
     min-width: 0;
+  }
+  .term > div {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+  }
+  .term .note {
+    margin: 0;
   }
   ul.notice {
     margin: 0;

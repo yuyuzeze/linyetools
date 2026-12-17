@@ -69,9 +69,10 @@
     }
   }
 
-  async function addTerm(name: string, heard: string[]) {
+  /** 加入词典: only the spelling goes into the dictionary; the heard forms are not entries. */
+  async function addTerm(name: string) {
     try {
-      const dict = await api.minutesAddTerm(meeting.id, name, heard);
+      const dict = await api.minutesAddTerm(meeting.id, name);
       added[name] = true;
       app.notify(t("Minutes.TermAdded", name, dict));
       load();
@@ -232,7 +233,7 @@
                 <span><strong>{term.name}</strong>{#if term.note} — {names(term.note)}{/if}
                   {#if term.heard.length}<span class="small muted">（{t("Minutes.Heard")} {term.heard.join("、")}）</span>{/if}</span>
                 <span class="spacer"></span>
-                <button class="small" disabled={added[term.name]} onclick={() => addTerm(term.name, term.heard)}>
+                <button class="small" disabled={added[term.name]} onclick={() => addTerm(term.name)}>
                   {added[term.name] ? t("Minutes.TermAddedShort") : t("Minutes.AddToDictionary")}
                 </button>
               </li>

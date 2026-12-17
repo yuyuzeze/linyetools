@@ -239,9 +239,10 @@ export interface CapturePreview {
   thumbnail: string | null;
 }
 
-export interface HotwordReplacement {
-  hotword: string;
-  replacement: string;
+/** A known misrecognition kept as a hint for the minutes and the translation. Never applied to the captions. */
+export interface Misheard {
+  heard: string;
+  name: string;
 }
 
 export interface Dictionary {
@@ -250,8 +251,8 @@ export interface Dictionary {
   languageCode: string;
   initialPrompt?: string | null;
   hotwords: string[];
-  /** Display forms, keyed by the hotword without its ` :score` suffix. */
-  replacements?: HotwordReplacement[];
+  /** Read-only hints from older files (misheard form → correct spelling); carried through on save. */
+  misheard?: Misheard[];
   isBuiltIn: boolean;
   createdAt?: string;
   updatedAt?: string;
@@ -441,7 +442,7 @@ export interface StartOptions {
 /** 会前资料: one term of the start dialog's checklist. */
 export interface MaterialInput {
   name: string;
-  /** Forms a recognizer is likely to produce; each becomes a replacement row (heard → name). */
+  /** Forms a recognizer is likely to produce instead of `name`. Hints for the minutes and the translation only. */
   heard: string[];
   /** 「同时存入词典」: also add it to the active user dictionary. */
   saveToDictionary: boolean;
@@ -467,9 +468,9 @@ export type MaterialTermState = "present" | "duplicate" | "accepted" | "overLimi
 /** The active dictionary with the meeting's terms layered after it. */
 export interface MaterialMergePlan {
   hotwords: string[];
-  replacements: HotwordReplacement[];
   /** One entry per candidate, in input order. */
   states: MaterialTermState[];
+  /** The accepted terms with their heard hints. */
   temp: { name: string; heard: string[] }[];
   /** Free term slots after the merge. */
   remaining: number;
@@ -503,7 +504,7 @@ export const api = {
   minutes: (sessionId: string) => invoke<MinutesView>("minutes_get", { sessionId }),
   minutesGenerate: (sessionId: string, reset: boolean) => invoke<void>("minutes_generate", { sessionId, reset }),
   /** Adds a glossary term to the active dictionary; returns the dictionary name. */
-  minutesAddTerm: (sessionId: string, name: string, heard: string[]) => invoke<string>("minutes_add_term", { sessionId, name, heard }),
+  minutesAddTerm: (sessionId: string, name: string) => invoke<string>("minutes_add_term", { sessionId, name }),
 
   /** 会前资料: reads one .txt / .md / .docx / .pptx locally. */
   materialsReadFile: (path: string) => invoke<MaterialText>("materials_read_file", { path }),
