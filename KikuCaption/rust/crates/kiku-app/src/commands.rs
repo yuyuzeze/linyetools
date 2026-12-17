@@ -366,6 +366,7 @@ pub(crate) fn get_speaker_names(
 
 /// Replaces this meeting's display names and tells every window to reload them.
 /// The payload of `speaker-names-changed` is the meeting id.
+/// When this meeting is remembering voices, a new name enrolls that label's centroid.
 #[tauri::command]
 pub(crate) fn set_speaker_names(
     app: AppHandle,
@@ -374,10 +375,53 @@ pub(crate) fn set_speaker_names(
     names: std::collections::HashMap<String, String>,
 ) -> Res<std::collections::HashMap<String, String>> {
     let (sid, dir) = meeting_dir(&state, &session_id)?;
-    kiku_storage::save_speaker_names(&dir, &names).map_err(|e| e.to_string())?;
-    let saved = kiku_storage::load_speaker_names(&dir);
+    let voices = state.voices.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    let saved = if let Some(voices) = voices.as_ref().filter(|v| v.session_id == sid && v.active()) {
+        voices.save_names_and_enroll(&names)?
+    } else {
+        kiku_storage::save_speaker_names(&dir, &names).map_err(|e| e.to_string())?;
+        kiku_storage::load_speaker_names(&dir)
+    };
     let _ = app.emit("speaker-names-changed", kiku_core::id_n(&sid));
     Ok(saved)
+}
+
+fn remembered_voices(state: &AppState) -> Option<std::sync::Arc<crate::voice_memory::MeetingVoices>> {
+    state.voices.lock().unwrap_or_else(|p| p.into_inner()).clone()
+}
+
+/// People whose voice was remembered on this PC. Empty when the switch has never enrolled anyone.
+#[tauri::command]
+pub(crate) fn list_voiceprints(state: State<AppState>) -> Res<Vec<kiku_config::VoiceprintInfo>> {
+    let voices = remembered_voices(&state);
+    crate::voice_memory::list(voices.as_deref()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub(crate) fn rename_voiceprint(
+    app: AppHandle,
+    state: State<AppState>,
+    from: String,
+    to: String,
+) -> Res<Vec<kiku_config::VoiceprintInfo>> {
+    let voices = remembered_voices(&state);
+    crate::voice_memory::rename(voices.as_deref(), &app, &from, &to).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub(crate) fn delete_voiceprint(
+    app: AppHandle,
+    state: State<AppState>,
+    name: String,
+) -> Res<Vec<kiku_config::VoiceprintInfo>> {
+    let voices = remembered_voices(&state);
+    crate::voice_memory::delete(voices.as_deref(), &app, &name).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub(crate) fn delete_all_voiceprints(app: AppHandle, state: State<AppState>) -> Res<()> {
+    let voices = remembered_voices(&state);
+    crate::voice_memory::delete_all(voices.as_deref(), &app).map_err(|e| e.to_string())
 }
 
 /// The id and folder of a stored meeting.

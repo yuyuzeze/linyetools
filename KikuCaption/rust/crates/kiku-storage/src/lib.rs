@@ -4,12 +4,14 @@
 
 mod deletion;
 mod disk;
+pub mod materials;
 pub mod meta;
 mod export;
 mod paths;
 mod recorder;
 mod recovery;
 mod repo;
+mod search;
 pub mod speakers;
 
 pub use deletion::{delete_session, purge_quarantine};
@@ -19,6 +21,10 @@ pub use paths::{build_directory_name, build_session_directory, ensure_within_roo
 pub use recorder::{RecorderEvent, SessionRecorder};
 pub use recovery::{recover, RecoveryResult};
 pub use repo::{TranscriptStore, SCHEMA_VERSION};
+pub use search::{
+    SearchHit, SearchPage, SearchSessionRef, SideDoc, KIND_CAPTION, KIND_MINUTES, KIND_SPEAKER, KIND_TRANSLATION,
+    SEARCH_PAGE,
+};
 pub use speakers::{load_speaker_names, save_speaker_names};
 
 /// A storage failure with a stable code and a user-facing (Chinese) message.

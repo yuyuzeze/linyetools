@@ -18,6 +18,8 @@ export interface Settings {
   LocalRecognitionLanguage: string;
   /** Local voiceprint labels ("S1", "S2", …) in both caption modes. */
   SpeakerLabels: boolean;
+  /** Remember named speakers' voiceprints on this PC. Off by default. */
+  RememberSpeakerVoices: boolean;
   FFmpegPath: string | null;
   CaptureType: string;
   CaptureTarget: string | null;
@@ -67,6 +69,13 @@ export interface Settings {
   VoiceMinHoldMs: number;
   VoiceMaxHoldSeconds: number;
   [key: string]: unknown;
+}
+
+/** A person remembered across meetings (`voiceprints.bin`). */
+export interface VoiceprintInfo {
+  name: string;
+  updatedAtMs: number;
+  meetingCount: number;
 }
 
 export interface Meeting {
@@ -239,9 +248,10 @@ export interface CapturePreview {
   thumbnail: string | null;
 }
 
-export interface HotwordReplacement {
-  hotword: string;
-  replacement: string;
+/** A known misrecognition kept as a hint for the minutes and the translation. Never applied to the captions. */
+export interface Misheard {
+  heard: string;
+  name: string;
 }
 
 export interface Dictionary {
@@ -250,8 +260,8 @@ export interface Dictionary {
   languageCode: string;
   initialPrompt?: string | null;
   hotwords: string[];
-  /** Display forms, keyed by the hotword without its ` :score` suffix. */
-  replacements?: HotwordReplacement[];
+  /** Read-only hints from older files (misheard form → correct spelling); carried through on save. */
+  misheard?: Misheard[];
   isBuiltIn: boolean;
   createdAt?: string;
   updatedAt?: string;
@@ -408,6 +418,27 @@ export interface MinutesStatus {
   error: string;
 }
 
+export interface SearchHit {
+  sessionId: string;
+  startedAt: string;
+  meetingTitle: string;
+  kind: string;
+  section: string;
+  sourceId: string;
+  startMs: number;
+  speaker: string | null;
+  speakerName: string | null;
+  before: string;
+  matched: string;
+  after: string;
+}
+
+export interface SearchPage {
+  hits: SearchHit[];
+  hasMore: boolean;
+  liveSessionId: string | null;
+}
+
 export interface MinutesView {
   minutes: Minutes | null;
   names: Record<string, string>;
@@ -441,6 +472,47 @@ export interface StartOptions {
   microphoneDeviceId?: string | null;
   /** `single` | `group` (used by the minutes). */
   meetingType?: string;
+  /** 会前资料: the ticked terms of this meeting (temporary; never saved to the settings). */
+  materials?: MaterialInput[];
+}
+
+/** 会前资料: one term of the start dialog's checklist. */
+export interface MaterialInput {
+  name: string;
+  /** Forms a recognizer is likely to produce instead of `name`. Hints for the minutes and the translation only. */
+  heard: string[];
+  /** 「同时存入词典」: also add it to the active user dictionary. */
+  saveToDictionary: boolean;
+}
+
+/** The text of one dropped file, read locally. */
+export interface MaterialText {
+  text: string;
+  chars: number;
+  truncated: boolean;
+}
+
+/** One term the model found in the materials. */
+export interface ExtractedTerm {
+  name: string;
+  note?: string;
+  heard: string[];
+}
+
+/** What happens to one candidate term when merged into the active dictionary. */
+export type MaterialTermState = "present" | "duplicate" | "accepted" | "overLimit" | "invalid";
+
+/** The active dictionary with the meeting's terms layered after it. */
+export interface MaterialMergePlan {
+  hotwords: string[];
+  /** One entry per candidate, in input order. */
+  states: MaterialTermState[];
+  /** The accepted terms with their heard hints. */
+  temp: { name: string; heard: string[] }[];
+  /** Free term slots after the merge. */
+  remaining: number;
+  /** How many candidates do not take effect. */
+  overLimit: number;
 }
 
 export const api = {
@@ -454,11 +526,16 @@ export const api = {
   setLiveTranslation: (enabled: boolean) => invoke<void>("set_live_translation", { enabled }),
   recentMeetings: (limit = 30) => invoke<Meeting[]>("recent_meetings", { limit }),
   meetingDetail: (sessionId: string) => invoke<{ meeting: Meeting; segments: Segment[] }>("meeting_detail", { sessionId }),
+  searchMeetings: (query: string, offset = 0) => invoke<SearchPage>("search_meetings", { query, offset }),
   deleteMeeting: (sessionId: string) => invoke<void>("delete_meeting", { sessionId }),
   openPath: (path: string, select = false) => invoke<void>("open_path", { path, select }),
   speakerNames: (sessionId: string) => invoke<Record<string, string>>("get_speaker_names", { sessionId }),
   setSpeakerNames: (sessionId: string, names: Record<string, string>) =>
     invoke<Record<string, string>>("set_speaker_names", { sessionId, names }),
+  voiceprints: () => invoke<VoiceprintInfo[]>("list_voiceprints"),
+  renameVoiceprint: (from: string, to: string) => invoke<VoiceprintInfo[]>("rename_voiceprint", { from, to }),
+  deleteVoiceprint: (name: string) => invoke<VoiceprintInfo[]>("delete_voiceprint", { name }),
+  deleteAllVoiceprints: () => invoke<void>("delete_all_voiceprints"),
 
   showOverlay: () => invoke<void>("show_overlay"),
   hideOverlay: () => invoke<void>("hide_overlay"),
@@ -469,7 +546,18 @@ export const api = {
   minutes: (sessionId: string) => invoke<MinutesView>("minutes_get", { sessionId }),
   minutesGenerate: (sessionId: string, reset: boolean) => invoke<void>("minutes_generate", { sessionId, reset }),
   /** Adds a glossary term to the active dictionary; returns the dictionary name. */
-  minutesAddTerm: (sessionId: string, name: string, heard: string[]) => invoke<string>("minutes_add_term", { sessionId, name, heard }),
+  minutesAddTerm: (sessionId: string, name: string) => invoke<string>("minutes_add_term", { sessionId, name }),
+
+  /** 会前资料: reads one .txt / .md / .docx / .pptx locally. */
+  materialsReadFile: (path: string) => invoke<MaterialText>("materials_read_file", { path }),
+  /** Sends the text to the meeting-summary API and returns the terms it found. */
+  materialsExtractTerms: (text: string) => invoke<ExtractedTerm[]>("materials_extract_terms", { text }),
+  /** How the ticked terms merge into the active dictionary (limits, duplicates, capacity). */
+  materialsPreview: (items: MaterialInput[]) => invoke<MaterialMergePlan>("materials_preview", { items }),
+  /** Manual entry: one term per line, same formats as the dictionary paste. */
+  materialsParseLines: (text: string) => invoke<MaterialInput[]>("materials_parse_lines", { text }),
+  /** The native file picker; returns the chosen paths. */
+  materialsPickFiles: () => invoke<string[]>("materials_pick_files"),
   wavStart: () => invoke<WavStatus>("wav_capture_start"),
   wavStatus: () => invoke<WavStatus>("wav_capture_status"),
   wavStop: () => invoke<WavStatus>("wav_capture_stop"),

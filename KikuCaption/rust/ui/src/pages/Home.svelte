@@ -206,6 +206,7 @@
 
     <span class="spacer"></span>
 
+    <button title={t("Search.ShortcutHint")} onclick={() => app.openSearch()}>{t("Search.Open")}</button>
     <button onclick={toggleOverlay}>{app.overlayVisible ? t("Home.HideOverlay") : t("Home.ShowOverlay")}</button>
     {#if running}
       <button class="danger solid" disabled={busy || app.session === "Stopping"} onclick={stop}>{t("Home.Stop")}</button>

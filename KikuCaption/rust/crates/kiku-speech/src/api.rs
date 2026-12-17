@@ -326,7 +326,7 @@ impl ApiWorker {
             };
             let handle = self.inflight.spawn(async move {
                 let started = Instant::now();
-                let result = transcriber.transcribe(&job.pcm, &context).await.map(|t| context.finish(t));
+                let result = transcriber.transcribe(&job.pcm, &context).await;
                 Done {
                     seq: job.seq,
                     start: job.start,

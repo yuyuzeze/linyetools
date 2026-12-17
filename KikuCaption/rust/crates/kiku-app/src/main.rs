@@ -6,13 +6,16 @@ mod commands;
 mod host;
 mod i18n;
 mod logging;
+mod materials;
 mod minutes;
+mod search;
 #[cfg(test)]
 mod smoke;
 mod state;
 mod tray;
 mod views;
 mod voice;
+mod voice_memory;
 mod voice_setup;
 
 use state::AppState;
@@ -126,10 +129,15 @@ fn main() {
             commands::set_live_translation,
             commands::recent_meetings,
             commands::meeting_detail,
+            search::search_meetings,
             commands::delete_meeting,
             commands::open_path,
             commands::get_speaker_names,
             commands::set_speaker_names,
+            commands::list_voiceprints,
+            commands::rename_voiceprint,
+            commands::delete_voiceprint,
+            commands::delete_all_voiceprints,
             commands::overlay_visible,
             commands::show_overlay,
             commands::hide_overlay,
@@ -138,6 +146,11 @@ fn main() {
             minutes::minutes_get,
             minutes::minutes_generate,
             minutes::minutes_add_term,
+            materials::materials_read_file,
+            materials::materials_extract_terms,
+            materials::materials_preview,
+            materials::materials_parse_lines,
+            materials::materials_pick_files,
             commands::wav_capture_start,
             commands::wav_capture_status,
             commands::wav_capture_stop,

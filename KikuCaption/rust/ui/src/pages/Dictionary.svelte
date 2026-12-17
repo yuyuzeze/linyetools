@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, errorText, localLanguage, type Dictionary, type HotwordReplacement, type ModelStatus } from "../api";
+  import { api, errorText, localLanguage, type Dictionary, type ModelStatus } from "../api";
   import { langName, t } from "../i18n.svelte";
   import { app } from "../store.svelte";
   import Modal from "../components/Modal.svelte";
@@ -20,14 +20,14 @@
       : localLanguage(app.settings?.LocalRecognitionLanguage),
   );
   let models = $state<ModelStatus[]>([]);
-  /** The local model of this language decodes greedily: hotwords only drive replacements and API hints. */
-  const replacementsOnly = $derived(models.some((m) => m.kind === "LocalAsrModel" && m.language === language && m.supportsHotwords === false));
+  /** The local model of this language decodes greedily: hotwords only reach the API hints and the glossaries. */
+  const noHotwordDecoding = $derived(models.some((m) => m.kind === "LocalAsrModel" && m.language === language && m.supportsHotwords === false));
   let list = $state<Dictionary[]>([]);
   let activeId = $state("");
   let selected = $state<Dictionary | null>(null);
   let name = $state("");
   let prompt = $state("");
-  type Row = { hotword: string; replacement: string };
+  type Row = { hotword: string };
   let rows = $state<Row[]>([]);
   let pasteOpen = $state(false);
   let pasteText = $state("");
@@ -47,34 +47,31 @@
     return t;
   }
 
-  /** `hotword`, `hotword<TAB>replacement` or `hotword = replacement` (kiku-core `parse_entry_line`). */
+  /**
+   * One pasted line -> the term it contributes (kiku-core `import_term`). One term per line; the
+   * old `hotword = replacement` / `hotword<TAB>replacement` form imports the replacement value.
+   */
   function parseLine(line: string): Row | null {
     const l = line.replace(/^\uFEFF/, "").trim();
     if (!l || l.startsWith("#")) return null;
     const cut = l.includes("\t") ? l.indexOf("\t") : l.indexOf("=");
-    const row = cut >= 0 ? { hotword: l.slice(0, cut).trim(), replacement: l.slice(cut + 1).trim() } : { hotword: l, replacement: "" };
-    return row.hotword ? row : null;
+    if (cut < 0) return { hotword: l };
+    const hotword = l.slice(0, cut).trim();
+    if (!hotword) return null;
+    return { hotword: l.slice(cut + 1).trim() || hotword };
   }
 
   function rowsOf(d: Dictionary | null): Row[] {
-    if (!d) return [];
-    return d.hotwords.map((h) => ({
-      hotword: h,
-      replacement: d.replacements?.find((r) => r.hotword === bare(h))?.replacement ?? "",
-    }));
+    return d ? d.hotwords.map((hotword) => ({ hotword })) : [];
   }
 
   function key(list: Row[]): string {
-    return JSON.stringify(list.filter((r) => r.hotword.trim()).map((r) => [r.hotword.trim(), r.replacement.trim()]));
+    return JSON.stringify(list.map((r) => r.hotword.trim()).filter(Boolean));
   }
 
   const terms = $derived(rows.map((r) => r.hotword.trim()).filter(Boolean));
-  const replacements = $derived<HotwordReplacement[]>(
-    rows.filter((r) => r.hotword.trim() && r.replacement.trim()).map((r) => ({ hotword: bare(r.hotword), replacement: r.replacement.trim() })),
-  );
   const totalChars = $derived(terms.reduce((n, w) => n + w.length, 0));
   const longest = $derived(terms.reduce((n, w) => Math.max(n, w.length), 0));
-  const longReplacement = $derived(replacements.find((r) => r.replacement.length > MAX_TERM));
   const readOnly = $derived(selected?.isBuiltIn ?? false);
   const dirty = $derived(
     !!selected &&
@@ -82,25 +79,22 @@
       (name !== selected.name || prompt !== (selected.initialPrompt ?? "") || key(rows) !== key(rowsOf(selected))),
   );
 
-  /** Appends pasted lines; a hotword already in the table only gets its replacement updated. */
+  /** Appends pasted lines; a term already in the table is skipped. */
   function addLines(text: string) {
-    const next = rows.filter((r) => r.hotword.trim() || r.replacement.trim());
+    const next = rows.filter((r) => r.hotword.trim());
     for (const row of text.split(/\r?\n/).map(parseLine)) {
-      if (!row) continue;
-      const same = next.find((r) => bare(r.hotword) === bare(row.hotword));
-      if (same) {
-        if (row.replacement) same.replacement = row.replacement;
-      } else next.push(row);
+      if (!row || next.some((r) => bare(r.hotword) === bare(row.hotword))) continue;
+      next.push(row);
     }
     rows = next;
   }
 
-  /** Pasting several lines into a hotword cell adds them as rows. */
+  /** Pasting several lines into a cell adds them as rows. */
   function pasteIntoCell(e: ClipboardEvent, index: number) {
     const text = e.clipboardData?.getData("text") ?? "";
     if (!/\r?\n/.test(text.trim())) return;
     e.preventDefault();
-    if (!rows[index]?.hotword.trim() && !rows[index]?.replacement.trim()) rows = rows.filter((_, i) => i !== index);
+    if (!rows[index]?.hotword.trim()) rows = rows.filter((_, i) => i !== index);
     addLines(text);
   }
 
@@ -136,15 +130,13 @@
     error = "";
     if (!name.trim()) return ((error = t("Dict.Error.NameRequired")), false);
     if (name.trim().length > MAX_NAME) return ((error = t("Dict.Error.NameLength", name.trim().length, MAX_NAME)), false);
-    if (longReplacement)
-      return ((error = t("Dict.Error.ReplacementLength", longReplacement.replacement, longReplacement.replacement.length, MAX_TERM)), false);
     try {
+      // `misheard` is not editable here; it is carried through so a save never drops the hints.
       const saved = await api.saveDictionary({
         ...selected,
         name: name.trim(),
         initialPrompt: prompt.trim() || null,
         hotwords: terms,
-        replacements,
       });
       status = t("Dict.Saved");
       await reload(saved.id);
@@ -164,7 +156,7 @@
         languageCode: language,
         initialPrompt: base?.initialPrompt ?? null,
         hotwords: base ? [...base.hotwords] : [],
-        replacements: base?.replacements ? base.replacements.map((r) => ({ ...r })) : [],
+        misheard: base?.misheard ? base.misheard.map((m) => ({ ...m })) : [],
         isBuiltIn: false,
       };
       list = [...list, fresh];
@@ -245,7 +237,7 @@
     </label>
   </div>
   <p class="small muted">{t("Dict.Disclaimer")}</p>
-  {#if replacementsOnly}<p class="notice small">{t("Dict.NoHotwordDecoding", langName(language))}</p>{/if}
+  {#if noHotwordDecoding}<p class="notice small">{t("Dict.NoHotwordDecoding", langName(language))}</p>{/if}
 
   <div class="layout">
     <aside class="card side">
@@ -295,7 +287,6 @@
           <div class="table" class:over={terms.length > MAX_COUNT || totalChars > MAX_TOTAL || longest > MAX_TERM}>
             <div class="head">
               <span>{t("Dict.Col.Hotword")}</span>
-              <span>{t("Dict.Col.Replacement")}</span>
               <span></span>
             </div>
             {#each rows as row, i (i)}
@@ -306,7 +297,6 @@
                   class:over={row.hotword.trim().length > MAX_TERM}
                   onpaste={(e) => !readOnly && pasteIntoCell(e, i)}
                 />
-                <input bind:value={row.replacement} readonly={readOnly} class:over={row.replacement.trim().length > MAX_TERM} />
                 {#if !readOnly}
                   <button class="ghost small" title={t("Dict.RemoveRow")} aria-label={t("Dict.RemoveRow")} onclick={() => (rows = rows.filter((_, j) => j !== i))}
                     >×</button
@@ -319,12 +309,12 @@
           </div>
           {#if !readOnly}
             <div class="row">
-              <button class="small" onclick={() => (rows = [...rows, { hotword: "", replacement: "" }])}>{t("Dict.AddRow")}</button>
+              <button class="small" onclick={() => (rows = [...rows, { hotword: "" }])}>{t("Dict.AddRow")}</button>
               <button class="small" onclick={() => (pasteOpen = !pasteOpen)}>{t("Dict.Paste")}</button>
             </div>
             {#if pasteOpen}
               <p class="small muted">{t("Dict.PasteHint")}</p>
-              <textarea rows="5" bind:value={pasteText} placeholder={"ジェミニ = Gemini\nクロードコード\tClaude Code\n施策"}></textarea>
+              <textarea rows="5" bind:value={pasteText} placeholder={"Gemini\nClaude Code\n施策 :2.5"}></textarea>
               <div class="row">
                 <button
                   class="small primary"
@@ -457,7 +447,7 @@
   .head,
   .line {
     display: grid;
-    grid-template-columns: 1fr 1fr 32px;
+    grid-template-columns: 1fr 32px;
     gap: 6px;
     align-items: center;
   }

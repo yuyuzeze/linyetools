@@ -175,65 +175,14 @@ pub fn save(dir: &Path, minutes: &Minutes) -> std::io::Result<()> {
 
 // ----- dictionary -----
 
-/// The meeting language's active dictionary as the model sees it: authoritative spellings, and
-/// known mishearings (a dictionary replacement row: heard form → correct form).
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Glossary {
-    pub terms: Vec<String>,
-    pub corrections: Vec<(String, String)>,
-    /// Folded forms of every hotword and replacement, for [`drop_known_terms`].
-    known: Vec<String>,
-}
-
-impl Glossary {
-    pub fn from_dictionary(hotwords: &[String], replacements: &[kiku_core::hotwords::Replacement]) -> Self {
-        let terms = kiku_core::hotwords::display_terms(hotwords, replacements);
-        let corrections = replacements
-            .iter()
-            .filter(|r| fold_key(&r.hotword) != fold_key(&r.replacement))
-            .map(|r| (r.hotword.clone(), r.replacement.clone()))
-            .collect();
-        let mut known: Vec<String> = hotwords.iter().map(|h| fold_key(kiku_core::hotwords::bare(h))).collect();
-        known.extend(replacements.iter().map(|r| fold_key(&r.replacement)));
-        known.retain(|k| !k.is_empty());
-        Self { terms, corrections, known }
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.terms.is_empty()
-    }
-
-    pub fn knows(&self, name: &str) -> bool {
-        let key = fold_key(name);
-        !key.is_empty() && self.known.contains(&key)
-    }
-
-    fn prompt(&self) -> String {
-        if self.terms.is_empty() {
-            return String::new();
-        }
-        let mut out = format!("DICTIONARY (authoritative spellings): {}\n", self.terms.join(", "));
-        if !self.corrections.is_empty() {
-            let pairs: Vec<String> = self.corrections.iter().map(|(h, r)| format!("{h} → {r}")).collect();
-            out.push_str(&format!("Known mishearings: {}\n", pairs.join("; ")));
-        }
-        out
-    }
-}
+/// The meeting language's active dictionary plus the meeting's own terms, as the model sees them:
+/// authoritative spellings and known mishearings. Hints only — nothing rewrites the captions.
+pub use crate::glossary::Glossary;
 
 /// Case- and width-insensitive key: full-width ASCII folded to half-width, the ideographic space
-/// to a space, letters lower-cased, whitespace removed.
-pub fn fold_key(s: &str) -> String {
-    s.chars()
-        .map(|c| match c as u32 {
-            0xFF01..=0xFF5E => char::from_u32(c as u32 - 0xFEE0).unwrap_or(c),
-            0x3000 => ' ',
-            _ => c,
-        })
-        .flat_map(char::to_lowercase)
-        .filter(|c| !c.is_whitespace())
-        .collect()
-}
+/// to a space, letters lower-cased, whitespace removed. Lives in `kiku-core` so the meeting's
+/// temporary terms (see `kiku_core::materials`) compare the same way.
+pub use kiku_core::hotwords::fold_key;
 
 /// Drops terms the dictionary already has and duplicates (first one wins, misheard forms merged).
 pub fn drop_known_terms(terms: &mut Vec<Term>, glossary: &Glossary) {
@@ -1280,13 +1229,10 @@ mod tests {
         assert!(m.points.is_empty());
     }
 
-    fn replacement(h: &str, r: &str) -> kiku_core::hotwords::Replacement {
-        kiku_core::hotwords::Replacement { hotword: h.into(), replacement: r.into() }
-    }
-
     #[test]
     fn dictionary_goes_into_the_prompt_and_known_terms_are_dropped() {
-        let g = Glossary::from_dictionary(&["ジェミニ :2.0".into(), "Kubernetes".into()], &[replacement("ジェミニ", "Gemini")]);
+        // The dictionary holds the correct spelling; the katakana form is only a hint.
+        let g = Glossary::new(vec!["Gemini :2.0".into(), "Kubernetes".into()], vec![("ジェミニ".into(), "Gemini".into())]);
         assert_eq!(g.terms, vec!["Gemini", "Kubernetes"]);
         let system = rolling_system(MeetingType::GroupDiscussion, "zh", &g);
         assert!(system.contains("DICTIONARY (authoritative spellings): Gemini, Kubernetes"));
@@ -1301,8 +1247,10 @@ mod tests {
             term("ｔａｕｒｉ", &["タウリ", "トーリ"]),
         ];
         drop_known_terms(&mut terms, &g);
-        assert_eq!(terms.len(), 1, "{terms:?}");
-        assert_eq!(terms[0].heard, vec!["トーリ", "タウリ"]);
+        // A heard form is not a dictionary spelling, so it stays; the duplicates merge.
+        assert_eq!(terms.len(), 2, "{terms:?}");
+        assert_eq!(terms[0].name, "ジェミニ");
+        assert_eq!(terms[1].heard, vec!["トーリ", "タウリ"]);
         assert_eq!(fold_key("Ｔａｕｒｉ　２"), "tauri2");
     }
 

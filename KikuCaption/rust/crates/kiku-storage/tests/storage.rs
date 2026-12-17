@@ -172,6 +172,11 @@ fn migrates_v1_database_preserving_rows() {
     let s = store.get_session(Uuid::parse_str("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").unwrap()).unwrap().unwrap();
     assert_eq!(s.segment_count, 1);
     assert_eq!(s.session.translation_enabled, None);
+    let page = store.search("こんにちは", 0).unwrap();
+    assert_eq!(page.hits.len(), 1);
+    assert_eq!(page.hits[0].kind, "caption");
+    assert_eq!(page.hits[0].matched, "こんにちは");
+    assert_eq!(store.search("こん", 0).unwrap().hits.len(), 1);
 }
 
 #[test]
@@ -254,8 +259,8 @@ fn migrates_the_dotnet_v4_database_to_v5_and_stores_speakers() {
     assert_eq!(user_version(&path), 4);
     let store = TranscriptStore::new(&path);
     store.initialize().unwrap();
-    assert_eq!(user_version(&path), 5);
-    assert_eq!(SCHEMA_VERSION, 5);
+    assert_eq!(user_version(&path), 6);
+    assert_eq!(SCHEMA_VERSION, 6);
 
     let sid = Uuid::parse_str("11111111-2222-3333-4444-555555555555").unwrap();
     let mut first = store.get_segments(sid).unwrap().remove(0);
@@ -264,13 +269,20 @@ fn migrates_the_dotnet_v4_database_to_v5_and_stores_speakers() {
     store.upsert_segment(&first.segment).unwrap();
     drop(store);
 
-    // Reopening a v5 database runs no migration and keeps the label and the sequence number.
+    // Reopening a current database runs no migration and keeps the label and the sequence number.
     let reopened = TranscriptStore::new(&path);
     let again = reopened.get_segments(sid).unwrap();
     assert_eq!(again[0].segment.speaker.as_deref(), Some("S2"));
     assert_eq!(again[0].sequence_number, 1);
     assert_eq!(reopened.get_segment(first.segment.id).unwrap().unwrap().speaker.as_deref(), Some("S2"));
     assert!(again[1..].iter().all(|s| s.segment.speaker.is_none()));
+    let sample = again.iter().find(|s| s.segment.text.chars().count() >= 2).expect("fixture text");
+    let q: String = sample.segment.text.chars().take(2).collect();
+    let page = reopened.search(&q, 0).unwrap();
+    assert!(
+        page.hits.iter().any(|h| h.source_id == id_n(&sample.segment.id)),
+        "migrated segment not searchable for {q:?}"
+    );
 }
 
 // ----- exporter edge cases -----

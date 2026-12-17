@@ -1073,7 +1073,6 @@ impl StreamWorker {
     }
 
     async fn final_caption(&mut self, text: String, start: u64, end: u64, reason: FinalizeReason) {
-        let text = self.context.finish(text.trim().to_string());
         let text = text.trim();
         if text.is_empty() {
             return;

@@ -1,18 +1,18 @@
 //! The local recognizer for one language (the model the app's catalog assigns to it):
 //! Japanese is sherpa-onnx greedy CTC, or ort + hotword beam search when `--hotwords` is set;
 //! English is a sherpa-onnx transducer (modified beam search with `--hotwords`); Chinese is
-//! sherpa-onnx without hotword decoding. Lines of the hotword file are `hotword`,
-//! `hotword<TAB>replacement` or `hotword = replacement`; the hotword may end in ` :score`.
-//! Results show the replacement where one is given.
+//! sherpa-onnx without hotword decoding. Lines of the hotword file are `hotword`, optionally with
+//! a ` :score` suffix; the old two-part form (`hotword<TAB>replacement`, `hotword = replacement`)
+//! imports the replacement value as the term. Results are never rewritten: a term only biases
+//! decoding.
 
 use crate::config::NUM_THREADS;
 use crate::error::CliError;
 use kiku_components::{LocalModelType, ModelCatalog};
-use kiku_core::hotwords::{bare, parse_entry_line, Replacement};
-use kiku_core::replace::Replacer;
+use kiku_core::hotwords::import_term;
 use kiku_ctc::{HotwordCtcConfig, HotwordCtcRecognizer};
 use kiku_sherpa::{CtcModelConfig, CtcRecognizer, OfflineModel, OfflineModelConfig, OfflineRecognizer, SherpaRuntime};
-use kiku_speech::{OfflineTranscriber, ReplacingTranscriber};
+use kiku_speech::OfflineTranscriber;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -51,7 +51,7 @@ pub(crate) fn local_transcriber(
             _ => Ok(Arc::new(sherpa_offline(runtime, models, language, model_type, false, None)?)),
         };
     };
-    let (lines, replacements) = read_hotwords(file)?;
+    let lines = read_hotwords(file)?;
     let recognizer: Arc<dyn OfflineTranscriber> = match model_type {
         LocalModelType::NemoCtc => {
             let onnxruntime = runtime
@@ -62,37 +62,25 @@ pub(crate) fn local_transcriber(
             cfg.hotword_score = hotwords.score.unwrap_or(kiku_ctc::DEFAULT_HOTWORD_SCORE);
             let recognizer = HotwordCtcRecognizer::new(&cfg)?;
             let sequences = recognizer.set_hotwords(&lines);
-            eprintln!(
-                "hotwords {} terms -> {sequences} token sequences (ort prefix beam, score {}), {} replacements",
-                lines.len(),
-                cfg.hotword_score,
-                replacements.len()
-            );
+            eprintln!("hotwords {} terms -> {sequences} token sequences (ort prefix beam, score {})", lines.len(), cfg.hotword_score);
             Arc::new(recognizer)
         }
         t if t.supports_hotwords() => {
             let recognizer = sherpa_offline(runtime, models, language, t, true, hotwords.score)?;
             let sequences = recognizer.set_hotwords(&lines);
             eprintln!(
-                "hotwords {} terms -> {sequences} token sequences (sherpa modified beam search, score {}), {} replacements",
+                "hotwords {} terms -> {sequences} token sequences (sherpa modified beam search, score {})",
                 lines.len(),
-                hotwords.score.unwrap_or(kiku_sherpa::DEFAULT_HOTWORD_SCORE),
-                replacements.len()
+                hotwords.score.unwrap_or(kiku_sherpa::DEFAULT_HOTWORD_SCORE)
             );
             Arc::new(recognizer)
         }
         t => {
-            eprintln!(
-                "hotwords {} terms: {} has no hotword decoding, the file only supplies {} replacements",
-                lines.len(),
-                entry.component_id,
-                replacements.len()
-            );
+            eprintln!("hotwords {} terms: {} has no hotword decoding, the terms are ignored", lines.len(), entry.component_id);
             Arc::new(sherpa_offline(runtime, models, language, t, false, None)?)
         }
     };
-    let replacer = Replacer::new(&lines, &replacements).map(Arc::new);
-    Ok(ReplacingTranscriber::wrap(recognizer, replacer))
+    Ok(recognizer)
 }
 
 /// A non-CTC model from the model directory.
@@ -140,18 +128,11 @@ fn offline_model(model_type: LocalModelType, language: &str, file: &dyn Fn(&str)
     }
 }
 
-/// The hotwords (with any score suffix) and the replacements of a hotword file.
-fn read_hotwords(file: &Path) -> Result<(Vec<String>, Vec<Replacement>), CliError> {
+/// The terms of a hotword file, with any score suffix. A line in the old two-part form imports
+/// its replacement value (`ジェミニ = Gemini` imports `Gemini`).
+fn read_hotwords(file: &Path) -> Result<Vec<String>, CliError> {
     let text = std::fs::read_to_string(file).map_err(|e| CliError::new(format!("无法读取热词文件 {}：{e}", file.display())))?;
-    let mut hotwords = Vec::new();
-    let mut replacements = Vec::new();
-    for (hotword, replacement) in text.lines().filter_map(parse_entry_line) {
-        if let Some(replacement) = replacement {
-            replacements.push(Replacement { hotword: bare(&hotword).to_string(), replacement });
-        }
-        hotwords.push(hotword);
-    }
-    Ok((hotwords, replacements))
+    Ok(text.lines().filter_map(import_term).collect())
 }
 
 #[cfg(test)]
@@ -159,14 +140,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hotword_file_skips_comments_blanks_and_bom_and_reads_replacements() {
+    fn hotword_file_skips_comments_blanks_and_bom_and_imports_old_two_part_lines() {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("h.txt");
         std::fs::write(&p, "\u{feff}施策\n\n# note\n GitHub :2.5 \nジェミニ :2\tGemini\nクロード = Claude\n").unwrap();
-        let (hot, reps) = read_hotwords(&p).unwrap();
-        assert_eq!(hot, vec!["施策", "GitHub :2.5", "ジェミニ :2", "クロード"]);
-        let rep = |h: &str, r: &str| Replacement { hotword: h.into(), replacement: r.into() };
-        assert_eq!(reps, vec![rep("ジェミニ", "Gemini"), rep("クロード", "Claude")]);
+        assert_eq!(read_hotwords(&p).unwrap(), vec!["施策", "GitHub :2.5", "Gemini", "Claude"]);
         assert!(read_hotwords(&dir.path().join("none.txt")).is_err());
     }
 

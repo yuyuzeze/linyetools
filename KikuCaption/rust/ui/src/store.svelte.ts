@@ -28,6 +28,19 @@ class AppStore {
   toast = $state<{ text: string; kind: "ok" | "warn" | "bad" } | null>(null);
   /** Latest push-to-talk status. Null until a status call or a `voice` event succeeds. */
   voice = $state<VoiceStatus | null>(null);
+  /** Spotlight search. Ctrl+F in the main window; not a system-wide hotkey. */
+  searchOpen = $state(false);
+  /** Bumped on every open so the box refocuses when it is already open. */
+  searchNonce = $state(0);
+
+  openSearch() {
+    this.searchOpen = true;
+    this.searchNonce += 1;
+  }
+
+  closeSearch() {
+    this.searchOpen = false;
+  }
 
   get running() {
     return this.session !== "Idle" && this.session !== "Completed" && this.session !== "Faulted";

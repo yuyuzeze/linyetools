@@ -35,6 +35,10 @@ pub struct UserSettings {
     pub local_recognition_language: String,
     /// Local voiceprint clustering ("S1", "S2", ...) in both caption modes.
     pub speaker_labels: bool,
+    /// Remember named speakers' voiceprints on this PC and reuse them in later group meetings.
+    /// Off by default. Single-presenter meetings never read or write them, and the switch does
+    /// nothing while [`Self::speaker_labels`] is off.
+    pub remember_speaker_voices: bool,
     #[serde(rename = "FFmpegPath")]
     pub ffmpeg_path: Option<String>,
     pub capture_type: String,
@@ -163,6 +167,7 @@ impl Default for UserSettings {
             local_asr_model: DEFAULT_LOCAL_ASR_MODEL.into(),
             local_recognition_language: "ja".into(),
             speaker_labels: true,
+            remember_speaker_voices: false,
             ffmpeg_path: None,
             capture_type: "screen".into(),
             capture_target: None,
@@ -495,6 +500,7 @@ mod tests {
         assert_eq!(l.settings.caption_mode, CaptionMode::LocalCtc);
         assert_eq!(l.settings.local_asr_model, DEFAULT_LOCAL_ASR_MODEL);
         assert!(l.settings.speaker_labels);
+        assert!(!l.settings.remember_speaker_voices);
         assert_eq!((l.settings.asr_api_timeout_seconds, l.settings.asr_api_max_retries, l.settings.asr_api_max_concurrency), (60, 2, 2));
         store.save(&l.settings).unwrap();
         let text = std::fs::read_to_string(store.path()).unwrap();

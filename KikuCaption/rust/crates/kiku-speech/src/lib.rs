@@ -28,8 +28,8 @@ pub mod wav;
 pub use api::{ApiCaptionSession, ApiPipelineOptions, SegmentedApiPipeline};
 pub use captions::{CaptionEngine, RunningCaptions};
 pub use engines::{
-    f32_to_i16, i16_to_f32, OfflineTranscriber, ReplacingTranscriber, SegmentTranscriber, SpeakerEmbedder, SpeechSegment, TranscribeContext,
-    VadFactory, VoiceActivityDetector,
+    f32_to_i16, i16_to_f32, OfflineTranscriber, SegmentTranscriber, SpeakerEmbedder, SpeechSegment, TranscribeContext, VadFactory,
+    VoiceActivityDetector,
 };
 pub use file::{transcribe_file_pcm, FileBackend, FileCaption, FileProgress};
 pub use local::TranscriberLoader;
@@ -43,7 +43,9 @@ pub use stream::{
     is_permanent_stream_error, StreamCaptionSession, StreamCommand, StreamConnection, StreamEvent, StreamOptions, StreamingApiPipeline,
     StreamingRecognizer,
 };
-pub use speaker::{SpeakerClusterer, SpeakerConfig, MIN_SPEAKER_SEGMENT};
+pub use speaker::{
+    ClusterNote, SpeakerClusterer, SpeakerConfig, SpeakerNotify, CENTROID_NOTABLE_COSINE, MIN_SPEAKER_SEGMENT,
+};
 pub use wav::{read_pcm16_mono, write_test_wav};
 
 /// Sample rate of every buffer handed to a recognizer (mono, signed 16-bit).
