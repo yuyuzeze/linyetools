@@ -2,7 +2,8 @@
 
 use crate::engines::TranscribeContext;
 use kiku_config::DictionaryStore;
-use kiku_core::hotwords::{display_terms, Replacement};
+use kiku_core::hotwords::{Replacement, display_terms};
+use kiku_core::materials::{MeetingTerm, merge};
 use kiku_core::replace::Replacer;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -85,20 +86,30 @@ impl SpeechOptions {
 }
 
 /// Builds the full options for one language: shared base options plus ONLY that language's
-/// prompt and hotwords, snapshotted at call time from the active dictionary.
+/// prompt and hotwords, snapshotted at call time from the active dictionary. A meeting may add
+/// its own temporary terms ([`SpeechOptionsProvider::with_meeting_terms`]), layered after the
+/// active dictionary for that meeting only.
 #[derive(Clone)]
 pub struct SpeechOptionsProvider {
     base: SpeechOptions,
     store: Option<Arc<DictionaryStore>>,
+    meeting_terms: Vec<MeetingTerm>,
 }
 
 impl SpeechOptionsProvider {
     pub fn new(base: SpeechOptions) -> Self {
-        Self { base, store: None }
+        Self { base, store: None, meeting_terms: Vec::new() }
     }
 
     pub fn with_dictionaries(mut self, store: Arc<DictionaryStore>) -> Self {
         self.store = Some(store);
+        self
+    }
+
+    /// The terms of one meeting (from its pre-meeting materials): they reach every engine exactly
+    /// like the active dictionary's, and are gone with the meeting.
+    pub fn with_meeting_terms(mut self, terms: Vec<MeetingTerm>) -> Self {
+        self.meeting_terms = terms;
         self
     }
 
@@ -121,6 +132,12 @@ impl SpeechOptionsProvider {
             options.initial_prompt = active.initial_prompt.filter(|p| !p.trim().is_empty());
             options.hotwords = active.hotwords;
             options.replacements = active.replacements;
+        }
+        if !self.meeting_terms.is_empty() {
+            // The active dictionary wins; duplicates and anything over the limits are dropped.
+            let plan = merge(&options.hotwords, &options.replacements, &self.meeting_terms);
+            options.hotwords = plan.hotwords;
+            options.replacements = plan.replacements;
         }
         options
     }
@@ -191,5 +208,33 @@ mod tests {
         assert!(api(vec!["x".into()]).equivalent(&api(vec![])));
         assert!(!a.equivalent(&SpeechOptions { language: "zh".into(), ..Default::default() }));
         assert!(!a.equivalent(&SpeechOptions { num_threads: 2, ..Default::default() }));
+    }
+
+    #[test]
+    fn meeting_terms_layer_after_the_active_dictionary() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut seeds = std::collections::BTreeMap::new();
+        seeds.insert(
+            "ja".to_string(),
+            kiku_config::SpeechContext { initial_prompt: Some("会議".into()), hotwords: vec!["施策".into()] },
+        );
+        let store = Arc::new(DictionaryStore::open(dir.path(), seeds).unwrap());
+        let terms = vec![
+            MeetingTerm { name: "施策".into(), heard: vec!["しさく".into()] },
+            MeetingTerm { name: "Claude".into(), heard: vec!["クロード".into()] },
+        ];
+        let p = SpeechOptionsProvider::new(SpeechOptions::default()).with_dictionaries(store).with_meeting_terms(terms);
+        let ja = p.for_language("ja");
+        assert_eq!(ja.initial_prompt.as_deref(), Some("会議"), "the domain prompt stays the active dictionary's");
+        assert_eq!(ja.hotwords, vec!["施策", "Claude", "クロード"]);
+        assert_eq!(ja.replacements, vec![Replacement { hotword: "クロード".into(), replacement: "Claude".into() }]);
+        // The heard forms become replacement rows, so a greedy model spells them right too.
+        assert_eq!(ja.replacer().unwrap().apply("クロードと施策"), "Claudeと施策");
+        // Another language keeps its own dictionary (none here) and gets the same meeting terms.
+        let zh = p.for_language("zh");
+        assert_eq!(zh.hotwords, vec!["施策", "しさく", "Claude", "クロード"]);
+        // A provider without meeting terms is unchanged.
+        let plain = SpeechOptionsProvider::new(SpeechOptions::default());
+        assert!(plain.for_language("ja").hotwords.is_empty());
     }
 }
