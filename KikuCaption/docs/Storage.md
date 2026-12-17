@@ -73,8 +73,9 @@ ISO-8601 存储（`kiku-core/src/time.rs`）。
 - `transcript.json`（UTF-8，缩进）：数组，元素含 `id, sessionId, sequenceNumber, start, end, language, text, translation,
   status, confidence, createdAt`；有说话人时另加 `speaker`（没有则省略该字段，旧文件保持原样）；`start/end` 为秒（double，整数值写作 `3` 而非 `3.0`）；按 `sequenceNumber` 排序；
   原子写（临时文件 + 替换）。
-- `transcript.txt`（UTF-8）：每行 `"[HH:mm:ss] 原文"`，有说话人时为 `"[HH:mm:ss] [S1] 原文"`；仅 final、无 partial、无重复。
-- `transcript.srt`（UTF-8）：序号从 1 递增，时间 `HH:mm:ss,fff`，有说话人时正文为 `S1: 原文`；`Start ≤ End`（倒置则夹紧），保留中日文/换行，跳过空字幕。译文 SRT 不加重说话人前缀。
+- `transcript.txt`（UTF-8）：每行 `"[HH:mm:ss] 原文"`，有说话人时为 `"[HH:mm:ss] [S1] 原文"`；若 `speakers.json` 给了显示名，方括号里用名字代替 `S1`。仅 final、无 partial、无重复。
+- `transcript.srt`（UTF-8）：序号从 1 递增，时间 `HH:mm:ss,fff`，有说话人时正文为 `S1: 原文`（有显示名时用名字）；`transcript.json` 的 `speaker` 始终是标签。`Start ≤ End`（倒置则夹紧），保留中日文/换行，跳过空字幕。译文 SRT 不加重说话人前缀。
+- `speakers.json`（UTF-8）：`{"S1":"张三","S2":"李四"}`。只影响显示和 TXT/SRT。文件缺失或内容不是「字符串到字符串」的对象时，当作没有名字。空白名字在保存时去掉；一个都不剩就删除文件。原子写。
 - `session.json`（UTF-8）：`sessionId, startedAt, endedAt, recognitionLanguage, state, outputDirectory, recordingPath,
   segmentCount, appVersion, dataFormatVersion(=1)`（`recordingPath` 为 `meeting.mp4` 路径，未录屏时为空）。
 

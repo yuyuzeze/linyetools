@@ -7,6 +7,7 @@
   import { api, on, type Settings } from "../api";
   import SpeakerBadge from "../components/SpeakerBadge.svelte";
   import { setLang, t } from "../i18n.svelte";
+  import { speakerName } from "../speaker";
 
   interface Line {
     id: string;
@@ -21,6 +22,8 @@
   let partialActive = $state(false);
   let partialSpeaker = $state<string | null>(null);
   let hovering = $state(false);
+  let meetingId = $state<string | null>(null);
+  let speakerNames = $state<Record<string, string>>({});
 
   const maxLines = $derived(Math.max(1, settings?.SubtitleMaxLines ?? 3));
   const visible = $derived(lines.slice(-maxLines));
@@ -30,17 +33,37 @@
     setLang(s.UiLanguage);
   }
 
+  async function loadNames(id: string) {
+    try {
+      const names = await api.speakerNames(id);
+      if (meetingId === id) speakerNames = names;
+    } catch {
+      if (meetingId === id) speakerNames = {};
+    }
+  }
+
   onMount(() => {
     api.settings().then(apply).catch(() => {});
+    api.bootstrap().then((b) => {
+      if (!b.live) return;
+      meetingId = b.live.id;
+      void loadNames(b.live.id);
+    }).catch(() => {});
     const stops = [
       on("settings-changed", apply),
       on("meeting", (m) => {
         if (m.isLive) {
+          meetingId = m.id;
           lines = [];
           partial = "";
           partialActive = false;
           partialSpeaker = null;
+          speakerNames = {};
+          void loadNames(m.id);
         }
+      }),
+      on("speaker-names-changed", (id) => {
+        if (meetingId === id) void loadNames(id);
       }),
       on("caption", (c) => {
         if (c.kind === "partial") {
@@ -122,7 +145,7 @@
       {#each visible as line (line.id)}
         <div class="line">
           {#if settings.SubtitleShowOriginal}
-            <p style="color: {settings.SubtitleOriginalColor}"><SpeakerBadge speaker={line.speaker} />{line.text}</p>
+            <p style="color: {settings.SubtitleOriginalColor}"><SpeakerBadge speaker={line.speaker} name={speakerName(line.speaker, speakerNames)} />{line.text}</p>
           {/if}
           {#if settings.SubtitleShowTranslation && line.translation}
             <p class="tr" style="color: {settings.SubtitleTranslationColor}">{line.translation}</p>
@@ -131,7 +154,7 @@
       {/each}
       {#if partialActive && settings.SubtitleShowOriginal}
         {#if partial}
-          <p style="color: {settings.SubtitleOriginalColor}; opacity: {settings.SubtitlePartialOpacity}"><SpeakerBadge speaker={partialSpeaker} />{partial}</p>
+          <p style="color: {settings.SubtitleOriginalColor}; opacity: {settings.SubtitlePartialOpacity}"><SpeakerBadge speaker={partialSpeaker} name={speakerName(partialSpeaker, speakerNames)} />{partial}</p>
         {:else}
           <p class="activity">{t("Timeline.Transcribing")}</p>
         {/if}

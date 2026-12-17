@@ -20,6 +20,13 @@ export function speakerColor(label: string | null | undefined): string {
 /** Stable id the voice runtime writes for interpreted lines (voice.rs `VOICE_SPEAKER_ID`). The three literals are already-localized fallbacks. */
 const VOICE_ME = new Set(["voice-me", "我（同传）", "自分（通訳）", "Me (interpreted)"]);
 
+/** Custom display name for this meeting, or null when the label should stay the default. */
+export function speakerName(label: string | null | undefined, names: Record<string, string> | null | undefined): string | null {
+  if (!label || !names) return null;
+  const custom = names[label]?.trim();
+  return custom ? custom : null;
+}
+
 /** "S1" → 说话人1 / Speaker 1 / 話者1. The interpreted-self label is localized. Other labels are shown as stored. */
 export function speakerLabel(label: string | null | undefined): string {
   if (!label) return "";

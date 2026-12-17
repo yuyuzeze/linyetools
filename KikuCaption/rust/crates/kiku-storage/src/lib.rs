@@ -9,6 +9,7 @@ mod paths;
 mod recorder;
 mod recovery;
 mod repo;
+mod speakers;
 
 pub use deletion::{delete_session, purge_quarantine};
 pub use disk::{free_bytes, free_gb, has_at_least_gb};
@@ -17,6 +18,7 @@ pub use paths::{build_directory_name, build_session_directory, ensure_within_roo
 pub use recorder::{RecorderEvent, SessionRecorder};
 pub use recovery::{recover, RecoveryResult};
 pub use repo::{TranscriptStore, SCHEMA_VERSION};
+pub use speakers::{load_speaker_names, save_speaker_names};
 
 /// A storage failure with a stable code and a user-facing (Chinese) message.
 #[derive(Debug, thiserror::Error)]

@@ -397,6 +397,9 @@ export const api = {
   meetingDetail: (sessionId: string) => invoke<{ meeting: Meeting; segments: Segment[] }>("meeting_detail", { sessionId }),
   deleteMeeting: (sessionId: string) => invoke<void>("delete_meeting", { sessionId }),
   openPath: (path: string, select = false) => invoke<void>("open_path", { path, select }),
+  speakerNames: (sessionId: string) => invoke<Record<string, string>>("get_speaker_names", { sessionId }),
+  setSpeakerNames: (sessionId: string, names: Record<string, string>) =>
+    invoke<Record<string, string>>("set_speaker_names", { sessionId, names }),
 
   showOverlay: () => invoke<void>("show_overlay"),
   hideOverlay: () => invoke<void>("hide_overlay"),
@@ -460,6 +463,7 @@ export interface Events {
   session: string;
   meeting: Meeting;
   "meeting-deleted": string;
+  "speaker-names-changed": string;
   "session-fault": string;
   preflight: PreflightReport;
   "settings-changed": Settings;

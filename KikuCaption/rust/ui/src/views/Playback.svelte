@@ -5,11 +5,13 @@
   import { api, clock, dateTime, errorText, on, type Meeting, type Segment } from "../api";
   import SpeakerBadge from "../components/SpeakerBadge.svelte";
   import { langName, setLang, t } from "../i18n.svelte";
+  import { speakerName } from "../speaker";
 
   let { initialSession }: { initialSession: string | null } = $props();
 
   let meeting = $state<Meeting | null>(null);
   let segments = $state<Segment[]>([]);
+  let speakerNames = $state<Record<string, string>>({});
   let error = $state("");
   let loading = $state(false);
 
@@ -25,7 +27,12 @@
   const source = $derived(meeting?.hasRecording && meeting.recordingPath ? convertFileSrc(meeting.recordingPath) : null);
   const filtered = $derived.by(() => {
     const q = query.trim().toLowerCase();
-    return q ? segments.filter((s) => s.text.toLowerCase().includes(q) || (s.translation ?? "").toLowerCase().includes(q)) : segments;
+    return q
+      ? segments.filter((s) => {
+          const name = speakerName(s.speaker, speakerNames) ?? "";
+          return s.text.toLowerCase().includes(q) || (s.translation ?? "").toLowerCase().includes(q) || name.toLowerCase().includes(q);
+        })
+      : segments;
   });
   const currentId = $derived.by(() => {
     const at = currentMs - offsetMs;
@@ -44,6 +51,7 @@
       const detail = await api.meetingDetail(id);
       meeting = detail.meeting;
       segments = detail.segments;
+      speakerNames = await api.speakerNames(id).catch(() => ({}));
       currentMs = 0;
       document.title = `KikuCaption · ${dateTime(detail.meeting.startedAt)}`;
     } catch (e) {
@@ -63,7 +71,14 @@
         if (meeting?.id === id) {
           meeting = null;
           segments = [];
+          speakerNames = {};
         }
+      }),
+      on("speaker-names-changed", (id) => {
+        if (meeting?.id !== id) return;
+        api.speakerNames(id).then((names) => {
+          if (meeting?.id === id) speakerNames = names;
+        }).catch(() => {});
       }),
     ];
     return () => stops.forEach((stop) => stop());
@@ -135,7 +150,7 @@
           <button class="seg" class:current={s.id === currentId} data-id={s.id} onclick={() => seek(s)} disabled={!source}>
             <span class="time">{clock(s.startMs)}</span>
             <span class="body">
-              <span><SpeakerBadge speaker={s.speaker} />{s.text}</span>
+              <span><SpeakerBadge speaker={s.speaker} name={speakerName(s.speaker, speakerNames)} />{s.text}</span>
               {#if s.translation}<span class="tr">{s.translation}</span>{/if}
             </span>
           </button>

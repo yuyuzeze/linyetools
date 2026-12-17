@@ -1,18 +1,20 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, clock, dateTime, errorText, LOCAL_LANGUAGES, localLanguage, type CapturePreview, type StartOptions } from "../api";
+  import { api, clock, dateTime, errorText, LOCAL_LANGUAGES, localLanguage, type CapturePreview, type Meeting, type StartOptions } from "../api";
   import { langName, t } from "../i18n.svelte";
   import { app, history, timeline } from "../store.svelte";
   import Timeline from "../components/Timeline.svelte";
   import StartDialog from "../components/StartDialog.svelte";
   import SummaryDialog from "../components/SummaryDialog.svelte";
   import Modal from "../components/Modal.svelte";
+  import ContextMenu, { type ContextMenuItem } from "../components/ContextMenu.svelte";
 
   let showStart = $state(false);
   let opening = $state(false);
   let startPreviews = $state<CapturePreview[]>([]);
   let showSummary = $state(false);
-  let confirmDelete = $state(false);
+  let deleteTarget = $state<Meeting | null>(null);
+  let historyMenu = $state<{ x: number; y: number; meeting: Meeting } | null>(null);
   let blocked = $state<string[]>([]);
   let busy = $state(false);
   let now = $state(Date.now());
@@ -114,17 +116,34 @@
     (app.overlayVisible ? api.hideOverlay() : api.showOverlay()).catch(app.fail.bind(app));
   }
 
+  function openHistoryMenu(e: MouseEvent, m: Meeting) {
+    e.preventDefault();
+    historyMenu = { x: e.clientX, y: e.clientY, meeting: m };
+  }
+
+  function historyMenuItems(m: Meeting): ContextMenuItem[] {
+    return [
+      { label: t("Home.OpenFolder"), onSelect: () => api.openPath(m.directory).catch(app.fail.bind(app)) },
+      { label: t("History.Delete"), danger: true, onSelect: () => (deleteTarget = m) },
+    ];
+  }
+
   async function remove() {
-    if (!meeting) return;
-    confirmDelete = false;
+    const target = deleteTarget;
+    if (!target) return;
+    deleteTarget = null;
     try {
-      await api.deleteMeeting(meeting.id);
-      timeline.clear();
+      await api.deleteMeeting(target.id);
+      if (timeline.meeting?.id === target.id) timeline.clear();
       await history.refresh();
     } catch (e) {
       app.notify(`${t("History.DeleteFailed")} ${errorText(e)}`, "bad");
     }
   }
+
+  $effect(() => {
+    if (running) historyMenu = null;
+  });
 
   function stateLabel(state: string) {
     return t("Session.State." + state);
@@ -231,7 +250,7 @@
     </div>
   {/if}
 
-  <div class="body">
+  <div class="body" class:running>
     <section class="main card">
       <div class="meta">
         {#if meeting}
@@ -253,9 +272,6 @@
               {#if meeting.summaryExists}
                 <button onclick={() => api.openPath(meeting.summaryPath).catch(app.fail.bind(app))}>{t("Summary.Open")}</button>
               {/if}
-              <button onclick={() => api.openPath(meeting.directory).catch(app.fail.bind(app))}>{t("Home.OpenFolder")}</button>
-              <button class="danger" onclick={() => (confirmDelete = true)}>{t("History.Delete")}</button>
-              <button class="ghost" title={t("Timeline.ClearDisplay")} onclick={() => timeline.clear()}>✕</button>
             {/if}
           </div>
         {:else}
@@ -270,11 +286,14 @@
         partial={timeline.partial}
         partialActive={timeline.partialActive}
         partialSpeaker={timeline.partialSpeaker}
+        speakerNames={timeline.speakerNames}
+        onrename={(label, name) => timeline.rename(label, name)}
         live={meeting?.isLive && running}
         showTranslation={meeting?.isLive ? s.TranslationEnabled || timeline.entries.some((e) => e.translationState !== "none") : true}
       />
     </section>
 
+    {#if !running}
     <aside class="history card">
       <div class="row head">
         <h3>{t("History.Title")}</h3>
@@ -288,7 +307,7 @@
       {/if}
       <ul>
         {#each history.meetings as m (m.id)}
-          <li>
+          <li oncontextmenu={(e) => openHistoryMenu(e, m)}>
             <button class="item" class:on={meeting?.id === m.id} disabled={running && !m.isLive} onclick={() => timeline.load(m.id).catch(app.fail.bind(app))}>
               <span class="row">
                 <strong>{dateTime(m.startedAt)}</strong>
@@ -305,6 +324,7 @@
         {/each}
       </ul>
     </aside>
+    {/if}
   </div>
 </div>
 
@@ -316,12 +336,21 @@
   <SummaryDialog {meeting} onclose={() => (showSummary = false)} />
 {/if}
 
-{#if confirmDelete && meeting}
-  <Modal title={t("History.DeleteTitle")} width={440} onclose={() => (confirmDelete = false)}>
+{#if historyMenu}
+  <ContextMenu
+    x={historyMenu.x}
+    y={historyMenu.y}
+    items={historyMenuItems(historyMenu.meeting)}
+    onclose={() => (historyMenu = null)}
+  />
+{/if}
+
+{#if deleteTarget}
+  <Modal title={t("History.DeleteTitle")} width={440} onclose={() => (deleteTarget = null)}>
     <p>{t("History.DeleteConfirm")}</p>
-    <p class="mono muted">{meeting.directory}</p>
+    <p class="mono muted">{deleteTarget.directory}</p>
     {#snippet actions()}
-      <button onclick={() => (confirmDelete = false)}>{t("Common.Cancel")}</button>
+      <button onclick={() => (deleteTarget = null)}>{t("Common.Cancel")}</button>
       <button class="danger solid" onclick={remove}>{t("History.Delete")}</button>
     {/snippet}
   </Modal>
@@ -366,6 +395,9 @@
     display: grid;
     grid-template-columns: 1fr 280px;
     gap: 12px;
+  }
+  .body.running {
+    grid-template-columns: 1fr;
   }
   .main {
     min-height: 0;
@@ -417,7 +449,7 @@
     list-style: disc;
   }
   @media (max-width: 1000px) {
-    .body {
+    .body:not(.running) {
       grid-template-columns: 1fr;
       grid-template-rows: 1fr 200px;
     }
