@@ -347,7 +347,45 @@ pub fn extract_json(reply: &str) -> Option<Value> {
 }
 
 fn cap(s: &str) -> String {
-    s.replace(['\r', '\n'], " ").trim().chars().take(MAX_STRING).collect()
+    let flat: String = s.replace(['\r', '\n'], " ").trim().chars().take(MAX_STRING).collect();
+    speaker_tokens(&flat)
+}
+
+/// Spelled-out speaker labels a model writes instead of the token (`说话人1`, `話者2`, `Speaker 3`)
+/// become `{S1}`…, so renaming a speaker still reaches them. A bare `S1` is left alone in prose
+/// (it may be a product name such as S3); see [`owner_token`] for the owner field.
+fn speaker_tokens(text: &str) -> String {
+    const PREFIXES: [&str; 6] = ["说话人", "說話人", "发言人", "話者", "発言者", "Speaker "];
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    'scan: while !rest.is_empty() {
+        for prefix in PREFIXES {
+            if let Some(after) = rest.strip_prefix(prefix) {
+                let digits: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
+                if (1..=3).contains(&digits.len()) {
+                    let mut tail = &after[digits.len()..];
+                    // `{说话人1}`: the braces were already there.
+                    if out.ends_with('{') && tail.starts_with('}') {
+                        out.pop();
+                        tail = &tail[1..];
+                    }
+                    out.push_str(&format!("{{S{digits}}}"));
+                    rest = tail;
+                    continue 'scan;
+                }
+            }
+        }
+        let c = rest.chars().next().unwrap_or_default();
+        out.push(c);
+        rest = &rest[c.len_utf8()..];
+    }
+    out
+}
+
+/// A todo owner that is just a label (`S2`, `{S2}`) becomes the token `{S2}`.
+fn owner_token(owner: String) -> String {
+    let bare = owner.trim().trim_start_matches('{').trim_end_matches('}').trim();
+    if is_neutral_speaker_label(bare) { format!("{{{bare}}}") } else { owner }
 }
 
 fn str_of(o: &serde_json::Map<String, Value>, k: &str) -> Option<String> {
@@ -584,7 +622,7 @@ fn todos_of(v: Option<&Value>) -> Vec<Todo> {
                 .filter_map(|t| {
                     let task = str_of(t, "task").unwrap_or_default();
                     let due = str_of(t, "due").filter(|d| !d.is_empty());
-                    (!task.is_empty()).then(|| Todo { task, owner: str_of(t, "owner").unwrap_or_default(), due })
+                    (!task.is_empty()).then(|| Todo { task, owner: owner_token(str_of(t, "owner").unwrap_or_default()), due })
                 })
                 .take(MAX_ITEMS)
                 .collect()
@@ -673,7 +711,8 @@ Prefer fewer, broader themes. A typical meeting has few themes: roughly 2–6 in
 Themes are contiguous ranges of point numbers, in order, covering every point exactly once.\n\
 - `title` names the matter, like \"Q3 预算调整\" or \"登录故障排查\".\n\
 - `summary` is one or two sentences on what was concluded or decided, so the meeting's todos and conclusions read naturally under the theme.\n\
-- Write all text values in {}.\n\
+- People appear only as speaker tokens such as {{S1}}. Copy every token exactly, braces included. Never write a name, a bare S1 or a label like 说话人1.\n\
+\n- Write all text values in {}.\n\
 - Output ONLY one minified JSON object.\n\
 Schema: {{\"themes\":[{{\"from\":number,\"to\":number,\"title\":string,\"summary\":string}}],\"title\":string,\"summary\":string,\"conclusions\":[string],\"todos\":[{{\"task\":string,\"owner\":string,\"due\":string}}]}}\n\
 `from` and `to` are 1-based inclusive point numbers.\n",
@@ -1252,6 +1291,20 @@ mod tests {
         assert_eq!(terms[0].name, "ジェミニ");
         assert_eq!(terms[1].heard, vec!["トーリ", "タウリ"]);
         assert_eq!(fold_key("Ｔａｕｒｉ　２"), "tauri2");
+    }
+
+    #[test]
+    fn spelled_out_labels_and_bare_owners_become_tokens() {
+        assert_eq!(speaker_tokens("说话人1 提出，Speaker 2 同意，{话者3}"), "{S1} 提出，{S2} 同意，{话者3}");
+        assert_eq!(speaker_tokens("{說話人1}と話者12、発言者3"), "{S1}と{S12}、{S3}");
+        assert_eq!(speaker_tokens("{说话人4} 与 Amazon S3"), "{S4} 与 Amazon S3");
+        assert_eq!(speaker_tokens("说话人 与 说话人1234"), "说话人 与 说话人1234");
+        assert_eq!(owner_token("S2".into()), "{S2}");
+        assert_eq!(owner_token(" {S2} ".into()), "{S2}");
+        assert_eq!(owner_token("产品组".into()), "产品组");
+        let todos = todos_of(Some(&json!([{"task": "改预算", "owner": "说话人2"}, {"task": "通知", "owner": "S1"}])));
+        assert_eq!((todos[0].owner.as_str(), todos[1].owner.as_str()), ("{S2}", "{S1}"));
+        assert!(grouping_system("zh").contains("{S1}"), "the grouping pass is told to keep tokens");
     }
 
     #[test]
