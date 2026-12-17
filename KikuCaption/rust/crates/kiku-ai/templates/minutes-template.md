@@ -11,6 +11,7 @@
 {{labels.empty}}
 {{/if}}
 
+{{#if topics}}
 ## {{labels.topics}}
 
 {{#each topics as topic}}
@@ -36,10 +37,19 @@
 {{/if}}
 
 {{/each}}
-{{#if topics}}
 {{else}}
+{{#if points}}
+## {{labels.points}}
+
+{{#each points as point}}
+- {{point.text}}{{#if point.time}}（{{point.time}}）{{/if}}
+{{/each}}
+{{else}}
+## {{labels.topics}}
+
 {{labels.empty}}
 
+{{/if}}
 {{/if}}
 ## {{labels.conclusions}}
 

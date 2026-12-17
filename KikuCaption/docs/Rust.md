@@ -277,12 +277,12 @@ KIKU_TTS_ENDPOINT=https://api.openai.com/v1/audio/speech KIKU_TTS_MODEL=gpt-4o-m
 KIKU_TTS_ENDPOINT=https://japaneast.tts.speech.microsoft.com/cognitiveservices/v1 KIKU_TTS_PROTOCOL=azure-tts KIKU_TTS_API_KEY=... \
   kiku-cli tts "こんにちは" --out hello.wav --voice ja-JP-NanamiNeural
 
-# 用一份字幕模拟会议中的滚动纪要（同一套 Prompt / 分块 / 合并；会产生费用）
+# 用一份字幕模拟会议中的滚动纪要（会中只追加要点，结束时再分组；会产生费用）
 kiku-cli transcribe 会议.wav --mode local --language en --format json --out full.json
 kiku-cli --use-app-settings minutes full.json --from 3300 --to 5100 --out run1 --trace
 ```
 
-`minutes` 按字幕的结束时间模拟会议时钟：每 15 秒看一次，攒够 12 行或等满 150 秒（至少 1 行）就用快速模型跑一次，最后用纪要模型收尾（`--no-final` 跳过）。
+`minutes` 按字幕的结束时间模拟会议时钟：每 15 秒看一次，攒够 12 行或等满 150 秒（至少 1 行）就用快速模型追加要点，最后用纪要模型把要点分成主题（`--no-final` 跳过分组）。进度行在滚动时打印要点数，结束后打印要点数和议题数。
 输出目录里是 `minutes.json`、`meeting-minutes.md`，加 `--trace` 时还有 `trace.jsonl`（每次请求的用户消息与原始回复，不含密钥）。
 
 路径默认：运行库 `<exe 目录>/tools/sherpa-onnx`（没有则 `./tools/sherpa-onnx`），模型 `<exe 目录>/models/sherpa`。

@@ -142,7 +142,7 @@
     {#if loadError}
       <p class="notice bad small">{loadError}</p>
     {/if}
-    {#if !m || m.topics.length + m.summary.length === 0}
+    {#if !m || m.points.length + m.topics.length + m.summary.length === 0}
       <div class="empty">
         <h3>{t("Minutes.EmptyTitle")}</h3>
         <p class="muted small">{view?.live ? (view.rolling ? t("Minutes.EmptyLive") : t("Minutes.EmptyLiveOff")) : t("Minutes.EmptyHint")}</p>
@@ -155,6 +155,20 @@
       </header>
 
       <section>
+        {#if m.topics.length === 0 && m.points.length > 0}
+          <h3>{t("Minutes.Points")}</h3>
+          <ul>
+            {#each m.points as point, i (i)}
+              <li>
+                {names(point.text)}
+                {#if point.time > 0}
+                  <button class="link mono small" title={t("Minutes.JumpCaption")} onclick={() => timeline.jump(point.time)}>{clock(point.time)}</button>
+                  {#if view?.hasRecording}<button class="link small" title={t("Minutes.JumpPlayback")} onclick={() => play(point.time)}>▶</button>{/if}
+                {/if}
+              </li>
+            {/each}
+          </ul>
+        {:else}
         <h3>{t("Minutes.Topics")}</h3>
         {#each m.topics as topic, i (i)}
           {@const start = topicTime(topic)}
@@ -198,6 +212,7 @@
             {/if}
           </article>
         {/each}
+        {/if}
       </section>
 
       {#if m.conclusions.length}

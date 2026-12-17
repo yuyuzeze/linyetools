@@ -380,9 +380,16 @@ export interface MinutesTopic {
   closed: boolean;
 }
 
+export interface MinutesPoint {
+  text: string;
+  line: number;
+  time: number;
+}
+
 export interface Minutes {
   title: string;
   summary: string;
+  points: MinutesPoint[];
   topics: MinutesTopic[];
   conclusions: string[];
   todos: { task: string; owner: string; due?: string | null }[];

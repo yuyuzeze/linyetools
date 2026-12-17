@@ -120,12 +120,12 @@ pub(crate) async fn run(job: MinutesRun, client: ChatClient) -> Result<(), CliEr
         .collect();
     for available in rolling_schedule(&shifted) {
         requests += minutes::advance(&mjob, &mut current, &lines[..available], false, |_| {}).await?;
-        eprintln!("  L{} 议题 {}，请求 {requests}", lines[available - 1].sequence, current.topics.len());
+        eprintln!("  L{} 要点 {}，请求 {requests}", lines[available - 1].sequence, current.points.len());
     }
     if !job.no_final {
         requests += minutes::advance(&mjob, &mut current, &lines, true, |_| {}).await?;
     }
-    eprintln!("kiku-cli: 共 {requests} 次请求，{} 个议题：", current.topics.len());
+    eprintln!("kiku-cli: 共 {requests} 次请求，{} 个要点，{} 个议题：", current.points.len(), current.topics.len());
     for t in &current.topics {
         println!("{}  L{}  {}{}", clock(t.start), t.start_line, t.title, if t.closed { "" } else { "（进行中）" });
     }
