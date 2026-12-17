@@ -13,6 +13,7 @@ mod state;
 mod tray;
 mod views;
 mod voice;
+mod voice_memory;
 mod voice_setup;
 
 use state::AppState;
@@ -130,6 +131,10 @@ fn main() {
             commands::open_path,
             commands::get_speaker_names,
             commands::set_speaker_names,
+            commands::list_voiceprints,
+            commands::rename_voiceprint,
+            commands::delete_voiceprint,
+            commands::delete_all_voiceprints,
             commands::overlay_visible,
             commands::show_overlay,
             commands::hide_overlay,

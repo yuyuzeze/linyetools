@@ -43,7 +43,9 @@ pub use stream::{
     is_permanent_stream_error, StreamCaptionSession, StreamCommand, StreamConnection, StreamEvent, StreamOptions, StreamingApiPipeline,
     StreamingRecognizer,
 };
-pub use speaker::{SpeakerClusterer, SpeakerConfig, MIN_SPEAKER_SEGMENT};
+pub use speaker::{
+    ClusterNote, SpeakerClusterer, SpeakerConfig, SpeakerNotify, CENTROID_NOTABLE_COSINE, MIN_SPEAKER_SEGMENT,
+};
 pub use wav::{read_pcm16_mono, write_test_wav};
 
 /// Sample rate of every buffer handed to a recognizer (mono, signed 16-bit).

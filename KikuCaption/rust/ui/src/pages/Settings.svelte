@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, errorText, LOCAL_LANGUAGES, localLanguage, type CaptureDevice, type ModelStatus, type RenderDevice, type Settings } from "../api";
+  import { api, errorText, LOCAL_LANGUAGES, localLanguage, type CaptureDevice, type ModelStatus, type RenderDevice, type Settings, type VoiceprintInfo } from "../api";
   import ApiSettings from "../components/ApiSettings.svelte";
   import { langName, setLang, t } from "../i18n.svelte";
   import { app } from "../store.svelte";
@@ -20,6 +20,7 @@
       LocalAsrModel: model,
       LocalRecognitionLanguage: localLanguage(s.LocalRecognitionLanguage),
       SpeakerLabels: s.SpeakerLabels !== false,
+      RememberSpeakerVoices: s.RememberSpeakerVoices === true,
       VoiceInstalled: s.VoiceInstalled === true,
       VoiceEnabled: s.VoiceEnabled === true,
       VoiceHotkey: typeof s.VoiceHotkey === "string" && s.VoiceHotkey.trim() ? s.VoiceHotkey : "Ctrl+Alt+Space",
@@ -48,6 +49,58 @@
   let inputs = $state<CaptureDevice[]>([]);
   let outputs = $state<RenderDevice[]>([]);
   let hotkeyWarn = $state("");
+  let voiceprints = $state<VoiceprintInfo[]>([]);
+  let voiceprintError = $state("");
+
+  function voiceWhen(ms: number): string {
+    const date = new Date(ms);
+    return Number.isNaN(date.getTime()) ? "" : date.toLocaleString();
+  }
+
+  async function loadVoiceprints() {
+    try {
+      voiceprints = await api.voiceprints();
+      voiceprintError = "";
+    } catch (e) {
+      voiceprintError = errorText(e);
+    }
+  }
+
+  async function renameVoice(from: string, raw: string) {
+    const to = raw.trim();
+    if (!to || to === from) {
+      await loadVoiceprints();
+      return;
+    }
+    try {
+      voiceprints = await api.renameVoiceprint(from, to);
+      voiceprintError = "";
+    } catch (e) {
+      voiceprintError = errorText(e);
+      await loadVoiceprints();
+    }
+  }
+
+  async function deleteVoice(name: string) {
+    try {
+      voiceprints = await api.deleteVoiceprint(name);
+      voiceprintError = "";
+    } catch (e) {
+      voiceprintError = errorText(e);
+    }
+  }
+
+  async function deleteAllVoices() {
+    if (!confirm(t("Caption.RememberVoicesDeleteAllConfirm"))) return;
+    try {
+      await api.deleteAllVoiceprints();
+      voiceprints = [];
+      voiceprintError = "";
+    } catch (e) {
+      voiceprintError = errorText(e);
+      await loadVoiceprints();
+    }
+  }
 
 
   const localModel = $derived(models.find((m) => m.kind === "LocalAsrModel" && m.language === draft.LocalRecognitionLanguage) ?? null);
@@ -70,6 +123,7 @@
   };
 
   onMount(async () => {
+    void loadVoiceprints();
     try {
       models = await api.modelStatus();
     } catch {
@@ -237,6 +291,32 @@
       <div class="field">
         <label class="check"><input type="checkbox" bind:checked={draft.SpeakerLabels} /> {t("Caption.SpeakerLabels")}</label>
         <span>{t("Caption.SpeakerLabelsHint")}</span>
+        <label class="check" class:off={!draft.SpeakerLabels}>
+          <input type="checkbox" bind:checked={draft.RememberSpeakerVoices} disabled={!draft.SpeakerLabels} />
+          {t("Caption.RememberVoices")}
+        </label>
+        <span>{t("Caption.RememberVoicesHint")}</span>
+        {#if voiceprintError}<span class="bad">{voiceprintError}</span>{/if}
+        {#if voiceprints.length === 0}
+          <span>{t("Caption.RememberVoicesEmpty")}</span>
+        {:else}
+          <div class="voices">
+            {#each voiceprints as person (person.name)}
+              <div class="row">
+                <input
+                  value={person.name}
+                  aria-label={t("Speaker.Rename")}
+                  onchange={(e) => renameVoice(person.name, e.currentTarget.value)}
+                />
+                <span class="small muted">{voiceWhen(person.updatedAtMs)} · {t("Caption.RememberVoicesMeetings", person.meetingCount)}</span>
+                <button type="button" onclick={() => deleteVoice(person.name)}>{t("Caption.RememberVoicesDelete")}</button>
+              </div>
+            {/each}
+            <div>
+              <button type="button" class="danger" onclick={deleteAllVoices}>{t("Caption.RememberVoicesDeleteAll")}</button>
+            </div>
+          </div>
+        {/if}
       </div>
       <label class="check"><input type="checkbox" bind:checked={draft.TranslationEnabled} /> {t("General.DefaultTranslationEnabled")}</label>
       <div class="field">
@@ -455,5 +535,15 @@
   }
   .bad {
     color: var(--danger);
+  }
+  .check.off {
+    opacity: 0.55;
+  }
+  .voices {
+    display: grid;
+    gap: 8px;
+  }
+  .voices input {
+    width: 10rem;
   }
 </style>

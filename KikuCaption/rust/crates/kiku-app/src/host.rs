@@ -40,6 +40,10 @@ pub struct Live {
     _speech: Option<crate::state::SpeechGuard>,
     /// Recognition language of this meeting (the language the other side is speaking).
     pub language: String,
+    /// Present only when this meeting may remember voices. Stop waits for it after captions end.
+    voice_task: Option<JoinHandle<()>>,
+    /// Shared with [`AppState::voices`] so a rename during or just after the meeting can enroll.
+    voices: Option<Arc<crate::voice_memory::MeetingVoices>>,
 }
 
 /// Per-meeting choices from the start dialog; persisted so the next meeting starts the same way.
@@ -192,11 +196,15 @@ pub async fn start(
         caps,
         &language,
         session_id,
+        &directory,
         recording_path.clone(),
     )
     .await;
     match brought_up {
         Ok(live) => {
+            if let Some(voices) = live.voices.clone() {
+                *state.voices.lock().unwrap_or_else(|p| p.into_inner()) = Some(voices);
+            }
             *state.live.lock().unwrap_or_else(|p| p.into_inner()) = Some(live);
             state
                 .machine
@@ -231,6 +239,7 @@ async fn bring_up(
     caps: SessionCapabilities,
     language: &str,
     session_id: Uuid,
+    directory: &std::path::Path,
     recording_path: Option<PathBuf>,
 ) -> Result<Live, String> {
     let settings = state.settings();
@@ -239,12 +248,27 @@ async fn bring_up(
     let mut recorder = None;
     let mut events = None;
     let mut speech_guard = None;
+    let mut voice_task = None;
+    let mut kept_voices = None;
     let translate = Arc::new(AtomicBool::new(caps.translation_enabled));
     let started_at = std::time::Instant::now();
 
     if caps.speech_recognition_enabled {
         speech_guard = Some(state.meeting_guard());
-        let engine = state.caption_engine().await?;
+        let meeting_type = kiku_storage::meta::load_meeting_type(directory);
+        let voices = Arc::new(crate::voice_memory::MeetingVoices::open(
+            session_id,
+            directory.to_path_buf(),
+            settings.remember_speaker_voices,
+            settings.speaker_labels && caps.speaker_labels_enabled,
+            &meeting_type,
+            kiku_config::VoiceprintStore::new(kiku_config::VoiceprintStore::default_path()),
+        ));
+        let (notify, voice_rx) = match voices.listener() {
+            Some((notify, rx)) => (Some(notify), Some(rx)),
+            None => (None, None),
+        };
+        let engine = state.caption_engine(notify).await?;
         let consumers = if caps.recording_enabled { 2 } else { 1 };
         let options = MixOptions {
             record_system_audio: settings.record_system_audio,
@@ -275,6 +299,18 @@ async fn bring_up(
             session_id,
             translate.clone(),
         ));
+        if let Some(mut voice_rx) = voice_rx {
+            let app = app.clone();
+            let voices = Arc::clone(&voices);
+            voice_task = Some(tokio::spawn(async move {
+                while let Some(label) = voice_rx.recv().await {
+                    voices.on_cluster(&app, &label);
+                }
+            }));
+        }
+        if voices.active() {
+            kept_voices = Some(voices);
+        }
     } else if let Some(path) = recording_path.clone() {
         recorder =
             Some(start_recorder(&state.base, &settings, path, RecordingAudio::OwnLoopback).await?);
@@ -290,6 +326,8 @@ async fn bring_up(
         translate,
         _speech: speech_guard,
         language: language.to_string(),
+        voice_task,
+        voices: kept_voices,
     })
 }
 
@@ -475,6 +513,9 @@ pub async fn stop(state: &AppState, app: &AppHandle) -> Result<(), String> {
         }
         if let Some(events) = live.events.take() {
             let _ = events.await;
+        }
+        if let Some(voice_task) = live.voice_task.take() {
+            let _ = voice_task.await;
         }
         if let Some(mixer) = live.mixer.take() {
             // Joining the mix thread is blocking; keep it off the async worker and the UI thread.

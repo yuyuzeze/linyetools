@@ -11,6 +11,7 @@
 //!
 //! Outside Windows there is no DPAPI: saving fails with [`SecretError::Encrypt`].
 
+use crate::dpapi;
 use std::path::{Path, PathBuf};
 
 const TRANSLATION_ENTROPY: &[u8] = b"KikuCaption.Translation.ApiKey.v1";
@@ -229,57 +230,6 @@ fn remove_if_exists(p: &Path) -> std::io::Result<()> {
     match std::fs::remove_file(p) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
-    }
-}
-
-#[cfg(windows)]
-mod dpapi {
-    use windows_sys::Win32::Foundation::LocalFree;
-    use windows_sys::Win32::Security::Cryptography::{
-        CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
-    };
-
-    fn blob(data: &[u8]) -> CRYPT_INTEGER_BLOB {
-        CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_ptr() as *mut u8 }
-    }
-
-    fn take(out: CRYPT_INTEGER_BLOB) -> Vec<u8> {
-        // SAFETY: DPAPI allocated `out` with LocalAlloc and reported its length.
-        let v = unsafe { std::slice::from_raw_parts(out.pbData, out.cbData as usize) }.to_vec();
-        unsafe { LocalFree(out.pbData as _) };
-        v
-    }
-
-    pub fn protect(plain: &[u8], entropy: &[u8]) -> Option<Vec<u8>> {
-        let input = blob(plain);
-        let entropy = blob(entropy);
-        let mut out = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
-        // SAFETY: all blobs point at live buffers for the duration of the call.
-        let ok = unsafe {
-            CryptProtectData(&input, std::ptr::null(), &entropy, std::ptr::null(), std::ptr::null(), CRYPTPROTECT_UI_FORBIDDEN, &mut out)
-        };
-        (ok != 0).then(|| take(out))
-    }
-
-    pub fn unprotect(cipher: &[u8], entropy: &[u8]) -> Option<Vec<u8>> {
-        let input = blob(cipher);
-        let entropy = blob(entropy);
-        let mut out = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
-        // SAFETY: as above.
-        let ok = unsafe {
-            CryptUnprotectData(&input, std::ptr::null_mut(), &entropy, std::ptr::null(), std::ptr::null(), CRYPTPROTECT_UI_FORBIDDEN, &mut out)
-        };
-        (ok != 0).then(|| take(out))
-    }
-}
-
-#[cfg(not(windows))]
-mod dpapi {
-    pub fn protect(_: &[u8], _: &[u8]) -> Option<Vec<u8>> {
-        None
-    }
-    pub fn unprotect(_: &[u8], _: &[u8]) -> Option<Vec<u8>> {
-        None
     }
 }
 
