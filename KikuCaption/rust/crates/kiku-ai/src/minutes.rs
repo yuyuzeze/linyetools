@@ -153,6 +153,90 @@ pub fn save(dir: &Path, minutes: &Minutes) -> std::io::Result<()> {
     kiku_storage::write_atomic(&minutes_path(dir), &text)
 }
 
+// ----- dictionary -----
+
+/// The meeting language's active dictionary as the model sees it: authoritative spellings, and
+/// known mishearings (a dictionary replacement row: heard form → correct form).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Glossary {
+    pub terms: Vec<String>,
+    pub corrections: Vec<(String, String)>,
+    /// Folded forms of every hotword and replacement, for [`drop_known_terms`].
+    known: Vec<String>,
+}
+
+impl Glossary {
+    pub fn from_dictionary(hotwords: &[String], replacements: &[kiku_core::hotwords::Replacement]) -> Self {
+        let terms = kiku_core::hotwords::display_terms(hotwords, replacements);
+        let corrections = replacements
+            .iter()
+            .filter(|r| fold_key(&r.hotword) != fold_key(&r.replacement))
+            .map(|r| (r.hotword.clone(), r.replacement.clone()))
+            .collect();
+        let mut known: Vec<String> = hotwords.iter().map(|h| fold_key(kiku_core::hotwords::bare(h))).collect();
+        known.extend(replacements.iter().map(|r| fold_key(&r.replacement)));
+        known.retain(|k| !k.is_empty());
+        Self { terms, corrections, known }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.terms.is_empty()
+    }
+
+    pub fn knows(&self, name: &str) -> bool {
+        let key = fold_key(name);
+        !key.is_empty() && self.known.contains(&key)
+    }
+
+    fn prompt(&self) -> String {
+        if self.terms.is_empty() {
+            return String::new();
+        }
+        let mut out = format!("DICTIONARY (authoritative spellings): {}\n", self.terms.join(", "));
+        if !self.corrections.is_empty() {
+            let pairs: Vec<String> = self.corrections.iter().map(|(h, r)| format!("{h} → {r}")).collect();
+            out.push_str(&format!("Known mishearings: {}\n", pairs.join("; ")));
+        }
+        out
+    }
+}
+
+/// Case- and width-insensitive key: full-width ASCII folded to half-width, the ideographic space
+/// to a space, letters lower-cased, whitespace removed.
+pub fn fold_key(s: &str) -> String {
+    s.chars()
+        .map(|c| match c as u32 {
+            0xFF01..=0xFF5E => char::from_u32(c as u32 - 0xFEE0).unwrap_or(c),
+            0x3000 => ' ',
+            _ => c,
+        })
+        .flat_map(char::to_lowercase)
+        .filter(|c| !c.is_whitespace())
+        .collect()
+}
+
+/// Drops terms the dictionary already has and duplicates (first one wins, misheard forms merged).
+pub fn drop_known_terms(terms: &mut Vec<Term>, glossary: &Glossary) {
+    let mut out: Vec<Term> = Vec::new();
+    for t in terms.drain(..) {
+        if glossary.knows(&t.name) {
+            continue;
+        }
+        let key = fold_key(&t.name);
+        match out.iter_mut().find(|o| fold_key(&o.name) == key) {
+            Some(o) => {
+                for h in t.heard {
+                    if !o.heard.iter().any(|x| fold_key(x) == fold_key(&h)) {
+                        o.heard.push(h);
+                    }
+                }
+            }
+            None => out.push(t),
+        }
+    }
+    *terms = out;
+}
+
 // ----- prompt -----
 
 fn language_name(code: &str) -> &'static str {
@@ -181,7 +265,7 @@ pub fn format_line(s: &SummarySegment) -> String {
     }
 }
 
-pub fn build_system(meeting_type: MeetingType, lang: &str, final_pass: bool) -> String {
+pub fn build_system(meeting_type: MeetingType, lang: &str, final_pass: bool, glossary: &Glossary) -> String {
     let kind = match meeting_type {
         MeetingType::SinglePresenter => "a single-presenter talk",
         MeetingType::GroupDiscussion => "a multi-participant discussion",
@@ -195,6 +279,12 @@ pub fn build_system(meeting_type: MeetingType, lang: &str, final_pass: bool) -> 
     } else {
         "- The meeting is still running; the open topic may continue in later lines.\n"
     };
+    let dictionary = if glossary.is_empty() {
+        String::new()
+    } else {
+        "- The DICTIONARY below holds the authoritative spellings of names and terms for this meeting. Write them exactly so in every text value, even when the captions spell them differently (see the known mishearings). Never put dictionary entries into `terms`: `terms` is only for other names and jargon.\n".to_string()
+    };
+    let glossary_block = glossary.prompt();
     format!(
         "You keep rolling minutes of {kind} from its live captions.\n\
 The user message has STATE (the minutes so far, as JSON) and NEW LINES. Each line is `L<number> [mm:ss] {{S1}}: text`; the {{S1}} part is present only when the speaker is known.\n\
@@ -210,7 +300,7 @@ Rules:\n\
 - `summary`: 2–3 sentences for the whole meeting so far.\n\
 - `conclusions`: at most 5, only real decisions or agreed results.\n\
 - `todos`: only explicit action items; `owner` is a speaker token or \"\"; `due` only when stated.\n\
-{focus}{final_rule}\
+{dictionary}{focus}{final_rule}\
 - Write all text values in {}.\n\
 - Output ONLY one minified JSON object. No Markdown, no code fences, no commentary.\n\
 Schema: {{\"openTopic\":{{\"title\":string,\"summary\":string,\"points\":[string],\"pointLines\":[number],\"fishbone\":object|null}}|null,\
@@ -218,7 +308,7 @@ Schema: {{\"openTopic\":{{\"title\":string,\"summary\":string,\"points\":[string
 \"title\":string,\"summary\":string,\"conclusions\":[string],\"todos\":[{{\"task\":string,\"owner\":string,\"due\":string}}],\
 \"terms\":[{{\"name\":string,\"note\":string,\"heard\":[string]}}]}}\n\
 `openTopic` is the full updated open topic (null when there is none and the new lines start no topic). Set `closeOpen` when the open topic has ended. \
-Each entry of `newTopics` starts after the previous one; the last one stays open.",
+Each entry of `newTopics` starts after the previous one; the last one stays open.\n{glossary_block}",
         language_name(lang)
     )
 }
@@ -801,7 +891,11 @@ pub struct MinutesJob<'a> {
     /// `single` / `group`.
     pub meeting_type: String,
     pub language: String,
+    /// The summary model: closing pass and manual (finalizing) runs.
     pub model: String,
+    /// Rolling passes ([`kiku_config::api::minutes_fast_model`]); empty = `model`.
+    pub fast_model: String,
+    pub glossary: Glossary,
     pub template: String,
     pub date: String,
 }
@@ -814,11 +908,16 @@ impl MinutesJob<'_> {
         write_markdown(&self.dir, minutes, segments, &self.date, &self.template).map_err(io)
     }
 
-    async fn request(&self, minutes: &Minutes, lines: &[SummarySegment], final_pass: bool) -> Result<StepResult, ApiError> {
-        let system = build_system(meeting_type_of(&self.meeting_type), &self.language, final_pass);
+    /// The model of a run: the summary model when it finalizes, the fast one while rolling.
+    pub fn model_for(&self, finalize: bool) -> &str {
+        if finalize || self.fast_model.trim().is_empty() { &self.model } else { &self.fast_model }
+    }
+
+    async fn request(&self, minutes: &Minutes, lines: &[SummarySegment], final_pass: bool, model: &str) -> Result<StepResult, ApiError> {
+        let system = build_system(meeting_type_of(&self.meeting_type), &self.language, final_pass, &self.glossary);
         let user = build_user(minutes, lines);
-        tracing::info!(lines = lines.len(), chars = user.chars().count(), final_pass, model = %self.model, "minutes request");
-        let chat = ChatRequest::text(&self.model, &system, &user, 3000, self.options.timeout, self.options.max_response_bytes);
+        tracing::info!(lines = lines.len(), chars = user.chars().count(), final_pass, model = %model, "minutes request");
+        let chat = ChatRequest::text(model, &system, &user, 3000, self.options.timeout, self.options.max_response_bytes);
         let reply = with_retries(self.options.max_retries, Duration::from_secs(1), Duration::from_secs(60), "minutes", |_| {
             self.client.complete(&chat, true)
         })
@@ -851,14 +950,16 @@ pub async fn advance(
     job.client.validated_endpoint()?;
     minutes.meeting_type = job.meeting_type.clone();
     minutes.language = job.language.clone();
-    minutes.model = job.model.clone();
+    let model = job.model_for(finalize).to_string();
+    minutes.model = model.clone();
     let pending: Vec<SummarySegment> = segments.iter().filter(|s| s.sequence > minutes.covered).cloned().collect();
     let parts = chunks(&pending);
     let mut requests = 0;
     for (i, part) in parts.iter().enumerate() {
         let final_pass = finalize && i + 1 == parts.len();
-        let step = job.request(minutes, part, final_pass).await?;
+        let step = job.request(minutes, part, final_pass, &model).await?;
         merge(minutes, step, part, final_pass);
+        drop_known_terms(&mut minutes.terms, &job.glossary);
         requests += 1;
         job.write(minutes, segments)?;
         on_update(minutes);
@@ -867,8 +968,9 @@ pub async fn advance(
         if minutes.is_empty() {
             merge(minutes, StepResult::default(), &[], true);
         } else {
-            let step = job.request(minutes, &[], true).await?;
+            let step = job.request(minutes, &[], true, &model).await?;
             merge(minutes, step, &[], true);
+            drop_known_terms(&mut minutes.terms, &job.glossary);
             requests += 1;
         }
         job.write(minutes, segments)?;
@@ -952,8 +1054,11 @@ mod tests {
         assert!(m.is_final);
         assert!(m.topics.iter().all(|t| t.closed));
         assert_eq!((m.covered, m.summary.as_str()), (1, "done"));
-        assert!(build_system(MeetingType::GroupDiscussion, "en", true).contains("FINAL PASS"));
-        assert!(build_system(MeetingType::SinglePresenter, "ja", false).contains("Write all text values in Japanese"));
+        let none = Glossary::default();
+        assert!(build_system(MeetingType::GroupDiscussion, "en", true, &none).contains("FINAL PASS"));
+        let ja = build_system(MeetingType::SinglePresenter, "ja", false, &none);
+        assert!(ja.contains("Write all text values in Japanese"));
+        assert!(!ja.contains("DICTIONARY"));
     }
 
     #[test]
@@ -989,6 +1094,32 @@ mod tests {
         assert_eq!(s.new_topics[0].point_lines, vec![3, 4]);
         assert_eq!(s.new_topics[0].fishbone, Some(None), "a fishbone without bones is dropped");
         assert!(s.todos.is_none());
+    }
+
+    fn replacement(h: &str, r: &str) -> kiku_core::hotwords::Replacement {
+        kiku_core::hotwords::Replacement { hotword: h.into(), replacement: r.into() }
+    }
+
+    #[test]
+    fn dictionary_goes_into_the_prompt_and_known_terms_are_dropped() {
+        let g = Glossary::from_dictionary(&["ジェミニ :2.0".into(), "Kubernetes".into()], &[replacement("ジェミニ", "Gemini")]);
+        assert_eq!(g.terms, vec!["Gemini", "Kubernetes"]);
+        let system = build_system(MeetingType::GroupDiscussion, "zh", false, &g);
+        assert!(system.contains("DICTIONARY (authoritative spellings): Gemini, Kubernetes"));
+        assert!(system.contains("Known mishearings: ジェミニ → Gemini"));
+        assert!(system.contains("Never put dictionary entries into `terms`"));
+        let term = |n: &str, heard: &[&str]| Term { name: n.into(), heard: heard.iter().map(|h| h.to_string()).collect(), ..Term::default() };
+        let mut terms = vec![
+            term("ＧＥＭＩＮＩ", &[]),
+            term("kubernetes", &[]),
+            term("ジェミニ", &[]),
+            term("Tauri", &["トーリ"]),
+            term("ｔａｕｒｉ", &["タウリ", "トーリ"]),
+        ];
+        drop_known_terms(&mut terms, &g);
+        assert_eq!(terms.len(), 1, "{terms:?}");
+        assert_eq!(terms[0].heard, vec!["トーリ", "タウリ"]);
+        assert_eq!(fold_key("Ｔａｕｒｉ　２"), "tauri2");
     }
 
     #[test]
