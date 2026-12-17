@@ -434,6 +434,47 @@ export interface StartOptions {
   microphoneDeviceId?: string | null;
   /** `single` | `group` (used by the minutes). */
   meetingType?: string;
+  /** 会前资料: the ticked terms of this meeting (temporary; never saved to the settings). */
+  materials?: MaterialInput[];
+}
+
+/** 会前资料: one term of the start dialog's checklist. */
+export interface MaterialInput {
+  name: string;
+  /** Forms a recognizer is likely to produce; each becomes a replacement row (heard → name). */
+  heard: string[];
+  /** 「同时存入词典」: also add it to the active user dictionary. */
+  saveToDictionary: boolean;
+}
+
+/** The text of one dropped file, read locally. */
+export interface MaterialText {
+  text: string;
+  chars: number;
+  truncated: boolean;
+}
+
+/** One term the model found in the materials. */
+export interface ExtractedTerm {
+  name: string;
+  note?: string;
+  heard: string[];
+}
+
+/** What happens to one candidate term when merged into the active dictionary. */
+export type MaterialTermState = "present" | "duplicate" | "accepted" | "overLimit" | "invalid";
+
+/** The active dictionary with the meeting's terms layered after it. */
+export interface MaterialMergePlan {
+  hotwords: string[];
+  replacements: HotwordReplacement[];
+  /** One entry per candidate, in input order. */
+  states: MaterialTermState[];
+  temp: { name: string; heard: string[] }[];
+  /** Free term slots after the merge. */
+  remaining: number;
+  /** How many candidates do not take effect. */
+  overLimit: number;
 }
 
 export const api = {
@@ -463,6 +504,17 @@ export const api = {
   minutesGenerate: (sessionId: string, reset: boolean) => invoke<void>("minutes_generate", { sessionId, reset }),
   /** Adds a glossary term to the active dictionary; returns the dictionary name. */
   minutesAddTerm: (sessionId: string, name: string, heard: string[]) => invoke<string>("minutes_add_term", { sessionId, name, heard }),
+
+  /** 会前资料: reads one .txt / .md / .docx / .pptx locally. */
+  materialsReadFile: (path: string) => invoke<MaterialText>("materials_read_file", { path }),
+  /** Sends the text to the meeting-summary API and returns the terms it found. */
+  materialsExtractTerms: (text: string) => invoke<ExtractedTerm[]>("materials_extract_terms", { text }),
+  /** How the ticked terms merge into the active dictionary (limits, duplicates, capacity). */
+  materialsPreview: (items: MaterialInput[]) => invoke<MaterialMergePlan>("materials_preview", { items }),
+  /** Manual entry: one term per line, same formats as the dictionary paste. */
+  materialsParseLines: (text: string) => invoke<MaterialInput[]>("materials_parse_lines", { text }),
+  /** The native file picker; returns the chosen paths. */
+  materialsPickFiles: () => invoke<string[]>("materials_pick_files"),
   wavStart: () => invoke<WavStatus>("wav_capture_start"),
   wavStatus: () => invoke<WavStatus>("wav_capture_status"),
   wavStop: () => invoke<WavStatus>("wav_capture_stop"),
