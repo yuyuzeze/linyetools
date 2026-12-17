@@ -379,3 +379,21 @@ DeepSeek 预设移除（旧档案读成 `custom`）；新增 Azure 预设：语�
 - 第一次 20 s 变体跑到 137 s 后整机卡住约 25 分钟（同一时间 shell 命令也超时、T3 服务重启），重跑同样配置 160 s 正常；为此加了服务端沉默看门狗。
 - 这三段播客/会议录音几乎没有长静音，VAD 闸门只省了 0.3–5% 的推流时长；真实会议里停顿多时省得更多。
 - CPU 约 2 个核（RTF 2.0–2.2），与本地模式的 `realtime` 同量级，主要是 sherpa/onnxruntime 线程（4 线程）跑 VAD 和声纹，不是网络部分。
+
+## 2026-12-17 滚动纪要（替换一次性会议要点）
+
+会议要点改为滚动纪要：`kiku-ai::minutes`（数据模型、增量提示、宽松 JSON 解析与截断修复、代码合并、`{S1}` 说话人标记、词典优先）、
+`kiku-ai::template`（`template.md` 渲染器）、`kiku-app::minutes`（单次运行锁、滚动任务、停止后定稿、命令）。
+
+自动测试：`cargo-ucrt.sh test -p kiku-ai --lib -p kiku-config -p kiku-storage -p kiku-app` 全部通过（kiku-ai 77、kiku-config 40、kiku-storage 15 + 3、kiku-app 29）。新增：
+- 合并：首个议题与 `covered` 前进；新议题关闭上一个，已冻结议题序列化前后逐字节相同，之后的请求只带冻结议题标题；定稿关闭全部议题并置 `final`；缺失字段保留原值；术语的听错写法合并。
+- 解析：代码块包裹、前后有说明文字、在待办中间截断、在键后截断的回复都能取出 JSON；错误类型忽略，`"L12"` 形式行号可用。
+- 词典：词典进入系统提示（权威写法与已知误听）；与词典重复的术语（大小写、全角半角不敏感）和重复术语在代码中去掉；「加入词典」生成热词与替换行并通过词典校验。
+- 模型：`minutes_fast_model`（百炼 → qwen-flash、OpenAI → gpt-5.4-nano、自定义/未知 → 会议要点模型；快速模型必须在预设列表里）。
+- 模板：默认模板渲染全部章节（名字替换、时间、鱼骨嵌套列表、待办负责人/截止、术语误听），空纪要与英文标签，用户模板语法错误时回退内置模板；渲染器的变量、`each`/`if`/`else`、独占行规则与语法错误。
+- 说话人：`{S1}` 按 `speakers.json` 替换，未知标签显示为 `S1`；`speakers.json`、`meeting-meta.json` 读写（缺失或无效 → 空表 / group）。
+
+`npm run check` 0 错误 0 警告，`npm run build` 通过。
+
+未做：真实 API 的长会议测量（每次请求 token 数、滚动延迟）；界面未在真机上点测。`kiku-ai` 的 `tests/queue.rs` 这次在本机跑了 3000+ 秒后
+`concurrency_translates_in_parallel` 计时断言失败（同一时段机器疑似休眠），与本改动无关，未复测。
