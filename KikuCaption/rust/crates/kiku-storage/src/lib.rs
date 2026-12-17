@@ -4,11 +4,13 @@
 
 mod deletion;
 mod disk;
+pub mod meta;
 mod export;
 mod paths;
 mod recorder;
 mod recovery;
 mod repo;
+pub mod speakers;
 
 pub use deletion::{delete_session, purge_quarantine};
 pub use disk::{free_bytes, free_gb, has_at_least_gb};
