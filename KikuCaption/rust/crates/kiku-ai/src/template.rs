@@ -1,4 +1,4 @@
-//! A tiny Markdown template language for `template.md` (meeting minutes). Rendered against a
+//! A tiny Markdown template language for the built-in minutes templates. Rendered against a
 //! `serde_json::Value`.
 //!
 //! - `{{name}}`, `{{topic.title}}`: a value by dotted path. Strings print as-is, numbers and
