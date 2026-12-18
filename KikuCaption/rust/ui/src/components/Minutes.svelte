@@ -4,6 +4,7 @@
   import { api, clock, errorText, on, type Meeting, type MinutesTopic, type MinutesView } from "../api";
   import { t } from "../i18n.svelte";
   import { app, timeline } from "../store.svelte";
+  import Modal from "./Modal.svelte";
 
   let { meeting }: { meeting: Meeting } = $props();
 
@@ -60,9 +61,19 @@
     return text.replace(/\{\s*(S\d{1,3})\s*\}/g, (_, label: string) => map[label] || label);
   }
 
-  async function switchType(next: "group" | "single") {
-    if (!view || view.live || kind === next || busy) return;
-    if (!confirm(t("Minutes.SwitchTypeConfirm"))) return;
+  /** 生成纪要 / 重新生成 of a finished meeting: asks the meeting form first. */
+  let picking = $state(false);
+  let picked = $state<"group" | "single">("group");
+
+  function pickType() {
+    picked = kind;
+    picking = true;
+  }
+
+  /** Saves the chosen form and generates from scratch. */
+  async function generateAs(next: "group" | "single") {
+    picking = false;
+    if (!view || view.live || busy) return;
     starting = true;
     try {
       await api.minutesSetType(meeting.id, next);
@@ -142,19 +153,13 @@
     {#if m?.updatedAt}<span class="small muted">{t("Minutes.UpdatedAt", updated(m.updatedAt))}</span>{/if}
     <span class="spacer"></span>
     {#if view}
-      {#if !view.live}
-        <span class="type-switch">
-          <button type="button" class:primary={kind !== "single"} disabled={busy || !view.apiReady} onclick={() => switchType("group")}>{t("Minutes.TypeGroup")}</button>
-          <button type="button" class:primary={kind === "single"} disabled={busy || !view.apiReady} onclick={() => switchType("single")}>{t("Minutes.TypeLecture")}</button>
-        </span>
-      {/if}
       {#if view.live}
         <button disabled={busy || !view.apiReady || view.captionCount === 0} onclick={() => generate(false)}>{t("Minutes.UpdateNow")}</button>
       {:else if m && !m.final}
         <button class="primary" disabled={busy || !view.apiReady} onclick={() => generate(false)}>{t("Minutes.Continue")}</button>
-        <button disabled={busy || !view.apiReady} onclick={() => generate(true)}>{t("Minutes.Regenerate")}</button>
+        <button disabled={busy || !view.apiReady} onclick={pickType}>{t("Minutes.Regenerate")}</button>
       {:else}
-        <button class={m ? "" : "primary"} disabled={busy || !view.apiReady || view.captionCount === 0} onclick={() => generate(true)}>
+        <button class={m ? "" : "primary"} disabled={busy || !view.apiReady || view.captionCount === 0} onclick={pickType}>
           {m ? t("Minutes.Regenerate") : t("Minutes.Generate")}
         </button>
       {/if}
@@ -325,6 +330,20 @@
   </div>
 </div>
 
+{#if picking}
+  <Modal title={t("Minutes.PickTypeTitle")} width={420} onclose={() => (picking = false)}>
+    <div class="types">
+      <label class="check"><input type="radio" bind:group={picked} value="group" /> {t("Summary.Group")}</label>
+      <label class="check"><input type="radio" bind:group={picked} value="single" /> {t("Summary.Single")}</label>
+    </div>
+    {#if m}<p class="small muted">{t("Minutes.PickTypeReplace")}</p>{/if}
+    {#snippet actions()}
+      <button onclick={() => (picking = false)}>{t("Common.Cancel")}</button>
+      <button class="primary" onclick={() => generateAs(picked)}>{m ? t("Minutes.Regenerate") : t("Minutes.Generate")}</button>
+    {/snippet}
+  </Modal>
+{/if}
+
 <style>
   .minutes {
     min-height: 0;
@@ -336,9 +355,9 @@
     border-bottom: 1px solid var(--line);
     flex-wrap: wrap;
   }
-  .type-switch {
-    display: inline-flex;
-    gap: 4px;
+  .types {
+    display: flex;
+    gap: 18px;
   }
   .scroller {
     overflow: auto;
