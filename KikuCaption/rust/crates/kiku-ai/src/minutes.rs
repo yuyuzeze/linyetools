@@ -36,7 +36,9 @@ pub const ROLLING_POLL: Duration = Duration::from_secs(15);
 /// meeting, a restart) run as several requests in a row.
 pub const CHUNK_MAX_LINES: usize = 160;
 pub const CHUNK_MAX_CHARS: usize = 6000;
-pub const MAX_CONCLUSIONS: usize = 5;
+/// Conclusions kept while the meeting runs. The end-of-meeting review removes outdated ones, so
+/// a later decision must not be turned away for lack of room.
+pub const MAX_CONCLUSIONS: usize = 40;
 /// How many of the latest points a rolling request includes as context.
 pub const RECENT_POINTS: usize = 20;
 /// Fallback theme length when the closing pass cannot be used.
@@ -548,7 +550,9 @@ Rules:\n\
 - Points are what someone who missed the meeting needs to know: a decision, a proposal, a key fact or number, a problem, a disagreement. One point sums up a whole stretch of talk in one short sentence, in your own words. `line` is the n of the L<n> where it starts.\n\
 - Leave out greetings, small talk, filler, examples and anecdotes, questions without an answer, and anything said again in other words. If the NEW LINES only develop a saved point, add nothing.\n\
 - Return at most POINT BUDGET points (0 means none). Fewer is better; an empty list is fine. Keep each point under about 40 Chinese characters or 25 words.\n\
-- Also return only NEW conclusions, todos and terms. Do not repeat ones already listed.\n\
+- The budget is for points only. Every decision or agreement in the NEW LINES is a conclusion, and every task someone takes on or is given is a todo (owner = speaker token, due if said). Record them even when they are also a point.\n\
+- A conclusion states the decision itself with its details (what, when, how many, who), one decision each: \"线上最多100人，先到先得\", not \"人数已确定\". Closing the meeting is not a conclusion.\n\
+- Return only NEW conclusions, todos and terms. Do not repeat ones already listed.\n\
 - A term `name` is copied exactly as written in the NEW LINES, in the language spoken. Never translate it. `heard` are other spellings of it in the NEW LINES; `note` is written in the output language. Speaker tokens are never terms.\n\
 - `title` is a short meeting name (at most 12 Chinese characters or about 6 words). `summary` is 2–3 sentences so far. Omit a field you are not changing.\n\
 {dictionary}{focus}\
@@ -592,15 +596,16 @@ pub fn rolling_user(minutes: &Minutes, lines: &[SummarySegment]) -> String {
 }
 
 /// Caption lines per minutes point over the whole meeting.
-pub const LINES_PER_POINT: i64 = 20;
+pub const LINES_PER_POINT: i64 = 15;
 /// The most points one rolling request may add.
 pub const MAX_POINTS_PER_REQUEST: usize = 3;
 
-/// How many points this rolling request may add: about one per [`LINES_PER_POINT`] lines over
+/// How many points this rolling request may add: two to start, then about one per
+/// [`LINES_PER_POINT`] lines over
 /// the meeting so far. A request that adds none leaves its share for later ones.
 pub fn point_budget(minutes: &Minutes, lines: &[SummarySegment]) -> usize {
     let upto = lines.last().map(|l| l.sequence).unwrap_or(minutes.covered).max(0);
-    let allowed = (upto / LINES_PER_POINT + 1) as usize;
+    let allowed = (upto / LINES_PER_POINT + 2) as usize;
     allowed.saturating_sub(minutes.points.len()).min(MAX_POINTS_PER_REQUEST)
 }
 
@@ -755,10 +760,44 @@ Themes are contiguous ranges of point numbers, in order, covering every point ex
 - People appear only as speaker tokens such as {{S1}}. Copy every token exactly, braces included. Never write a name, a bare S1 or a label like 说话人1.\n\
 \n- Write all text values in {}.\n\
 - Output ONLY one minified JSON object.\n\
-Schema: {{\"themes\":[{{\"from\":number,\"to\":number,\"title\":string,\"summary\":string}}],\"title\":string,\"summary\":string,\"conclusions\":[string],\"todos\":[{{\"task\":string,\"owner\":string,\"due\":string}}]}}\n\
-`from` and `to` are 1-based inclusive point numbers.\n",
+Schema: {{\"themes\":[{{\"from\":number,\"to\":number,\"title\":string,\"summary\":string}}],\"title\":string,\"summary\":string}}\n\
+`from` and `to` are inclusive point numbers (P5 is 5).\n",
         language_name(lang)
     )
+}
+
+/// The end-of-meeting review of the conclusions and todos noted while the meeting ran. It only
+/// marks items as outdated; [`apply_review`] removes those whose reason checks out.
+pub fn review_system(lang: &str) -> String {
+    format!(
+        "You check the conclusions and todos of finished meeting minutes against each other and against the meeting's points. You do not rewrite anything.\n\
+CONCLUSIONS SO FAR (C1, C2, …) and TODOS SO FAR (T1, T2, …) were noted while the meeting ran. They are true records even when no point mentions them (the points are only a summary), but some became outdated by the end. Judge every one in `review`, in order. First list in `related` the other items and points on the same subject (later ones matter most), then give one `status`:\n\
+- \"keep\": still true or still to be done. Most items are this.\n\
+- \"repeat\": says the same as another item of the same list, or a vaguer version of it (C1 \"暂定周五\" beside C3 \"周五下午3点开评审会\": C1 repeat by C3).\n\
+- \"changed\": a later decision changed or reversed it (C1 \"采用方案A\" when C4 switches to plan B: C1 changed by C4; a conclusion is changed only by another conclusion).\n\
+- \"settled\" (todos only): the meeting already did or decided it (T2 \"问一下会议室能否预约\" when P3 reports it is booked: settled by P3).\n\
+- \"cancelled\" (todos only): its purpose went away (T3 \"准备方案A的报价\" once plan A is dropped: cancelled by C4).\n\
+For every status except keep, `by` names the item or point (C<n>, T<n>, P<n>) that shows it. A point saying the same thing as a conclusion is not a repeat: points and conclusions are separate sections.\n\
+Check each todo against every conclusion and point: a todo whose question a conclusion answers is settled; a todo for something the meeting dropped or postponed is cancelled.\n\
+- Output ONLY one minified JSON object, every C and T exactly once.\n\
+Schema: {{\"review\":[{{\"id\":\"C1 or T1\",\"related\":[\"C2, T3 or P5\"],\"status\":\"keep|repeat|changed|settled|cancelled\",\"by\":\"C2, T3 or P5\"}}]}}\n\
+Write any free text in {}.\n",
+        language_name(lang)
+    )
+}
+
+/// The removals in a review reply; an unreadable reply removes nothing.
+pub fn parse_review(reply: &str) -> Vec<Removal> {
+    extract_json(reply).map(|v| drops_of(v.get("review"))).unwrap_or_default()
+}
+
+/// Removes the conclusions and todos the review marked, when the reason checks out.
+pub fn apply_review(minutes: &mut Minutes, removals: &[Removal]) {
+    let (gone_c, gone_t) = removable(minutes, removals);
+    let conclusions = std::mem::take(&mut minutes.conclusions);
+    minutes.conclusions = conclusions.into_iter().enumerate().filter(|(i, _)| !gone_c.contains(i)).map(|(_, c)| c).collect();
+    let todos = std::mem::take(&mut minutes.todos);
+    minutes.todos = todos.into_iter().enumerate().filter(|(i, _)| !gone_t.contains(i)).map(|(_, t)| t).collect();
 }
 
 pub fn grouping_user(minutes: &Minutes) -> String {
@@ -768,15 +807,23 @@ pub fn grouping_user(minutes: &Minutes) -> String {
         .enumerate()
         .map(|(i, p)| {
             let when = if p.time > 0 { clock(p.time) } else { "--:--".into() };
-            format!("{}. [{when}] {}", i + 1, p.text)
+            format!("P{}. [{when}] {}", i + 1, p.text)
         })
         .collect();
     let points = if points.is_empty() { "(none)".into() } else { points.join("\n") };
-    let conclusions = if minutes.conclusions.is_empty() { "(none)".into() } else { minutes.conclusions.join("\n") };
+    let conclusions = if minutes.conclusions.is_empty() {
+        "(none)".into()
+    } else {
+        minutes.conclusions.iter().enumerate().map(|(i, c)| format!("C{}. {c}", i + 1)).collect::<Vec<_>>().join("\n")
+    };
     let todos = if minutes.todos.is_empty() {
         "(none)".into()
     } else {
-        minutes.todos.iter().map(|t| format!("- {} ({})", t.task, t.owner)).collect::<Vec<_>>().join("\n")
+        let todo = |(i, t): (usize, &Todo)| match &t.due {
+            Some(due) => format!("T{}. {} (owner {}, due {due})", i + 1, t.task, t.owner),
+            None => format!("T{}. {} (owner {})", i + 1, t.task, t.owner),
+        };
+        minutes.todos.iter().enumerate().map(todo).collect::<Vec<_>>().join("\n")
     };
     format!("POINTS:\n{points}\n\nCONCLUSIONS SO FAR:\n{conclusions}\n\nTODOS SO FAR:\n{todos}")
 }
@@ -786,8 +833,36 @@ pub struct Grouping {
     pub themes: Vec<ThemeRange>,
     pub title: Option<String>,
     pub summary: Option<String>,
-    pub conclusions: Option<Vec<String>>,
-    pub todos: Option<Vec<Todo>>,
+}
+
+/// `C3`, `T2` or `P5` (conclusion, todo, point; 1-based).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ItemRef {
+    Conclusion(usize),
+    Todo(usize),
+    Point(usize),
+}
+
+impl ItemRef {
+    fn parse(s: &str) -> Option<Self> {
+        let s = s.trim();
+        let mut chars = s.chars();
+        let kind = chars.next()?.to_ascii_uppercase();
+        let n = chars.as_str().trim().trim_start_matches('.').parse::<usize>().ok().filter(|n| *n > 0)?;
+        match kind {
+            'C' => Some(Self::Conclusion(n)),
+            'T' => Some(Self::Todo(n)),
+            'P' => Some(Self::Point(n)),
+            _ => None,
+        }
+    }
+}
+
+/// Remove `item` because `by` replaces or settles it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Removal {
+    pub item: ItemRef,
+    pub by: ItemRef,
 }
 
 pub fn parse_grouping(reply: &str) -> Option<Grouping> {
@@ -815,12 +890,59 @@ pub fn parse_grouping(reply: &str) -> Option<Grouping> {
         themes,
         title: str_of(o, "title").filter(|s| !s.is_empty()),
         summary: str_of(o, "summary").filter(|s| !s.is_empty()),
-        conclusions: strings_of(o.get("conclusions")).map(|mut c| {
-            c.truncate(MAX_CONCLUSIONS);
-            c
-        }),
-        todos: o.get("todos").map(|v| todos_of(Some(v))),
     })
+}
+
+/// `[{"id":"T2","status":"settled","by":"P3"}]`. Only removals whose `by` fits the status count:
+/// a conclusion repeats or was changed by another conclusion (never by a point); a todo
+/// repeats another todo, or any item or point changed, settled or cancelled it. Anything else
+/// (no `by`, "keep", an unknown status) keeps the item.
+fn drops_of(v: Option<&Value>) -> Vec<Removal> {
+    let Some(items) = v.and_then(|x| x.as_array()) else { return Vec::new() };
+    items
+        .iter()
+        .filter_map(|d| d.as_object())
+        .filter_map(|d| {
+            let item = ItemRef::parse(d.get("id")?.as_str()?)?;
+            let by = ItemRef::parse(d.get("by")?.as_str()?)?;
+            let status = d.get("status")?.as_str()?.trim().to_ascii_lowercase();
+            use ItemRef::{Conclusion, Todo};
+            let allowed = matches!(
+                (item, status.as_str(), by),
+                (Conclusion(_), "repeat" | "changed", Conclusion(_))
+                    | (Todo(_), "repeat", Todo(_))
+                    | (Todo(_), "changed" | "settled" | "cancelled", _)
+            );
+            (allowed && item != by).then_some(Removal { item, by })
+        })
+        .take(MAX_ITEMS)
+        .collect()
+}
+
+/// The conclusions and todos (0-based) a review may remove: only those whose `by` names an
+/// existing item that is itself kept, or an existing point. "Not in the points" is no reason.
+fn removable(minutes: &Minutes, drops: &[Removal]) -> (Vec<usize>, Vec<usize>) {
+    let exists = |r: ItemRef| match r {
+        ItemRef::Conclusion(n) => n <= minutes.conclusions.len(),
+        ItemRef::Todo(n) => n <= minutes.todos.len(),
+        ItemRef::Point(n) => n <= minutes.points.len(),
+    };
+    let valid: Vec<Removal> = drops.iter().copied().filter(|d| exists(d.item) && exists(d.by)).collect();
+    let dropped = |r: ItemRef| valid.iter().any(|d| d.item == r);
+    let mut conclusions = Vec::new();
+    let mut todos = Vec::new();
+    for d in &valid {
+        // A replacement that is itself removed cannot stand in for anything.
+        if dropped(d.by) {
+            continue;
+        }
+        match d.item {
+            ItemRef::Conclusion(n) => conclusions.push(n - 1),
+            ItemRef::Todo(n) => todos.push(n - 1),
+            ItemRef::Point(_) => {}
+        }
+    }
+    (conclusions, todos)
 }
 
 /// Makes the ranges contiguous, ordered and covering `1..=n`. Gaps and overlaps attach to a neighbour.
@@ -926,12 +1048,6 @@ pub fn apply_themes(minutes: &mut Minutes, grouping: Grouping) {
     }
     if let Some(v) = grouping.summary {
         minutes.summary = v;
-    }
-    if let Some(v) = grouping.conclusions {
-        minutes.conclusions = v;
-    }
-    if let Some(v) = grouping.todos {
-        minutes.todos = v;
     }
     minutes.is_final = true;
     minutes.version = MINUTES_FORMAT_VERSION;
@@ -1272,6 +1388,15 @@ pub async fn advance(
                 }
             }
             requests += 1;
+            if !minutes.conclusions.is_empty() || !minutes.todos.is_empty() {
+                let system = review_system(&job.language);
+                let user = grouping_user(minutes);
+                match job.complete(&system, &user, &closing, true, (0, 0)).await {
+                    Ok(reply) => apply_review(minutes, &parse_review(&reply)),
+                    Err(e) => tracing::warn!(error = %e, "minutes review failed; keeping every conclusion and todo"),
+                }
+                requests += 1;
+            }
         }
         job.write(minutes, segments)?;
         on_update(minutes);
@@ -1471,14 +1596,32 @@ mod tests {
     }
 
     #[test]
+    fn the_final_review_only_removes_what_it_names() {
+        let todo = |task: &str| Todo { task: task.into(), owner: "{S2}".into(), due: None };
+        let mut m = Minutes {
+            conclusions: vec!["下周二举行".into(), "线上最多100人".into(), "下周二（28日）下午5点".into()],
+            todos: vec![todo("确认具体时间"), todo("写报名规则")],
+            ..Minutes::default()
+        };
+        // C2: no `by`, then a repeat of a point (both refused); C9 does not exist; T2's
+        // replacement C1 is itself removed.
+        let reply = r#"{"themes":[],"review":[{"id":"C1","status":"repeat","by":"C3"},{"id":"C2","status":"repeat"},{"id":"C2","status":"repeat","by":"P1"},{"id":"C3","status":"keep"},{"id":"T1","status":"settled","by":"c3"},{"id":"C9","status":"changed","by":"C1"},{"id":"T2","status":"cancelled","by":"C1"}]}"#;
+        let removals = parse_review(reply);
+        assert_eq!(removals.len(), 4, "the C2 entries and C3 keep are not removals");
+        apply_review(&mut m, &removals);
+        assert_eq!(m.conclusions, ["线上最多100人", "下周二（28日）下午5点"]);
+        assert_eq!(m.todos.iter().map(|t| t.task.as_str()).collect::<Vec<_>>(), ["写报名规则"]);
+    }
+
+    #[test]
     fn append_adds_at_most_the_point_budget() {
         let lines: Vec<_> = (1..=12).map(|i| line(i, i as u64 * 5, "讨论", Some("S1"))).collect();
         let mut m = Minutes::default();
         let points = (1..=6).map(|i| (format!("要点{i}"), Some(i))).collect();
-        assert_eq!(point_budget(&m, &lines), 1);
+        assert_eq!(point_budget(&m, &lines), 2);
         apply_append(&mut m, Append { points, ..Append::default() }, &lines, &lines);
-        assert_eq!(m.points.iter().map(|p| p.text.as_str()).collect::<Vec<_>>(), ["要点1"]);
-        // Unused shares carry over: by line 60 three points are allowed in all.
+        assert_eq!(m.points.iter().map(|p| p.text.as_str()).collect::<Vec<_>>(), ["要点1", "要点2"]);
+        // Unused shares carry over, at most three per request.
         let later: Vec<_> = (13..=60).map(|i| line(i, i as u64 * 5, "讨论", Some("S1"))).collect();
         assert_eq!(point_budget(&m, &later), 3);
     }
