@@ -195,6 +195,18 @@ fn minutes_docs(m: &Minutes) -> Vec<SideDoc> {
         }
         push(&mut out, &format!("todo:{i}"), "todo", 0, &parts.join(" "));
     }
+    for (i, step) in m.steps.iter().enumerate() {
+        push(&mut out, &format!("step:{i}"), "step", step.time, &step.text);
+    }
+    for (i, qa) in m.qa.iter().enumerate() {
+        let mut parts = Vec::new();
+        for part in [qa.question.as_str(), qa.answer.as_str(), qa.asker.as_str()] {
+            if !part.trim().is_empty() {
+                parts.push(part.trim());
+            }
+        }
+        push(&mut out, &format!("qa:{i}"), "qa", qa.time, &parts.join(" "));
+    }
     for (i, term) in m.terms.iter().enumerate() {
         let mut parts = Vec::new();
         if !term.name.trim().is_empty() {
@@ -284,10 +296,10 @@ fn push(out: &mut Vec<SideDoc>, source_id: &str, section: &str, start_ms: u64, t
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kiku_ai::minutes::{Bone, Fishbone, Term, Todo, Topic};
+    use kiku_ai::minutes::{Bone, Fishbone, Point, Qa, Term, Todo, Topic};
 
     #[test]
-    fn minutes_docs_cover_title_summary_topics_conclusions_todos_and_terms() {
+    fn minutes_docs_cover_title_summary_topics_conclusions_todos_terms_steps_and_qa() {
         let minutes = Minutes {
             title: "产品评审".into(),
             summary: "讨论了路线图".into(),
@@ -305,6 +317,14 @@ mod tests {
                     }],
                 }),
                 ..Topic::default()
+            }],
+            steps: vec![Point { text: "先备份".into(), line: 4, time: 8_000 }],
+            qa: vec![Qa {
+                question: "要备份吗".into(),
+                answer: "要".into(),
+                asker: "{S2}".into(),
+                line: 5,
+                time: 9_000,
             }],
             conclusions: vec!["同意延期".into(), " ".into()],
             todos: vec![Todo {
@@ -330,6 +350,10 @@ mod tests {
         assert_eq!(body("summary"), vec!["讨论了路线图"]);
         assert_eq!(body("topic"), vec!["发布窗口", "需要延期"]);
         assert_eq!(body("point"), vec!["延期上线"]);
+        assert_eq!(body("step"), vec!["先备份"]);
+        assert_eq!(docs.iter().find(|d| d.section == "step").unwrap().start_ms, 8_000);
+        assert_eq!(body("qa"), vec!["要备份吗 要 {S2}"]);
+        assert_eq!(docs.iter().find(|d| d.section == "qa").unwrap().start_ms, 9_000);
         assert_eq!(
             docs.iter().find(|d| d.section == "point").unwrap().start_ms,
             15_000

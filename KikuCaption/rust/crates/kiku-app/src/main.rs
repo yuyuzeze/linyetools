@@ -147,6 +147,7 @@ fn main() {
             commands::open_playback,
             minutes::minutes_get,
             minutes::minutes_generate,
+            minutes::minutes_set_type,
             minutes::minutes_add_term,
             materials::materials_read_file,
             materials::materials_extract_terms,

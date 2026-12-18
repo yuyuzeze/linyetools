@@ -155,11 +155,6 @@ pub(crate) fn glossary_of(hotwords: &[String], misheard: &[kiku_config::Misheard
     Glossary::new(plan.hotwords, corrections)
 }
 
-/// `template.md` next to the exe wins over the one in `%LOCALAPPDATA%\KikuCaption`.
-pub(crate) fn template_candidates(state: &AppState) -> Vec<PathBuf> {
-    vec![state.base.join(minutes::TEMPLATE_FILE), kiku_config::user_data_dir().join(minutes::TEMPLATE_FILE)]
-}
-
 fn api_ready(state: &AppState) -> bool {
     state.feature_status(&state.settings(), Feature::Summary).ready()
 }
@@ -205,7 +200,6 @@ async fn run_locked(app: &AppHandle, id: Uuid, finalize: bool, reset: bool) -> R
         fast_model: kiku_config::api::minutes_fast_model(&preset, &model),
         model,
         glossary: glossary(&state, &m.language, &m.directory),
-        template: minutes::load_template(&template_candidates(&state)),
         date: m.date,
         trace: None,
     };
@@ -322,8 +316,7 @@ fn rerender(state: &AppState, id: Uuid) -> Res<()> {
     let m = meeting(state, id)?;
     let Some(current) = minutes::load(&m.directory) else { return Ok(()) };
     let lines = segments(state, id)?;
-    let template = minutes::load_template(&template_candidates(state));
-    minutes::write_markdown(&m.directory, &current, &lines, &m.date, &template).map_err(|e| e.to_string())
+    minutes::write_markdown(&m.directory, &current, &lines, &m.date).map_err(|e| e.to_string())
 }
 
 // ---- commands -----------------------------------------------------------------------------------
@@ -347,6 +340,8 @@ pub(crate) struct MinutesView {
     api_ready: bool,
     has_recording: bool,
     caption_count: usize,
+    /// `single` or `group`, from `meeting-meta.json`.
+    meeting_type: String,
 }
 
 #[tauri::command]
@@ -366,7 +361,24 @@ pub(crate) fn minutes_get(state: State<AppState>, runtime: State<MinutesRuntime>
         api_ready: api_ready(&state),
         has_recording: m.has_recording,
         caption_count: segments(&state, sid).map(|l| l.len()).unwrap_or(0),
+        meeting_type: kiku_storage::meta::load_meeting_type(&m.directory),
     })
+}
+
+/// Saves the meeting form and regenerates the minutes from scratch with that form.
+/// Not available while the meeting is live. `meeting_type` is `single` or `group`.
+#[tauri::command]
+pub(crate) async fn minutes_set_type(app: AppHandle, state: State<'_, AppState>, session_id: String, meeting_type: String) -> Res<()> {
+    let sid = id(&session_id)?;
+    if host::live_session_id(&state) == Some(sid) {
+        return Err("会议进行中不能更改形式。".into());
+    }
+    let m = meeting(&state, sid)?;
+    kiku_storage::meta::save_meeting_type(&m.directory, &meeting_type).map_err(|e| e.to_string())?;
+    if !api_ready(&state) {
+        return Err("NoApi: 未配置会议要点（纪要）API。".into());
+    }
+    run(&app, sid, true, true).await
 }
 
 /// Manual 生成 / 继续 / 重新生成. A finished meeting gets the closing pass; a live one (switch off)
