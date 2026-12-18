@@ -396,10 +396,20 @@ export interface MinutesPoint {
   time: number;
 }
 
+export interface MinutesQa {
+  question: string;
+  answer: string;
+  asker: string;
+  line: number;
+  time: number;
+}
+
 export interface Minutes {
   title: string;
   summary: string;
   points: MinutesPoint[];
+  steps?: MinutesPoint[];
+  qa?: MinutesQa[];
   topics: MinutesTopic[];
   conclusions: string[];
   todos: { task: string; owner: string; due?: string | null }[];
@@ -450,6 +460,8 @@ export interface MinutesView {
   apiReady: boolean;
   hasRecording: boolean;
   captionCount: number;
+  /** `single` (lecture) or `group`, from meeting-meta.json. */
+  meetingType?: string;
 }
 
 export interface WavStatus {
@@ -548,6 +560,9 @@ export const api = {
 
   minutes: (sessionId: string) => invoke<MinutesView>("minutes_get", { sessionId }),
   minutesGenerate: (sessionId: string, reset: boolean) => invoke<void>("minutes_generate", { sessionId, reset }),
+  /** Saves the meeting form and regenerates. `meetingType` is `single` or `group`. */
+  minutesSetType: (sessionId: string, meetingType: string) =>
+    invoke<void>("minutes_set_type", { sessionId, meetingType }),
   /** Adds a glossary term to the active dictionary; returns the dictionary name. */
   minutesAddTerm: (sessionId: string, name: string) => invoke<string>("minutes_add_term", { sessionId, name }),
 

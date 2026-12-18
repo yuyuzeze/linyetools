@@ -15,6 +15,10 @@
   const m = $derived(view?.minutes ?? null);
   const status = $derived(view?.status.state ?? "idle");
   const busy = $derived(starting || status === "generating");
+  const lecture = $derived(m?.meetingType === "single");
+  const steps = $derived(m?.steps ?? []);
+  const questions = $derived(m?.qa ?? []);
+  const kind = $derived(view?.meetingType === "single" ? "single" : "group");
 
   async function load() {
     const id = meeting.id;
@@ -54,6 +58,21 @@
     if (!text) return "";
     const map = view?.names ?? {};
     return text.replace(/\{\s*(S\d{1,3})\s*\}/g, (_, label: string) => map[label] || label);
+  }
+
+  async function switchType(next: "group" | "single") {
+    if (!view || view.live || kind === next || busy) return;
+    if (!confirm(t("Minutes.SwitchTypeConfirm"))) return;
+    starting = true;
+    try {
+      await api.minutesSetType(meeting.id, next);
+    } catch (e) {
+      const text = errorText(e);
+      if (!text.startsWith("NoApi")) app.notify(`${t("Minutes.Error.Failed")} ${text}`, "bad");
+    } finally {
+      starting = false;
+      load();
+    }
   }
 
   async function generate(reset: boolean) {
@@ -123,6 +142,12 @@
     {#if m?.updatedAt}<span class="small muted">{t("Minutes.UpdatedAt", updated(m.updatedAt))}</span>{/if}
     <span class="spacer"></span>
     {#if view}
+      {#if !view.live}
+        <span class="type-switch">
+          <button type="button" class:primary={kind !== "single"} disabled={busy || !view.apiReady} onclick={() => switchType("group")}>{t("Minutes.TypeGroup")}</button>
+          <button type="button" class:primary={kind === "single"} disabled={busy || !view.apiReady} onclick={() => switchType("single")}>{t("Minutes.TypeLecture")}</button>
+        </span>
+      {/if}
       {#if view.live}
         <button disabled={busy || !view.apiReady || view.captionCount === 0} onclick={() => generate(false)}>{t("Minutes.UpdateNow")}</button>
       {:else if m && !m.final}
@@ -143,7 +168,7 @@
     {#if loadError}
       <p class="notice bad small">{loadError}</p>
     {/if}
-    {#if !m || m.points.length + m.topics.length + m.summary.length === 0}
+    {#if !m || m.points.length + m.topics.length + m.summary.length + steps.length + questions.length === 0}
       <div class="empty">
         <h3>{t("Minutes.EmptyTitle")}</h3>
         <p class="muted small">{view?.live ? (view.rolling ? t("Minutes.EmptyLive") : t("Minutes.EmptyLiveOff")) : t("Minutes.EmptyHint")}</p>
@@ -155,9 +180,10 @@
         {#if m.summary}<p class="summary">{names(m.summary)}</p>{/if}
       </header>
 
+      {#if m.points.length > 0 || m.topics.length > 0 || !lecture}
       <section>
         {#if m.topics.length === 0 && m.points.length > 0}
-          <h3>{t("Minutes.Points")}</h3>
+          <h3>{lecture ? t("Minutes.Knowledge") : t("Minutes.Points")}</h3>
           <ul>
             {#each m.points as point, i (i)}
               <li>
@@ -169,8 +195,8 @@
               </li>
             {/each}
           </ul>
-        {:else}
-        <h3>{t("Minutes.Topics")}</h3>
+        {:else if m.topics.length > 0 || !lecture}
+        <h3>{lecture ? t("Minutes.Chapters") : t("Minutes.Topics")}</h3>
         {#each m.topics as topic, i (i)}
           {@const start = topicTime(topic)}
           <article class="topic" class:open={!topic.closed}>
@@ -215,15 +241,54 @@
         {/each}
         {/if}
       </section>
+      {/if}
 
-      {#if m.conclusions.length}
+      {#if lecture && steps.length}
+        <section>
+          <h3>{t("Minutes.Steps")}</h3>
+          <ol>
+            {#each steps as step, i (i)}
+              <li>
+                {names(step.text)}
+                {#if step.time > 0}
+                  <button class="link mono small" title={t("Minutes.JumpCaption")} onclick={() => timeline.jump(step.time)}>{clock(step.time)}</button>
+                  {#if view?.hasRecording}<button class="link small" title={t("Minutes.JumpPlayback")} onclick={() => play(step.time)}>▶</button>{/if}
+                {/if}
+              </li>
+            {/each}
+          </ol>
+        </section>
+      {/if}
+
+      {#if lecture && questions.length}
+        <section>
+          <h3>{t("Minutes.Qa")}</h3>
+          <ul class="qa">
+            {#each questions as item, i (i)}
+              <li>
+                <div>
+                  {names(item.question)}
+                  {#if item.asker}<span class="chip">{names(item.asker)}</span>{/if}
+                  {#if item.time > 0}
+                    <button class="link mono small" title={t("Minutes.JumpCaption")} onclick={() => timeline.jump(item.time)}>{clock(item.time)}</button>
+                    {#if view?.hasRecording}<button class="link small" title={t("Minutes.JumpPlayback")} onclick={() => play(item.time)}>▶</button>{/if}
+                  {/if}
+                </div>
+                {#if item.answer}<p class="muted">{names(item.answer)}</p>{/if}
+              </li>
+            {/each}
+          </ul>
+        </section>
+      {/if}
+
+      {#if !lecture && m.conclusions.length}
         <section>
           <h3>{t("Minutes.Conclusions")}</h3>
           <ul>{#each m.conclusions as c}<li>{names(c)}</li>{/each}</ul>
         </section>
       {/if}
 
-      {#if m.todos.length}
+      {#if !lecture && m.todos.length}
         <section>
           <h3>{t("Minutes.Todos")}</h3>
           <ul class="todos">
@@ -240,7 +305,7 @@
 
       {#if m.terms.length}
         <section>
-          <h3>{t("Minutes.Terms")}</h3>
+          <h3>{lecture ? t("Minutes.TermsConcepts") : t("Minutes.Terms")}</h3>
           <p class="small faint">{t("Minutes.TermsHint")}</p>
           <ul class="terms">
             {#each m.terms as term (term.name)}
@@ -270,6 +335,10 @@
     padding: 6px 12px;
     border-bottom: 1px solid var(--line);
     flex-wrap: wrap;
+  }
+  .type-switch {
+    display: inline-flex;
+    gap: 4px;
   }
   .scroller {
     overflow: auto;
