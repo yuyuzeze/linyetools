@@ -768,3 +768,9 @@ kiku-sherpa 36 + `real` 8、kiku-speech 55、kiku-storage 6 + `storage` 16、kik
 - 迁移只用 fixture 验证，没有碰 `%LOCALAPPDATA%\KikuCaption\dictionaries.json`。
 - 没有在真机上点测词典页和开始对话框。
 - 提取只用合成的 docx / pptx 验证，没有用真实的 Word / PowerPoint 文件。
+
+## 2026-12-18 讲座纪要
+
+会议形式仍存 `group` / `single`。界面把「单人讲解」改成「讲座」。多人讨论的提示、分组、结论待办核对和 `minutes-template.md` 不变。讲座在滚动时追加知识点、步骤和问答；术语的 `note` 是演讲者给出的解释。不记结论和待办。结束后把知识点收成连续章节（仍用原来的范围修补）。`template.md` 覆盖已去掉，只渲染内置模板。已结束的会议可在纪要页切换「会议 / 讲座」并整场重写。
+
+`scripts/cargo-ucrt.sh test -p kiku-ai -p kiku-app -p kiku-storage` 通过（kiku-ai 105 + queue 8，kiku-app 39，kiku-storage 库内 12、集成 17）。`clippy -p kiku-ai -p kiku-app` 在改过的文件里没有新告警。`npm run check` 0 错误。同一段字幕（0–1500 秒）回放：讲座 30 个要点、29 个步骤、22 个问答、5 个章节，结论和待办为 0；讨论 30 个要点、4 个议题、4 条结论，步骤和问答为 0。
