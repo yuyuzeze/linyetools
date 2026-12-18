@@ -293,6 +293,8 @@
         partialSpeaker={timeline.partialSpeaker}
         speakerNames={timeline.speakerNames}
         onrename={(label, name) => timeline.rename(label, name)}
+        onspeaker={(entry, label) => timeline.setLineSpeaker(entry, label)}
+        ondelete={(entry) => timeline.deleteLine(entry)}
         live={meeting?.isLive && running}
         showTranslation={meeting?.isLive ? s.TranslationEnabled || timeline.entries.some((e) => e.translationState !== "none") : true}
       />

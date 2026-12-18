@@ -297,6 +297,34 @@ impl TranscriptStore {
         })
     }
 
+    /// Reassigns one line to another speaker label (`None` clears it). False when the line is gone.
+    pub fn set_segment_speaker(&self, segment_id: Uuid, speaker: Option<&str>) -> Result<bool> {
+        self.with(|c| {
+            let tx = c.transaction()?;
+            let n = tx.execute(
+                "UPDATE TranscriptSegment SET Speaker=?1, UpdatedAt=?2 WHERE Id=?3",
+                params![speaker, to_iso(&now_utc()), id_n(&segment_id)],
+            )?;
+            crate::search::reindex_segment(&tx, segment_id)?;
+            tx.commit()?;
+            Ok(n > 0)
+        })
+    }
+
+    /// Deletes one line with its translation jobs and search entries. Later lines keep their
+    /// sequence numbers. False when the line was already gone.
+    pub fn delete_segment(&self, segment_id: Uuid) -> Result<bool> {
+        self.with(|c| {
+            let tx = c.transaction()?;
+            let key = id_n(&segment_id);
+            tx.execute("DELETE FROM SearchDoc WHERE SourceId = ?1", [&key])?;
+            tx.execute("DELETE FROM TranslationJob WHERE SegmentId = ?1", [&key])?;
+            let n = tx.execute("DELETE FROM TranscriptSegment WHERE Id = ?1", [&key])?;
+            tx.commit()?;
+            Ok(n > 0)
+        })
+    }
+
     /// Deletes a session and its dependent rows in one transaction.
     pub fn delete_session(&self, id: Uuid) -> Result<()> {
         self.with(|c| {

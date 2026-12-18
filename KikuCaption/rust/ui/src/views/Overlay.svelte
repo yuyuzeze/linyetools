@@ -65,6 +65,14 @@
       on("speaker-names-changed", (id) => {
         if (meetingId === id) void loadNames(id);
       }),
+      on("segment-changed", (c) => {
+        if (meetingId !== c.sessionId) return;
+        if (c.deleted) lines = lines.filter((l) => l.id !== c.segmentId);
+        else {
+          const line = lines.find((l) => l.id === c.segmentId);
+          if (line) line.speaker = c.speaker;
+        }
+      }),
       on("caption", (c) => {
         if (c.kind === "partial") {
           partial = c.text;

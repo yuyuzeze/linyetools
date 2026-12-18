@@ -491,3 +491,32 @@ fn delete_removes_rows_and_the_session_folder() {
     assert!(std::fs::read_dir(tmp.path()).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with(".deleting-")));
     assert_eq!(delete_session(&store, &opts, s.id).unwrap_err().code(), "session_not_found");
 }
+
+#[test]
+fn one_line_can_change_speaker_or_be_deleted() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = TranscriptStore::new(tmp.path().join("db.sqlite"));
+    let s = session(tmp.path(), "zh");
+    store.create_session(&s).unwrap();
+    let mut a = final_seg(s.id, "预算下周定稿", 1.0, 2.0);
+    a.speaker = Some("S1".into());
+    let b = final_seg(s.id, "嗯嗯好的闲聊", 3.0, 4.0);
+    let c = final_seg(s.id, "第三句", 5.0, 6.0);
+    for seg in [&a, &b, &c] {
+        store.upsert_segment(seg).unwrap();
+    }
+
+    assert!(store.set_segment_speaker(a.id, Some("S2")).unwrap());
+    let hit = &store.search("预算", 0).unwrap().hits[0];
+    assert_eq!(hit.speaker.as_deref(), Some("S2"));
+
+    assert!(store.delete_segment(b.id).unwrap());
+    assert!(!store.delete_segment(b.id).unwrap());
+    assert!(store.search("闲聊", 0).unwrap().hits.is_empty());
+    let left = store.get_segments(s.id).unwrap();
+    assert_eq!(left.iter().map(|x| x.sequence_number).collect::<Vec<_>>(), [1, 3]);
+    assert_eq!(left[0].segment.speaker.as_deref(), Some("S2"));
+    // A line added later still gets a fresh number.
+    store.upsert_segment(&final_seg(s.id, "第四句", 7.0, 8.0)).unwrap();
+    assert_eq!(store.get_segments(s.id).unwrap().last().unwrap().sequence_number, 4);
+}

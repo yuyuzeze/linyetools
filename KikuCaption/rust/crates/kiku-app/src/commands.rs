@@ -386,6 +386,76 @@ pub(crate) fn set_speaker_names(
     Ok(saved)
 }
 
+/// The line `segment_id` of meeting `session_id`, or an error when it belongs elsewhere.
+fn meeting_line(state: &AppState, session_id: &str, segment_id: &str) -> Res<(uuid::Uuid, PathBuf, uuid::Uuid)> {
+    let (sid, dir) = meeting_dir(state, session_id)?;
+    let seg = id(segment_id)?;
+    let line = state.store.get_segment(seg).map_err(|e| e.to_string())?.ok_or("这条字幕已不存在。")?;
+    if line.session_id != sid {
+        return Err("这条字幕不属于当前会议。".into());
+    }
+    Ok((sid, dir, seg))
+}
+
+/// Rewrites transcript.txt/srt/json after a hand edit. A live meeting's recorder does it itself.
+fn reexport(state: &AppState, sid: uuid::Uuid, dir: &std::path::Path) {
+    if host::live_session_id(state) == Some(sid) {
+        return;
+    }
+    if let Err(e) = state.exporter.export(&state.store, sid, dir) {
+        tracing::warn!(error = %e, "re-export after a caption edit failed");
+    }
+}
+
+/// Moves one caption line to another speaker (`S1`, `S2`, …). Minutes already written keep the
+/// old speaker until they are regenerated.
+#[tauri::command]
+pub(crate) fn set_segment_speaker(
+    app: AppHandle,
+    state: State<AppState>,
+    session_id: String,
+    segment_id: String,
+    speaker: String,
+) -> Res<()> {
+    let label = speaker.trim();
+    let valid = label.len() > 1 && label.starts_with('S') && label[1..].chars().all(|c| c.is_ascii_digit());
+    if !valid {
+        return Err("说话人标签无效。".into());
+    }
+    let (sid, dir, seg) = meeting_line(&state, &session_id, &segment_id)?;
+    state.store.set_segment_speaker(seg, Some(label)).map_err(|e| e.to_string())?;
+    tracing::info!(session = %kiku_core::id_n(&sid), speaker = label, "caption line reassigned");
+    reexport(&state, sid, &dir);
+    let _ = app.emit("segment-changed", SegmentChange { session_id: kiku_core::id_n(&sid), segment_id: kiku_core::id_n(&seg), speaker: Some(label.into()), deleted: false });
+    Ok(())
+}
+
+/// Deletes one caption line (small talk, a misfire). The recording is not touched.
+#[tauri::command]
+pub(crate) fn delete_segment(
+    app: AppHandle,
+    state: State<AppState>,
+    session_id: String,
+    segment_id: String,
+) -> Res<()> {
+    let (sid, dir, seg) = meeting_line(&state, &session_id, &segment_id)?;
+    state.store.delete_segment(seg).map_err(|e| e.to_string())?;
+    tracing::info!(session = %kiku_core::id_n(&sid), "caption line deleted");
+    reexport(&state, sid, &dir);
+    let _ = app.emit("segment-changed", SegmentChange { session_id: kiku_core::id_n(&sid), segment_id: kiku_core::id_n(&seg), speaker: None, deleted: true });
+    Ok(())
+}
+
+/// Sent to every window after a caption line is reassigned or deleted by hand.
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SegmentChange {
+    session_id: String,
+    segment_id: String,
+    speaker: Option<String>,
+    deleted: bool,
+}
+
 fn remembered_voices(state: &AppState) -> Option<std::sync::Arc<crate::voice_memory::MeetingVoices>> {
     state.voices.lock().unwrap_or_else(|p| p.into_inner()).clone()
 }

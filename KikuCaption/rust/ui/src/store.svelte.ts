@@ -1,7 +1,7 @@
 // State shared by the main window's pages. It lives above the pages so the live timeline survives
 // switching tabs, and the caption/translation listeners are registered once.
 
-import { api, errorText, on, translationState, type Caption, type Meeting, type Segment, type Settings, type TranslationState, type VoiceStatus } from "./api";
+import { api, errorText, on, translationState, type Caption, type Meeting, type Segment, type SegmentChange, type Settings, type TranslationState, type VoiceStatus } from "./api";
 import { setLang } from "./i18n.svelte";
 
 export interface Entry {
@@ -208,6 +208,42 @@ class TimelineStore {
     }
   }
 
+  /** Moves one line to another speaker label. */
+  async setLineSpeaker(entry: Entry, label: string) {
+    const meeting = this.meeting;
+    if (!meeting || entry.speaker === label) return;
+    try {
+      await api.setSegmentSpeaker(meeting.id, entry.id, label);
+      this.applyChange({ sessionId: meeting.id, segmentId: entry.id, speaker: label, deleted: false });
+    } catch (e) {
+      app.fail(e);
+    }
+  }
+
+  /** Deletes one line from the meeting. */
+  async deleteLine(entry: Entry) {
+    const meeting = this.meeting;
+    if (!meeting) return;
+    try {
+      await api.deleteSegment(meeting.id, entry.id);
+      this.applyChange({ sessionId: meeting.id, segmentId: entry.id, speaker: null, deleted: true });
+    } catch (e) {
+      app.fail(e);
+    }
+  }
+
+  applyChange(c: SegmentChange) {
+    if (this.meeting?.id !== c.sessionId) return;
+    if (c.deleted) {
+      const before = this.entries.length;
+      this.entries = this.entries.filter((e) => e.id !== c.segmentId);
+      if (this.entries.length !== before) this.meeting.segmentCount = this.entries.length;
+      return;
+    }
+    const entry = this.entries.find((e) => e.id === c.segmentId);
+    if (entry) entry.speaker = c.speaker;
+  }
+
   clear() {
     this.meeting = null;
     this.entries = [];
@@ -262,6 +298,10 @@ export function connect(): () => void {
     }),
     on("speaker-names-changed", (id) => {
       if (timeline.meeting?.id === id) void timeline.loadNames(id);
+    }),
+    on("segment-changed", (c) => {
+      timeline.applyChange(c);
+      history.refresh();
     }),
     on("session-fault", (message) => app.notify(message, "bad")),
     on("settings-changed", (s) => {

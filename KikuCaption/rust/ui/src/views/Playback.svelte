@@ -82,6 +82,14 @@
           speakerNames = {};
         }
       }),
+      on("segment-changed", (c) => {
+        if (meeting?.id !== c.sessionId) return;
+        if (c.deleted) segments = segments.filter((x) => x.id !== c.segmentId);
+        else {
+          const seg = segments.find((x) => x.id === c.segmentId);
+          if (seg) seg.speaker = c.speaker;
+        }
+      }),
       on("speaker-names-changed", (id) => {
         if (meeting?.id !== id) return;
         api.speakerNames(id).then((names) => {

@@ -134,6 +134,8 @@ fn main() {
             commands::open_path,
             commands::get_speaker_names,
             commands::set_speaker_names,
+            commands::set_segment_speaker,
+            commands::delete_segment,
             commands::list_voiceprints,
             commands::rename_voiceprint,
             commands::delete_voiceprint,

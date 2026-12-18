@@ -532,6 +532,9 @@ export const api = {
   speakerNames: (sessionId: string) => invoke<Record<string, string>>("get_speaker_names", { sessionId }),
   setSpeakerNames: (sessionId: string, names: Record<string, string>) =>
     invoke<Record<string, string>>("set_speaker_names", { sessionId, names }),
+  setSegmentSpeaker: (sessionId: string, segmentId: string, speaker: string) =>
+    invoke<void>("set_segment_speaker", { sessionId, segmentId, speaker }),
+  deleteSegment: (sessionId: string, segmentId: string) => invoke<void>("delete_segment", { sessionId, segmentId }),
   voiceprints: () => invoke<VoiceprintInfo[]>("list_voiceprints"),
   renameVoiceprint: (from: string, to: string) => invoke<VoiceprintInfo[]>("rename_voiceprint", { from, to }),
   deleteVoiceprint: (name: string) => invoke<VoiceprintInfo[]>("delete_voiceprint", { name }),
@@ -605,6 +608,14 @@ export const api = {
   voiceTest: (text?: string | null) => invoke<void>("voice_test", { text: text ?? null }),
 };
 
+/** A caption line reassigned (`speaker`) or deleted by hand. */
+export interface SegmentChange {
+  sessionId: string;
+  segmentId: string;
+  speaker: string | null;
+  deleted: boolean;
+}
+
 export interface Events {
   caption: Caption;
   translation: TranslationEvent;
@@ -612,6 +623,7 @@ export interface Events {
   meeting: Meeting;
   "meeting-deleted": string;
   "speaker-names-changed": string;
+  "segment-changed": SegmentChange;
   "session-fault": string;
   preflight: PreflightReport;
   "settings-changed": Settings;

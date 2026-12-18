@@ -1,9 +1,10 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { clock } from "../api";
+  import ContextMenu, { type ContextMenuItem } from "./ContextMenu.svelte";
   import SpeakerBadge from "./SpeakerBadge.svelte";
   import { t } from "../i18n.svelte";
-  import { speakerName } from "../speaker";
+  import { speakerLabel, speakerName, speakerNumber } from "../speaker";
   import { timeline, type Entry } from "../store.svelte";
 
   let {
@@ -15,6 +16,8 @@
     live = false,
     speakerNames = {},
     onrename,
+    onspeaker,
+    ondelete,
   }: {
     entries: Entry[];
     partial?: string;
@@ -24,7 +27,51 @@
     live?: boolean;
     speakerNames?: Record<string, string>;
     onrename?: (speaker: string, name: string | null) => void;
+    /** Moves a line to another speaker label. Without it (and `ondelete`) lines have no menu. */
+    onspeaker?: (entry: Entry, label: string) => void;
+    ondelete?: (entry: Entry) => void;
   } = $props();
+
+  let menu = $state<{ x: number; y: number; entry: Entry } | null>(null);
+
+  function openMenu(e: MouseEvent, entry: Entry) {
+    if (!onspeaker && !ondelete) return;
+    e.preventDefault();
+    menu = { x: e.clientX, y: e.clientY, entry };
+  }
+
+  /** S1, S2, … seen in this meeting or named for it, in number order. */
+  const labels = $derived.by(() => {
+    const seen = new Set<string>();
+    for (const e of entries) if (e.speaker && speakerNumber(e.speaker) != null) seen.add(e.speaker);
+    for (const k of Object.keys(speakerNames)) if (speakerNumber(k) != null) seen.add(k);
+    return [...seen].sort((a, b) => speakerNumber(a)! - speakerNumber(b)!);
+  });
+
+  function shown(label: string): string {
+    const name = speakerName(label, speakerNames);
+    return name ? `${name}（${speakerLabel(label)}）` : speakerLabel(label);
+  }
+
+  function menuItems(entry: Entry): ContextMenuItem[] {
+    const items: ContextMenuItem[] = [];
+    if (onspeaker) {
+      const set = onspeaker;
+      for (const label of labels) {
+        if (label !== entry.speaker) items.push({ label: t("Caption.MoveTo", shown(label)), onSelect: () => set(entry, label) });
+      }
+      // During a live meeting new labels belong to the speaker tracker.
+      if (!live) {
+        const next = `S${labels.reduce((m, l) => Math.max(m, speakerNumber(l)!), 0) + 1}`;
+        items.push({ label: t("Caption.NewSpeaker", speakerLabel(next)), onSelect: () => set(entry, next) });
+      }
+    }
+    if (ondelete) {
+      const del = ondelete;
+      items.push({ label: t("Caption.Delete"), danger: true, onSelect: () => del(entry) });
+    }
+    return items;
+  }
 
   let scroller: HTMLDivElement | undefined = $state();
   let atBottom = $state(true);
@@ -98,7 +145,14 @@
       </div>
     {/if}
     {#each entries as entry (entry.id)}
-      <article class="line" class:focused={focusedId === entry.id} data-id={entry.id}>
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <article
+        class="line"
+        class:focused={focusedId === entry.id}
+        class:menu-on={menu?.entry.id === entry.id}
+        data-id={entry.id}
+        oncontextmenu={(e) => openMenu(e, entry)}
+      >
         <time class="mono faint">{clock(entry.startMs)}</time>
         <div class="text">
           <p class="original"><SpeakerBadge speaker={entry.speaker} name={speakerName(entry.speaker, speakerNames)} editable={!!onrename} {onrename} />{entry.text}</p>
@@ -127,6 +181,9 @@
       </article>
     {/if}
   </div>
+  {#if menu}
+    <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.entry)} onclose={() => (menu = null)} />
+  {/if}
   {#if unseen > 0}
     <button class="new primary" onclick={toBottom}>{t("Timeline.NewMessages", unseen)}</button>
   {/if}
@@ -157,7 +214,8 @@
     padding: 8px 10px;
     border-radius: 8px;
   }
-  .line:hover {
+  .line:hover,
+  .line.menu-on {
     background: var(--surface-2);
   }
   .line.focused {
