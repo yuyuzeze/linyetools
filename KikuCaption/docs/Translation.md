@@ -9,7 +9,7 @@
 |---|---|
 | `chat.rs` | OpenAI 兼容 Chat Completions 客户端（翻译与会议要点共用）、错误分类、退避 |
 | `translation.rs` | 版本化 Prompt、入队规则、单条翻译、持久化后台队列 |
-| `summary.rs` / `coordinator.rs` | 会议要点 |
+| `minutes.rs` / `template.rs` | 滚动会议纪要（`minutes.json` → `meeting-minutes.md`） |
 
 ## 配置（全部可配置，不硬编码厂商域名/deployment/api-version）
 

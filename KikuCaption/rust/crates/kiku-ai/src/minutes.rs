@@ -13,13 +13,67 @@
 //! ([`apply_names`]), so renaming a speaker never needs a new request.
 
 use crate::chat::{with_retries, ApiError, ChatClient, ChatRequest};
-use crate::summary::{is_neutral_speaker_label, MeetingType, SummaryOptions, SummarySegment};
-use kiku_core::TranslationErrorCode;
+use kiku_core::{StoredSegment, TranscriptStatus, TranslationErrorCode};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MeetingType {
+    SinglePresenter,
+    GroupDiscussion,
+}
+
+/// One confirmed caption as the minutes see it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SummarySegment {
+    pub sequence: i64,
+    pub start: Duration,
+    pub end: Duration,
+    pub text: String,
+    /// Neutral label from local voiceprint clustering ("S1", "S2", ...); never a real name.
+    pub speaker: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SummaryOptions {
+    pub timeout: Duration,
+    pub max_retries: u32,
+    pub max_response_bytes: usize,
+}
+
+impl Default for SummaryOptions {
+    fn default() -> Self {
+        Self { timeout: Duration::from_secs(90), max_retries: 3, max_response_bytes: 1024 * 1024 }
+    }
+}
+
+/// True for the neutral labels the clustering produces: `S` followed by 1–3 digits.
+pub fn is_neutral_speaker_label(label: &str) -> bool {
+    let digits = label.strip_prefix('S').unwrap_or("");
+    (1..=3).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn is_confirmed_original(status: TranscriptStatus) -> bool {
+    matches!(status, TranscriptStatus::Final | TranscriptStatus::Translated | TranscriptStatus::TranslationFailed)
+}
+
+/// Confirmed originals in sequence order, with their neutral speaker labels. Translations are never sent.
+pub fn confirmed_segments(stored: &[StoredSegment]) -> Vec<SummarySegment> {
+    let mut rows: Vec<_> = stored.iter().filter(|s| is_confirmed_original(s.segment.status)).collect();
+    rows.sort_by_key(|s| s.sequence_number);
+    rows.into_iter()
+        .map(|s| SummarySegment {
+            sequence: s.sequence_number,
+            start: s.segment.start,
+            end: s.segment.end,
+            text: s.segment.text.clone(),
+            speaker: s.segment.speaker.clone(),
+        })
+        .collect()
+}
 
 pub const MINUTES_FILE: &str = "minutes.json";
 pub const MARKDOWN_FILE: &str = "meeting-minutes.md";
@@ -1713,6 +1767,46 @@ pub async fn advance(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn neutral_label_shape() {
+        for ok in ["S1", "S9", "S100"] {
+            assert!(is_neutral_speaker_label(ok), "{ok}");
+        }
+        for bad in ["", "S", "s1", "S1a", "S1000", "Speaker 1", "田中"] {
+            assert!(!is_neutral_speaker_label(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn confirmed_segments_keep_original_text_order_and_labels() {
+        let stored = |status, text: &str, seq: i64, speaker: Option<&str>| StoredSegment {
+            sequence_number: seq,
+            segment: kiku_core::TranscriptSegment {
+                id: uuid::Uuid::nil(),
+                session_id: uuid::Uuid::nil(),
+                start: Duration::from_secs(seq as u64),
+                end: Duration::from_secs(seq as u64 + 1),
+                language: "ja".into(),
+                text: text.into(),
+                translation: Some("译文".into()),
+                status,
+                confidence: None,
+                speaker: speaker.map(str::to_string),
+                created_at: kiku_core::time::now_utc(),
+            },
+        };
+        let rows = vec![
+            stored(TranscriptStatus::Translated, "原文", 2, Some("S2")),
+            stored(TranscriptStatus::Partial, "忽略", 3, None),
+            stored(TranscriptStatus::Final, "先", 1, None),
+            stored(TranscriptStatus::TranslationFailed, "後", 4, None),
+        ];
+        let segments = confirmed_segments(&rows);
+        assert_eq!(segments.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(), ["先", "原文", "後"]);
+        assert_eq!(segments.iter().map(|s| s.speaker.as_deref()).collect::<Vec<_>>(), [None, Some("S2"), None]);
+        assert!(confirmed_segments(&rows[1..2]).is_empty());
+    }
 
     fn line(seq: i64, secs: u64, text: &str, speaker: Option<&str>) -> SummarySegment {
         SummarySegment {

@@ -103,7 +103,7 @@ models\sherpa\
 - 多人讨论：整理会议概述、讨论主题、主要观点、决定事项、待办事项、未解决问题和风险。
 - 若字幕带有 S1、S2 这类标签，要点可以用来区分发言；标签来自本机声纹聚类，不是真实姓名，也不会推断主持人等角色。
 - 输入仅使用最终原文字幕，不包含翻译文本、录音或视频。
-- 结果以 `meeting-summary.md` 保存到对应会议目录。
+- 结果以 `minutes.json`（状态）和 `meeting-minutes.md`（阅读用）保存到对应会议目录。
 
 API Key 使用 Windows DPAPI 按当前用户加密保存，不写入 `appsettings.json`、SQLite、会议文件或日志。
 
@@ -118,7 +118,7 @@ Meetings\<日期时间_会话ID>\
 ├─ transcript.txt
 ├─ transcript.srt
 ├─ translation.srt
-├─ meeting-summary.md                         # 生成会议要点后
+├─ minutes.json / meeting-minutes.md          # 生成会议纪要后
 └─ session.json
 ```
 

@@ -7,8 +7,7 @@
 //! model. After the last line the closing pass runs with the summary model, as on stop.
 
 use crate::error::CliError;
-use kiku_ai::minutes::{self, Glossary, Minutes, MinutesJob, ROLLING_MAX_WAIT, ROLLING_MIN_LINES, ROLLING_POLL};
-use kiku_ai::summary::{SummaryOptions, SummarySegment};
+use kiku_ai::minutes::{self, Glossary, Minutes, MinutesJob, SummaryOptions, SummarySegment, ROLLING_MAX_WAIT, ROLLING_MIN_LINES, ROLLING_POLL};
 use kiku_ai::ChatClient;
 use std::path::{Path, PathBuf};
 use std::time::Duration;

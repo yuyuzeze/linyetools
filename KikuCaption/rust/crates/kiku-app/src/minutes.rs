@@ -4,8 +4,7 @@
 
 use crate::host;
 use crate::state::AppState;
-use kiku_ai::minutes::{self, Glossary, Minutes, MinutesJob, ROLLING_MAX_WAIT, ROLLING_MIN_LINES, ROLLING_POLL};
-use kiku_ai::summary::{SummaryOptions, SummarySegment};
+use kiku_ai::minutes::{self, Glossary, Minutes, MinutesJob, SummaryOptions, SummarySegment, ROLLING_MAX_WAIT, ROLLING_MIN_LINES, ROLLING_POLL};
 use kiku_config::api::Feature;
 use kiku_core::materials::MeetingTerm;
 use kiku_core::parse_id;
@@ -96,7 +95,7 @@ fn meeting(state: &AppState, id: Uuid) -> Res<Meeting> {
 
 fn segments(state: &AppState, id: Uuid) -> Res<Vec<SummarySegment>> {
     let stored = state.store.get_segments(id).map_err(|e| e.to_string())?;
-    Ok(kiku_ai::confirmed_segments(&stored))
+    Ok(minutes::confirmed_segments(&stored))
 }
 
 /// Output language of the minutes: the saved choice, else the UI language.
