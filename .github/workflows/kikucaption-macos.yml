@@ -1,0 +1,90 @@
+# KikuCaption on macOS: which crates of the Rust workspace already build and pass their tests.
+# Baseline for the macOS port. Each crate is tried on its own and the job always finishes, so
+# one Windows-only crate does not hide the rest. Results go to the job summary and to
+# annotations (first error lines per crate).
+name: KikuCaption macOS
+
+on:
+  push:
+    branches: [macos]
+    paths:
+      - "KikuCaption/**"
+      - ".github/workflows/kikucaption-macos.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: kikucaption-macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  crates:
+    runs-on: macos-14
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: KikuCaption/rust
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: KikuCaption/rust
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: KikuCaption/rust/ui/package-lock.json
+
+      # kiku-app embeds the built UI at compile time.
+      - name: UI
+        working-directory: KikuCaption/rust/ui
+        run: |
+          npm ci
+          npm run check
+          npm run build
+
+      - name: Check and test each crate
+        shell: bash
+        run: |
+          set +e
+          crates="kiku-core kiku-config kiku-storage kiku-ai kiku-sherpa kiku-speech kiku-ctc kiku-audio kiku-recording kiku-components kiku-voice kiku-cli kiku-app"
+          echo "| crate | check | test |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|---|---|---|" >> "$GITHUB_STEP_SUMMARY"
+          for c in $crates; do
+            echo "::group::$c"
+            cargo check -p "$c" --all-targets --message-format short > "check-$c.log" 2>&1
+            check=$?
+            cat "check-$c.log"
+            test_result="-"
+            if [ $check -eq 0 ]; then
+              cargo test -p "$c" > "test-$c.log" 2>&1
+              if [ $? -eq 0 ]; then
+                test_result="ok ($(grep -Eo '[0-9]+ passed' "test-$c.log" | awk '{s+=$1} END {print s+0}') passed)"
+              else
+                test_result="FAILED"
+                msg=$(grep -E 'panicked|FAILED|failures:' "test-$c.log" | head -8 | tr '\n' ' ' | cut -c1-900)
+                echo "::warning title=$c test::$msg"
+              fi
+              tail -30 "test-$c.log"
+              check_result="ok"
+            else
+              check_result="FAILED"
+              msg=$(grep -E '^(error|[^ ]+:[0-9]+:[0-9]+: error)' "check-$c.log" | sort -u | head -8 | tr '\n' ' ' | cut -c1-900)
+              echo "::warning title=$c check::$msg"
+            fi
+            echo "::endgroup::"
+            echo "| $c | $check_result | $test_result |" >> "$GITHUB_STEP_SUMMARY"
+            echo "RESULT $c check=$check_result test=$test_result"
+          done
+          exit 0
+
+      - name: Logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crate-logs
+          path: KikuCaption/rust/*.log
+          retention-days: 14
