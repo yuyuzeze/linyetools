@@ -17,7 +17,13 @@ concurrency:
 
 jobs:
   crates:
-    runs-on: macos-latest
+    # arm64 is the main target; the Intel job also covers x86_64 and still reports when arm64
+    # runners are short (GitHub sometimes cannot acquire one at all).
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults:
       run:
@@ -91,13 +97,13 @@ jobs:
           done
           exit $failed
 
-      # The real sherpa-onnx runtime for macOS (official osx-arm64 release, SHA-256 checked): it
+      # The real sherpa-onnx runtime for macOS (official osx-arm64/x64 release, SHA-256 checked): it
       # must load and report the pinned version. No models are downloaded.
       - name: sherpa-onnx runtime loads
         if: success() || failure()
         shell: bash
         run: |
-          bash ../scripts/fetch-sherpa-onnx.sh osx-arm64
+          bash ../scripts/fetch-sherpa-onnx.sh   # osx-arm64 or osx-x64 from uname
           files=$(ls -l ../tools/sherpa-onnx | tail -n +2 | awk '{print $1, $9, $10, $11}' | tr '\n' ';')
           echo "::notice title=sherpa-onnx runtime files::$files"
           KIKU_SHERPA_REAL=1 cargo test -p kiku-sherpa --test real runtime_reports_pinned_version -- --exact --nocapture 2>&1 | tee sherpa-real.log
@@ -112,6 +118,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: crate-logs
+          name: crate-logs-${{ matrix.os }}
           path: KikuCaption/rust/*.log
           retention-days: 14
