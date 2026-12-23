@@ -96,6 +96,7 @@ pub(crate) fn normalize(path: &Path) -> PathBuf {
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
     #[test]
     fn traversal_is_rejected() {
         let root = Path::new(r"C:\data\Meetings");
@@ -103,5 +104,17 @@ mod tests {
         assert!(ensure_within_root(root, Path::new(r"c:\DATA\meetings\a\b")).is_ok());
         assert!(ensure_within_root(root, Path::new(r"C:\data\Meetings\..\x")).is_err());
         assert!(ensure_within_root(root, Path::new(r"C:\data\MeetingsEvil")).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn traversal_is_rejected() {
+        let root = Path::new("/data/Meetings");
+        assert!(ensure_within_root(root, Path::new("/data/Meetings/a")).is_ok());
+        assert!(ensure_within_root(root, Path::new("/data/Meetings/")).is_ok());
+        assert!(ensure_within_root(root, Path::new("/DATA/meetings/a/b")).is_ok(), "case-insensitive like APFS defaults");
+        assert!(ensure_within_root(root, Path::new("/data/Meetings/../x")).is_err());
+        assert!(ensure_within_root(root, Path::new("/data/MeetingsEvil")).is_err());
+        assert!(ensure_within_root(root, Path::new("/other")).is_err());
     }
 }

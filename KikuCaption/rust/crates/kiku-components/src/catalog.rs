@@ -465,7 +465,12 @@ mod tests {
         let dir = model_directory(base, None);
         assert_eq!(dir, base.join("models").join("sherpa"));
         assert_eq!(model_directory(base, Some("  ")), dir);
-        assert_eq!(model_directory(base, Some("D:/m")), Path::new("D:/m"));
+        // An absolute override wins; what counts as absolute is per platform.
+        #[cfg(windows)]
+        let custom = "D:/m";
+        #[cfg(not(windows))]
+        let custom = "/Volumes/m";
+        assert_eq!(model_directory(base, Some(custom)), Path::new(custom));
         let catalog = ModelCatalog::new(Some(dir.clone()));
         let parakeet = ModelCatalogEntry::parakeet_ja();
         assert_eq!(
