@@ -1,7 +1,6 @@
-# KikuCaption on macOS: which crates of the Rust workspace already build and pass their tests.
-# Baseline for the macOS port. Each crate is tried on its own and the job always finishes, so
-# one Windows-only crate does not hide the rest. Results go to the job summary and to
-# annotations (first error lines per crate).
+# KikuCaption on macOS: every crate of the Rust workspace must build and pass its tests.
+# Each crate is tried on its own so one failure does not hide the rest; the job fails if any
+# crate fails. Results go to the job summary and to one error annotation per failing crate.
 name: KikuCaption macOS
 
 on:
@@ -51,6 +50,14 @@ jobs:
         run: |
           set +e
           crates="kiku-core kiku-config kiku-storage kiku-ai kiku-sherpa kiku-speech kiku-ctc kiku-audio kiku-recording kiku-components kiku-voice kiku-cli kiku-app"
+          failed=0
+          # One annotation per failing crate; the message keeps several lines (%0A) so the whole
+          # error list is readable from the check-run annotations API without downloading logs.
+          annotate() { # title, file with lines
+            local msg
+            msg=$(head -c 3500 "$2" | sed -e 's/%/%25/g' | awk 'BEGIN{ORS="%0A"} {print}')
+            echo "::error title=$1::$msg"
+          }
           echo "| crate | check | test |" >> "$GITHUB_STEP_SUMMARY"
           echo "|---|---|---|" >> "$GITHUB_STEP_SUMMARY"
           for c in $crates; do
@@ -60,26 +67,29 @@ jobs:
             cat "check-$c.log"
             test_result="-"
             if [ $check -eq 0 ]; then
+              check_result="ok"
               cargo test -p "$c" > "test-$c.log" 2>&1
               if [ $? -eq 0 ]; then
                 test_result="ok ($(grep -Eo '[0-9]+ passed' "test-$c.log" | awk '{s+=$1} END {print s+0}') passed)"
               else
                 test_result="FAILED"
-                msg=$(grep -E 'panicked|FAILED|failures:' "test-$c.log" | head -8 | tr '\n' ' ' | cut -c1-900)
-                echo "::warning title=$c test::$msg"
+                failed=1
+                # Failing test names, panic messages with their location, and compile errors.
+                { grep -E "^test .* FAILED$" "test-$c.log"; grep -E -A4 "panicked at" "test-$c.log"; grep -E -A2 "^error(\[|:)" "test-$c.log"; } | head -80 > "ann-$c.txt"
+                annotate "$c test" "ann-$c.txt"
               fi
-              tail -30 "test-$c.log"
-              check_result="ok"
+              tail -40 "test-$c.log"
             else
               check_result="FAILED"
-              msg=$(grep -E '^(error|[^ ]+:[0-9]+:[0-9]+: error)' "check-$c.log" | sort -u | head -8 | tr '\n' ' ' | cut -c1-900)
-              echo "::warning title=$c check::$msg"
+              failed=1
+              grep -E ': error(\[[A-Z0-9]+\])?:|^error' "check-$c.log" | sort -u | head -40 > "ann-$c.txt"
+              annotate "$c check" "ann-$c.txt"
             fi
             echo "::endgroup::"
             echo "| $c | $check_result | $test_result |" >> "$GITHUB_STEP_SUMMARY"
             echo "RESULT $c check=$check_result test=$test_result"
           done
-          exit 0
+          exit $failed
 
       - name: Logs
         if: always()
