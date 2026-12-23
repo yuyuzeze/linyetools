@@ -55,6 +55,7 @@ impl Glossary {
             return String::new();
         }
         let mut out = format!("DICTIONARY (authoritative spellings): {}\n", self.terms.join(", "));
+        out.push_str("Captions come from speech recognition, which often mishears names and terms, so a word that sounds the same or similar to a listed entry should be treated as that entry and written with the listed spelling.\n");
         out.push_str(&self.corrections_line("Known mishearings"));
         out
     }
@@ -66,7 +67,7 @@ impl Glossary {
         }
         let mut out = format!(
             "GLOSSARY (spellings for this meeting): {}\n\
-             If the source contains a misrecognized or phonetic form (e.g. katakana) of one of these, write the listed spelling in the translation.\n",
+             Captions come from speech recognition, which often mishears names and terms, so if the source contains a misrecognized, phonetic (e.g. katakana), or similar-sounding form of one of these, treat it as that entry and write the listed spelling in the translation.\n",
             self.terms.join(", ")
         );
         out.push_str(&self.corrections_line("Known misrecognitions"));
@@ -109,9 +110,14 @@ mod tests {
         assert_eq!(
             block,
             "DICTIONARY (authoritative spellings): Gemini, Kubernetes\n\
+             Captions come from speech recognition, which often mishears names and terms, so a word that sounds the same or similar to a listed entry should be treated as that entry and written with the listed spelling.\n\
              Known mishearings: ジェミニ → Gemini; クバネティス → Kubernetes\n"
         );
-        assert_eq!(Glossary::new(vec!["Gemini".into()], vec![]).prompt(), "DICTIONARY (authoritative spellings): Gemini\n");
+        assert_eq!(
+            Glossary::new(vec!["Gemini".into()], vec![]).prompt(),
+            "DICTIONARY (authoritative spellings): Gemini\n\
+             Captions come from speech recognition, which often mishears names and terms, so a word that sounds the same or similar to a listed entry should be treated as that entry and written with the listed spelling.\n"
+        );
         assert_eq!(Glossary::default().prompt(), "");
     }
 
@@ -121,7 +127,7 @@ mod tests {
         assert_eq!(
             block,
             "GLOSSARY (spellings for this meeting): Gemini, Kubernetes\n\
-             If the source contains a misrecognized or phonetic form (e.g. katakana) of one of these, write the listed spelling in the translation.\n\
+             Captions come from speech recognition, which often mishears names and terms, so if the source contains a misrecognized, phonetic (e.g. katakana), or similar-sounding form of one of these, treat it as that entry and write the listed spelling in the translation.\n\
              Known misrecognitions: ジェミニ → Gemini; クバネティス → Kubernetes\n"
         );
         assert_eq!(Glossary::default().translation_prompt(), "");

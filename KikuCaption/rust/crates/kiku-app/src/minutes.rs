@@ -523,7 +523,7 @@ mod tests {
         assert_eq!(
             g.translation_prompt(),
             "GLOSSARY (spellings for this meeting): Kubernetes, ジェミニ, Claude\n\
-             If the source contains a misrecognized or phonetic form (e.g. katakana) of one of these, write the listed spelling in the translation.\n\
+             Captions come from speech recognition, which often mishears names and terms, so if the source contains a misrecognized, phonetic (e.g. katakana), or similar-sounding form of one of these, treat it as that entry and write the listed spelling in the translation.\n\
              Known misrecognitions: クロード → Claude\n"
         );
         // A meeting that cannot be read gets no block at all: the versioned prompt alone.
