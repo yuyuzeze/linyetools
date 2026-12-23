@@ -23,6 +23,10 @@ use std::time::Duration;
 
 #[cfg(windows)]
 pub use recorder::{RecorderState, RecordingAudio, ScreenRecorder};
+#[cfg(not(windows))]
+mod recorder_stub;
+#[cfg(not(windows))]
+pub use recorder_stub::{RecorderState, RecordingAudio, ScreenRecorder};
 pub use resolve::{FFmpegResolution, resolve};
 pub use timeline::{AudioTimeline, AudioTimelineMetrics};
 
