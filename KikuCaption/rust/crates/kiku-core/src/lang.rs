@@ -133,10 +133,28 @@ pub fn detect_language(text: &str) -> Option<&'static str> {
     None
 }
 
+/// Characters written Cantonese uses and standard Chinese practically never does.
+const CANTONESE_STRONG: &str = "嘅咗冇喺嘢佢哋啲嚟嗰咩攞搵揾畀㗎噉嘥啱嘞喎冚";
+/// Cantonese words that also turn up in standard Chinese (唔 as a hum, 關係, 一睇).
+const CANTONESE_WEAK: &str = "唔係睇乜咁";
+
+/// Whether Chinese text is written Cantonese: one strong marker, or two weak ones.
+pub fn is_cantonese(text: &str) -> bool {
+    let score: u32 = text
+        .chars()
+        .map(|c| if CANTONESE_STRONG.contains(c) { 2 } else if CANTONESE_WEAK.contains(c) { 1 } else { 0 })
+        .sum();
+    score >= 2
+}
+
 /// Language stored on one API caption: the script when it is obvious, otherwise the requested
-/// language, or `und` when the request was `auto` and the script was not obvious.
+/// language, or `und` when the request was `auto` and the script was not obvious. Chinese text
+/// in written Cantonese is `yue`, so a Chinese target still translates it into Mandarin.
 pub fn segment_language(requested: &str, text: &str) -> String {
     if let Some(found) = detect_language(text) {
+        if found == "zh" && is_cantonese(text) {
+            return "yue".into();
+        }
         return found.into();
     }
     let tag = language_tag(requested);
@@ -193,6 +211,18 @@ mod tests {
         assert_eq!(segment_language("auto", "Hello"), "en");
         assert_eq!(segment_language("auto", "……"), "und");
         assert_eq!(segment_language("ja", "……"), "ja");
+    }
+
+    #[test]
+    fn written_cantonese_is_yue_and_standard_chinese_stays_zh() {
+        assert_eq!(segment_language("auto", "我哋今日喺度开会"), "yue");
+        assert_eq!(segment_language("zh", "佢话听日唔得闲"), "yue");
+        assert_eq!(segment_language("auto", "唔係噉樣"), "yue");
+        assert_eq!(segment_language("auto", "唔係呀"), "yue");
+        assert_eq!(segment_language("auto", "今天的会议我们讨论一下"), "zh");
+        assert_eq!(segment_language("auto", "唔，好的"), "zh");
+        assert_eq!(segment_language("auto", "這兩者的關係"), "zh");
+        assert!(!same_language("yue", "zh"));
     }
 
     #[test]

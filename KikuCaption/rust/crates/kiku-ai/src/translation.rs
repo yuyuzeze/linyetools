@@ -57,9 +57,10 @@ pub fn build_system_prompt(version: i32, source: &str, target: &str, glossary: &
              Rules:\n1. Preserve the original meaning.\n2. Do not summarize.\n3. Do not explain.\n\
              4. Do not add information.\n\
              5. Preserve product names, API names, code, identifiers and technical terms when appropriate.\n\
-             6. Return only the translated text.",
+             6. Return only the translated text.{}",
             language_name(source),
-            language_name(target)
+            language_name(target),
+            cantonese_rule(source, target)
         ),
         _ => return None,
     };
@@ -68,6 +69,16 @@ pub fn build_system_prompt(version: i32, source: &str, target: &str, glossary: &
         return Some(task);
     }
     Some(format!("{block}\n{task}\n\n{}", output_requirement(target)))
+}
+
+/// Cantonese into Chinese is a translation, not a change of script: the particles and words go
+/// too. Empty for every other pair, so their prompt stays byte for byte.
+fn cantonese_rule(source: &str, target: &str) -> &'static str {
+    if kiku_core::language_tag(source) == "yue" && kiku_core::language_tag(target) == "zh" {
+        "\n7. Write standard written Mandarin: Cantonese words and particles (嘅, 咗, 唔, 喺, 佢哋 …) do not stay."
+    } else {
+        ""
+    }
 }
 
 /// The closing line of a prompt that carries a glossary: the answer is in the target language,
@@ -86,6 +97,7 @@ pub fn language_name(code: &str) -> String {
         "zh" => "Simplified Chinese".into(),
         "en" => "English".into(),
         "ko" => "Korean".into(),
+        "yue" => "Cantonese".into(),
         "auto" | "und" => "the spoken language".into(),
         other => other.to_string(),
     }
@@ -95,8 +107,10 @@ pub fn language_name(code: &str) -> String {
 
 /// Translate a final line when it is not already in the target language. The target is the UI
 /// language; the source is the segment's own language (Japanese locally, detected in API mode).
+/// A Cantonese line (`yue`) is translated even in a Chinese-to-Chinese session: it becomes
+/// Mandarin.
 pub fn should_enqueue(segment: &TranscriptSegment, session: &SessionTranslationOptions) -> bool {
-    session.effective_enabled()
+    (session.effective_enabled() || (session.enabled && kiku_core::language_tag(&segment.language) == "yue"))
         && matches!(segment.status, TranscriptStatus::Final | TranscriptStatus::TranslationFailed)
         && !segment.text.trim().is_empty()
         && segment.translation.as_deref().is_none_or(|t| t.trim().is_empty())
@@ -323,7 +337,8 @@ impl TranslationQueue {
             segment_id: segment.id,
             state: TranslationJobState::Pending,
             attempt_count: 0,
-            source_language: session.source_language.clone(),
+            // A Cantonese line names its own source, so the prompt asks for Mandarin.
+            source_language: if kiku_core::language_tag(&segment.language) == "yue" { "yue".into() } else { session.source_language.clone() },
             target_language: session.target_language.clone(),
             prompt_version: session.prompt_version,
             model: session.model.clone(),
@@ -622,5 +637,19 @@ mod tests {
         let mut off = session("zh");
         off.enabled = false;
         assert!(!should_enqueue(&segment("ja"), &off));
+    }
+
+    #[test]
+    fn cantonese_is_translated_into_mandarin_even_in_a_chinese_session() {
+        assert!(should_enqueue(&segment("yue"), &session("zh")));
+        let mut zh_zh = session("zh");
+        zh_zh.source_language = "zh".into();
+        assert!(should_enqueue(&segment("yue"), &zh_zh));
+        assert!(!should_enqueue(&segment("zh"), &zh_zh));
+        zh_zh.enabled = false;
+        assert!(!should_enqueue(&segment("yue"), &zh_zh));
+        let p = build_system_prompt(2, "yue", "zh", &Glossary::default()).unwrap();
+        assert!(p.contains("from Cantonese (yue) into Simplified Chinese (zh)") && p.contains("standard written Mandarin"));
+        assert!(!build_system_prompt(2, "ja", "zh", &Glossary::default()).unwrap().contains("Mandarin"));
     }
 }
