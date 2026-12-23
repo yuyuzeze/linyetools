@@ -2054,6 +2054,7 @@ dependencies = [
  "kiku-recording",
  "kiku-sherpa",
  "kiku-speech",
+ "libc",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
@@ -2172,6 +2173,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "kiku-core",
+ "libc",
  "rusqlite",
  "serde_json",
  "tempfile",

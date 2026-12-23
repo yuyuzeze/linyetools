@@ -39,9 +39,48 @@ mod imp {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+mod imp {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    use std::path::Path;
+
+    pub fn free_bytes(path: &Path) -> Option<u64> {
+        // Walk up to an existing directory: the session folder may not exist yet.
+        let mut probe = Some(path);
+        while let Some(p) = probe {
+            if p.exists() {
+                let c = CString::new(p.as_os_str().as_bytes()).ok()?;
+                // `statfs` (the 64-bit-inode variant libc links on macOS) reports 64-bit block
+                // counts; `statvfs` truncates them to 32 bits on Darwin.
+                // SAFETY: `c` is NUL-terminated and outlives the call; `st` is a plain C struct
+                // the call fills in.
+                let mut st: libc::statfs = unsafe { std::mem::zeroed() };
+                let ok = unsafe { libc::statfs(c.as_ptr(), &mut st) } == 0;
+                // f_bavail: blocks available to unprivileged users, like GetDiskFreeSpaceEx's
+                // "available to the caller".
+                return ok.then(|| st.f_bavail.saturating_mul(u64::from(st.f_bsize)));
+            }
+            probe = p.parent();
+        }
+        None
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 mod imp {
     pub fn free_bytes(_: &std::path::Path) -> Option<u64> {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn free_bytes_walks_up_to_an_existing_directory() {
+        let dir = std::env::temp_dir();
+        let n = super::imp::free_bytes(&dir.join("kiku-does-not-exist").join("deeper"));
+        assert!(matches!(n, Some(b) if b > 0), "{n:?}");
     }
 }

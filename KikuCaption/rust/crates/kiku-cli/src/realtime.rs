@@ -797,12 +797,35 @@ fn thread_count() -> u32 {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn process_cpu_seconds() -> f64 {
+    // SAFETY: `getrusage` fills a plain C struct we own.
+    let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+    if unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut usage) } != 0 {
+        return 0.0;
+    }
+    let secs = |t: libc::timeval| t.tv_sec as f64 + t.tv_usec as f64 / 1_000_000.0;
+    secs(usage.ru_utime) + secs(usage.ru_stime)
+}
+
+#[cfg(target_os = "macos")]
+fn thread_count() -> u32 {
+    // proc_pidinfo(PROC_PIDTASKINFO) on our own pid: pti_threadnum is the live thread count.
+    let mut info: libc::proc_taskinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_taskinfo>() as libc::c_int;
+    // SAFETY: `info` is a correctly sized buffer for PROC_PIDTASKINFO; the call writes at most `size` bytes.
+    let n = unsafe {
+        libc::proc_pidinfo(std::process::id() as libc::c_int, libc::PROC_PIDTASKINFO, 0, (&raw mut info).cast(), size)
+    };
+    if n == size { info.pti_threadnum.max(0) as u32 } else { 0 }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn process_cpu_seconds() -> f64 {
     0.0
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn thread_count() -> u32 {
     0
 }
