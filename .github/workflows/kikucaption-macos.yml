@@ -114,6 +114,15 @@ jobs:
           fi
           exit $status
 
+      # Tests that need a usable login Keychain skip themselves when there is none; say which way
+      # it went (passing tests' output is captured by cargo, so ask for it explicitly).
+      - name: Keychain tests ran or skipped
+        if: success() || failure()
+        shell: bash
+        run: |
+          out=$(cargo test -p kiku-config dpapi -- --nocapture 2>&1 | grep -E "skipped|^test .*(ok|FAILED)$" | tr '\n' ';')
+          echo "::notice title=Keychain tests::$out"
+
       - name: Logs
         if: always()
         uses: actions/upload-artifact@v4
