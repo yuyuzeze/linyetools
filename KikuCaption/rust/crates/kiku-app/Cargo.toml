@@ -27,7 +27,9 @@ kiku-speech = { path = "../kiku-speech" }
 kiku-storage = { path = "../kiku-storage" }
 kiku-voice = { path = "../kiku-voice" }
 tauri-plugin-global-shortcut.workspace = true
-tauri = { version = "2", features = ["tray-icon", "protocol-asset"] }
+# `macos-private-api` (macOS-only code, paired with `app.macOSPrivateApi`): the caption overlay is a
+# transparent window. tauri-build checks the pair on every platform, so both are set globally.
+tauri = { version = "2", features = ["tray-icon", "protocol-asset", "macos-private-api"] }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -41,6 +43,13 @@ zip = { version = "2.4", default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_UI_Controls_Dialogs"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Native file picker (NSOpenPanel); system frameworks only.
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSOpenPanel", "NSPanel", "NSResponder", "NSSavePanel", "NSWindow", "objc2-uniform-type-identifiers"] }
+objc2-uniform-type-identifiers = { version = "0.3", default-features = false, features = ["std", "UTType"] }
 
 [dev-dependencies]
 tempfile.workspace = true

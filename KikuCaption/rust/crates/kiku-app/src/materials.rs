@@ -10,7 +10,7 @@ use kiku_ai::materials::{self, ExtractedTerm};
 use kiku_config::api::Feature;
 use kiku_core::materials::{MeetingTerm, MergePlan, merge};
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use tauri::{AppHandle, State};
 
 type Res<T> = Result<T, String>;
@@ -164,12 +164,45 @@ fn pick_files() -> Vec<String> {
     }
     match parts.split_first() {
         Some((first, [])) => vec![first.clone()],
-        Some((dir, names)) => names.iter().map(|name| Path::new(dir).join(name).to_string_lossy().into_owned()).collect(),
+        Some((dir, names)) => names.iter().map(|name| std::path::Path::new(dir).join(name).to_string_lossy().into_owned()).collect(),
         None => Vec::new(),
     }
 }
 
-#[cfg(not(windows))]
+/// NSOpenPanel, multiple selection, same file types as the Windows filter. Must run on the main
+/// thread (the caller dispatches it there with `run_on_main_thread`).
+#[cfg(target_os = "macos")]
+fn pick_files() -> Vec<String> {
+    use objc2::rc::Retained;
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSModalResponseOK, NSOpenPanel};
+    use objc2_foundation::{NSArray, NSString};
+    use objc2_uniform_type_identifiers::UTType;
+
+    let Some(mtm) = MainThreadMarker::new() else {
+        tracing::warn!("file picker requested off the main thread");
+        return Vec::new();
+    };
+    let panel = NSOpenPanel::openPanel(mtm);
+    panel.setCanChooseFiles(true);
+    panel.setCanChooseDirectories(false);
+    panel.setAllowsMultipleSelection(true);
+    panel.setTitle(Some(&NSString::from_str("选择会前资料")));
+    panel.setMessage(Some(&NSString::from_str("会前资料 (*.txt, *.md, *.docx, *.pptx)")));
+    let types: Vec<Retained<UTType>> = ["txt", "md", "docx", "pptx"]
+        .iter()
+        .filter_map(|ext| UTType::typeWithFilenameExtension(&NSString::from_str(ext)))
+        .collect();
+    if !types.is_empty() {
+        panel.setAllowedContentTypes(&NSArray::from_retained_slice(&types));
+    }
+    if panel.runModal() != NSModalResponseOK {
+        return Vec::new();
+    }
+    panel.URLs().iter().filter_map(|url| url.path()).map(|p| p.to_string()).collect()
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn pick_files() -> Vec<String> {
     Vec::new()
 }

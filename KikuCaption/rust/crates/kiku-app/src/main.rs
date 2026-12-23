@@ -30,11 +30,25 @@ impl std::fmt::Display for StartupError {
 }
 impl std::error::Error for StartupError {}
 
-fn main() {
-    let base = std::env::current_exe()
+/// The app folder: `appsettings.json`, `logs`, `models`, and the default `Meetings` output live here.
+/// It is the executable's folder (portable layout), except inside a macOS `.app` bundle, whose
+/// `Contents/MacOS` is read-only once signed: there it is `~/Library/Application Support/KikuCaption`.
+fn app_base_dir() -> std::path::PathBuf {
+    let exe_dir = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(std::path::PathBuf::from))
         .unwrap_or_else(|| std::path::PathBuf::from("."));
+    #[cfg(target_os = "macos")]
+    if exe_dir.ends_with("Contents/MacOS") {
+        let dir = kiku_config::user_data_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        return dir;
+    }
+    exe_dir
+}
+
+fn main() {
+    let base = app_base_dir();
     let retention = kiku_config::AppConfig::load(&base.join("appsettings.json"))
         .map(|c| c.storage.log_retention_days)
         .unwrap_or(14);

@@ -781,8 +781,9 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kiku_config::api::{ApiProvider, FeatureSettings, PRESET_BAILIAN, PRESET_CUSTOM, PRESET_OPENAI};
+    use kiku_config::api::{ApiProvider, FeatureSettings, PRESET_CUSTOM, PRESET_OPENAI};
 
+    #[cfg_attr(not(windows), allow(dead_code))]
     fn settings_with_providers() -> UserSettings {
         let mut s = UserSettings {
             api_providers: vec![
@@ -830,7 +831,7 @@ mod tests {
         let secrets = SecretStore::new(dir.path()).unwrap();
         secrets.save_provider_url("bl", "https://dashscope.aliyuncs.com/compatible-mode/v1").unwrap();
         let mut s = UserSettings {
-            api_providers: vec![ApiProvider { id: "bl".into(), preset: PRESET_BAILIAN.into(), region: "cn".into(), ..ApiProvider::default() }],
+            api_providers: vec![ApiProvider { id: "bl".into(), preset: kiku_config::api::PRESET_BAILIAN.into(), region: "cn".into(), ..ApiProvider::default() }],
             primary_provider_id: "bl".into(),
             ..UserSettings::default()
         };

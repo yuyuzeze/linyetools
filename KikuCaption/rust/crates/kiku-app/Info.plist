@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- macOS only: merged into the app's Info.plist by Tauri (and embedded in dev builds). -->
+<plist version="1.0">
+<dict>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>KikuCaption 需要使用麦克风，为您的发言生成实时字幕。</string>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>KikuCaption 需要录制系统音频（会议软件的声音），为会议生成实时字幕。</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>14.4</string>
+</dict>
+</plist>
