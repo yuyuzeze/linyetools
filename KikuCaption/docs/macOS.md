@@ -97,5 +97,9 @@ CI 上**不能**验证：真实音频设备、TCC 权限、钥匙串弹窗（CI 
 - **VB-CABLE / 虚拟麦克风**：Windows 专用；macOS 上需要另行评估（如 Core Audio AudioServerPlugIn 驱动），第一期不做。
 - **打包、签名、公证**（第三期）：`.app` / `.dmg`、Hardened Runtime、`com.apple.security.device.audio-input`
   等 entitlement、高分辨率 icns；首次运行时 `appsettings.json` 的放置位置。
+- 系统音频的私有聚合设备**只包含 tap、不挂任何真实子设备**：这样切换输出设备不会中断捕获，也不会把
+  带麦克风的耳机（输入输出同一设备）的麦克风声道混进系统音频。若真机上发现聚合设备不出数据（清单第 5 项
+  字幕始终为空且权限已授予），退路是按 Apple 示例把默认输出设备设为主子设备
+  （`kAudioAggregateDeviceMainSubDeviceKey` + `kAudioAggregateDeviceSubDeviceListKey`），并只取 tap 对应的输入流。
 - 设备的采样率在会议中途被修改（「音频 MIDI 设置」）时，当前实现不会重新配置重采样器。
 - Linux 仍为桩实现。
