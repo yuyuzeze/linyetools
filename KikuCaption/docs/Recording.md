@@ -11,8 +11,9 @@
 | `pipe.rs` | 仅当前用户可访问的命名管道 |
 | `windows.rs` | 可录制的顶层窗口枚举 |
 | `preview.rs` | 屏幕与窗口的缩略图（GDI），以及单块屏幕的 gdigrab 区域 |
-| `probe.rs` | 编码器探测（真实短编码）、ffprobe 校验 |
-| `resolve.rs` | 定位 ffmpeg/ffprobe（配置路径 → 向上查找 `tools/ffmpeg` → PATH） |
+| `probe.rs` | 编码器探测（真实短编码） |
+| `mp4.rs` | 录制结束后的 MP4 结构校验（纯 Rust：ftyp/moov、视频轨、mvhd 时长；跳过 mdat，不读整文件） |
+| `resolve.rs` | 定位 ffmpeg（配置路径 → 向上查找 `tools/ffmpeg` → PATH） |
 | `job.rs` | kill-on-close Job Object |
 
 ## 桌面与窗口捕获
@@ -69,8 +70,8 @@
 1. 记录会话结束时刻，停止音频泵与输出循环；
 2. 将时间轴补齐/裁剪到结束时刻并写入管道尾部，关闭管道（音频 EOF），等待 300 ms 让 FFmpeg 读完；
 3. 向 FFmpeg `stdin` 写入 `q` 优雅停止；
-4. 等待退出（≤15 s），超时才强制结束；读取退出码；`ffprobe` 校验容器/流/可播放性；
-5. 生成录制结果（**仅当退出正常且 ffprobe 可播放才 `is_complete=true`**）；
+4. 等待退出（≤15 s），超时才强制结束；读取退出码；用 `mp4.rs` 校验容器/视频轨/时长；
+5. 生成录制结果（**仅当退出正常且 MP4 校验可播放才 `is_complete=true`**）；
 6. 更新会话的 `RecordingPath` 与 `session.json`。
 
 ## 异常退出与文件保留

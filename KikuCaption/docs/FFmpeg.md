@@ -11,10 +11,8 @@
 - **为何是 8.x**：FFmpeg 9.0 起 `-thread_queue_size` 只能用于输出，而 `kiku-recording/src/args.rs` 把它当输入选项用，9.x 会直接报错。
 - **静态链接的依赖**（MSYS2 包）：x264 `0.165.r3222.b35605a`、libvpl `2.17.0`、gcc `16.2.0`。
   产物只依赖 Windows 系统 DLL（KERNEL32、GDI32、USER32、ole32、UCRT 等）。
-- **大小**：`ffmpeg.exe` ≈ 10.2 MB，`ffprobe.exe` ≈ 10.0 MB（原 BtbN 全功能构建各 ≈ 138.7 MB）。
-- **SHA-256**
-  - ffmpeg.exe：`BC96D6D0436B560A0BB49DC3E9286BB88BD3F0F84361FD7BF55529D5C5BBBA1B`
-  - ffprobe.exe：`3803DC3ECFC60903C0800FA8118BC37BA4BB1C4A36B3B27A3B5BFEE43242BFC3`
+- **大小**：`ffmpeg.exe` ≈ 10.2 MB（原 BtbN 全功能构建 ≈ 138.7 MB）。
+- **SHA-256**：ffmpeg.exe `BC96D6D0436B560A0BB49DC3E9286BB88BD3F0F84361FD7BF55529D5C5BBBA1B`
 - 新增用到 FFmpeg 的功能时，要同步在脚本里启用对应组件（脚本开头列出了每个调用点）。
 
 ## 许可证影响（重要）
@@ -29,7 +27,7 @@
 ## 定位顺序（运行时）
 
 `settings.json` 的 `FFmpegPath`（设置页里的路径） → 从应用运行目录**向上查找** `tools/ffmpeg/ffmpeg.exe` → PATH。
-`ffprobe.exe` 优先取 `ffmpeg.exe` 同目录。开发时（在仓库内运行）向上查找会命中仓库的 `tools/ffmpeg`；
+只需要 `ffmpeg.exe`：录制结束后的 MP4 校验由应用内置的纯 Rust 解析完成（`kiku-recording/src/mp4.rs`）。开发时（在仓库内运行）向上查找会命中仓库的 `tools/ffmpeg`；
 **部署时**请将 `tools/ffmpeg` 随应用一同发布，或在设置里填写 `FFmpegPath` 的绝对路径。`appsettings.json` 不再有 `Recording` 段。
 
 ## 编码器能力探测
@@ -40,4 +38,4 @@
 
 ## 磁盘预算
 
-`tools/ffmpeg`（ffmpeg+ffprobe）≈ **20 MB**（原全功能构建 ≈ 277 MB）。会议 MP4 属用户数据，不计入应用静态占用。
+`tools/ffmpeg`（仅 ffmpeg.exe）≈ **10 MB**（原全功能构建 ≈ 277 MB）。会议 MP4 属用户数据，不计入应用静态占用。

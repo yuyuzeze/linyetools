@@ -233,16 +233,8 @@ pub fn check_environment(facts: &EnvironmentFacts, launch_tools: bool) -> Vec<De
         launch_tools,
         "ffmpeg version ",
     );
-    let ffprobe = tool_row(
-        DependencyKind::FFprobe,
-        "FFprobe",
-        resolution.ffprobe.as_deref(),
-        launch_tools,
-        "ffprobe version ",
-    );
     let mut checks = vec![
         ffmpeg,
-        ffprobe,
         disk_check(&facts.output_directory, facts.minimum_free_gb),
         output_check(&facts.output_directory),
         sqlite_check(&facts.database_path),

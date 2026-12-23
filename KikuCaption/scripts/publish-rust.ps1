@@ -64,7 +64,6 @@ $ffmpeg = Join-Path $repo "tools/ffmpeg"
 if (Test-Path (Join-Path $ffmpeg "ffmpeg.exe")) {
   New-Item -ItemType Directory -Force -Path (Join-Path $stage "tools/ffmpeg") | Out-Null
   Copy-Item (Join-Path $ffmpeg "ffmpeg.exe") (Join-Path $stage "tools/ffmpeg") -Force
-  Copy-Item (Join-Path $ffmpeg "ffprobe.exe") (Join-Path $stage "tools/ffmpeg") -Force -ErrorAction SilentlyContinue
   Write-Host "Bundled FFmpeg (GPL v3)."
 } else {
   Write-Host "FFmpeg not found under tools/ffmpeg — set FFmpegPath in settings."

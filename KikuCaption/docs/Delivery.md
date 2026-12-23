@@ -11,7 +11,7 @@
 | `KikuCaption.exe`（Tauri 2，前端已嵌入） | 10.86 MB |
 | `WebView2Loader.dll`（必需，与 exe 同目录） | 0.15 MB |
 | `tools/sherpa-onnx`（`sherpa-onnx-c-api.dll` 5.0 MB + `onnxruntime.dll` 17.0 MB，2026-12-14 实测） | 22.0 MB |
-| `tools/ffmpeg`（ffmpeg + ffprobe，GPL） | 19.20 MB |
+| `tools/ffmpeg`（仅 ffmpeg.exe，GPL；2026-12-12 实测含已不再随包的校验工具时为 19.20 MB） | 约 9.70 MB |
 | **发布目录合计** | 2026-12-12 的 35.6 MB 是换成 sherpa-onnx 运行库之前的数字。加上表中 22.0 MB 运行库后的合计，待重新打包填写 |
 | **zip** | 2026-12-12 为 14.08 MB（同样是更换运行库之前）。待重新打包填写 |
 
@@ -36,7 +36,7 @@
 |---|---:|---:|
 | 主程序（`KikuCaption.exe` + `WebView2Loader.dll`） | 11.0 MB（2026-12-12） | ≤ 0.5 GB |
 | sherpa-onnx 运行库 `tools/sherpa-onnx` | 22.0 MB（2026-12-14） | ≤ 0.1 GB |
-| FFmpeg + ffprobe（精简静态构建，GPL） | 19.2 MB | ≤ 0.3 GB |
+| FFmpeg（精简静态构建，GPL） | 约 9.7 MB | ≤ 0.3 GB |
 | Parakeet CTC int8（`model.int8.onnx` + `tokens.txt`，按需下载） | 625 MB | ≤ 1.5 GB |
 | Silero VAD `silero_vad.onnx`（按需下载） | 0.6 MB | 同上 |
 | 说话人模型 CAM++（按需下载） | 27.0 MB | 同上 |

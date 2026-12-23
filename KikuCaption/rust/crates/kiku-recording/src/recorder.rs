@@ -6,13 +6,12 @@
 
 use crate::job::JobObject;
 use crate::pipe::{PipeServer, PipeWriteError, PipeWriter};
-use crate::probe::{self, ProbeResult};
+use crate::mp4;
 use crate::timeline::{to_le_bytes, AudioTimeline, AudioTimelineMetrics};
-use crate::{args, process, resolve, windows, CaptureTargetType, RecordingError, RecordingOptions, RecordingResult};
+use crate::{args, process, windows, CaptureTargetType, RecordingError, RecordingOptions, RecordingResult};
 use kiku_audio::capture::{Capture, Source};
 use kiku_audio::mixer::Chunk;
 use std::io::{BufRead, BufReader, Write};
-use std::path::PathBuf;
 use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -45,7 +44,6 @@ enum Pump {
 
 pub struct ScreenRecorder {
     options: RecordingOptions,
-    ffprobe: Option<PathBuf>,
     child: Option<Child>,
     job: Option<JobObject>,
     stderr: Arc<Mutex<String>>,
@@ -75,7 +73,6 @@ impl ScreenRecorder {
         }
 
         let mut rec = Self {
-            ffprobe: resolve::resolve_ffprobe_beside(&options.ffmpeg_path),
             options,
             child: None,
             job: None,
@@ -185,7 +182,7 @@ impl ScreenRecorder {
     }
 
     /// Stops gracefully: end the audio (tail padded to the session end, EOF so FFmpeg drains it),
-    /// then 'q' to FFmpeg, kill after 15 s, then validate the file with ffprobe.
+    /// then 'q' to FFmpeg, kill after 15 s, then check the MP4's structure.
     pub fn stop(mut self) -> RecordingResult {
         self.stop_inner()
     }
@@ -233,25 +230,20 @@ impl ScreenRecorder {
         let o = &self.options;
         let exit_code = self.child.as_mut().and_then(|c| c.try_wait().ok().flatten()).and_then(|s| s.code());
         let size = std::fs::metadata(&o.output_path).map(|m| m.len()).unwrap_or(0);
-        let probe: Option<ProbeResult> = match &self.ffprobe {
-            Some(fp) if size > 0 => probe::ffprobe(fp, &o.output_path),
-            _ => None,
-        };
+        let info = if size > 0 { mp4::inspect(&o.output_path) } else { None };
         let exit_ok = matches!(exit_code, Some(0) | Some(255)); // 'q' / SIGINT-style clean stops
         let (is_complete, message) = if size == 0 {
             (false, "输出为 0 字节，录制失败。")
-        } else if self.ffprobe.is_some() {
-            let complete = exit_ok && probe.as_ref().is_some_and(ProbeResult::is_playable);
+        } else {
+            let complete = exit_ok && info.as_ref().is_some_and(mp4::Mp4Info::is_playable);
             let msg = if complete {
                 "录制完成，MP4 可播放。"
-            } else if probe.is_none() {
-                "无法用 ffprobe 校验，标记为可能不完整。"
+            } else if info.is_none() {
+                "无法读取 MP4 进行校验，标记为可能不完整。"
             } else {
                 "MP4 校验未通过（可能不可播放或缺少视频流）。"
             };
             (complete, msg)
-        } else {
-            (exit_ok, "缺少 ffprobe，未做可播放性校验；文件已保留。")
         };
         RecordingResult {
             output_path: o.output_path.clone(),
@@ -259,8 +251,8 @@ impl ScreenRecorder {
             encoder: o.encoder.clone(),
             exit_code,
             file_size_bytes: size,
-            video_duration: probe.as_ref().and_then(|p| p.video_duration),
-            audio_duration: probe.as_ref().and_then(|p| p.audio_duration),
+            video_duration: info.as_ref().and_then(|p| p.video_duration),
+            audio_duration: info.as_ref().and_then(|p| p.audio_duration),
             message: message.into(),
         }
     }

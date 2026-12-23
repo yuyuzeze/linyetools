@@ -86,8 +86,7 @@ svelte-check 0 错误。
 | `tools/sherpa-onnx/sherpa-onnx-c-api.dll` | 5.01 MB |
 | sherpa-onnx 目录合计 | 21.99 MB |
 | `tools/ffmpeg/ffmpeg.exe` | 9.70 MB |
-| `tools/ffmpeg/ffprobe.exe` | 9.50 MB |
-| ffmpeg 目录合计 | 19.20 MB |
+| ffmpeg 目录合计 | 19.20 MB（当时还含一个 9.50 MB 的校验工具，现已不再随包发布） |
 | 文档与许可证 | 约 0.02 MB |
 
 运行时下载、不打进安装包的模型（`kiku-components` 目录里的字节数，与实际下载文件一致）：

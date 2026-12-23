@@ -5,6 +5,7 @@
 
 pub mod args;
 pub mod job;
+pub mod mp4;
 #[cfg(windows)]
 pub mod pipe;
 pub mod preview;
@@ -22,7 +23,7 @@ use std::time::Duration;
 
 #[cfg(windows)]
 pub use recorder::{RecorderState, RecordingAudio, ScreenRecorder};
-pub use resolve::{FFmpegResolution, resolve, resolve_ffprobe_beside};
+pub use resolve::{FFmpegResolution, resolve};
 pub use timeline::{AudioTimeline, AudioTimelineMetrics};
 
 /// A recording failure with a stable code (used by the UI and diagnostics) and a Chinese message.

@@ -626,7 +626,6 @@ pub fn preflight(state: &AppState, settings: &kiku_config::UserSettings) -> Pref
         free_disk_gb: kiku_storage::free_gb(&root),
         required_disk_gb: state.minimum_free_gb,
         ffmpeg_ok: ffmpeg.ffmpeg.as_ref().is_some_and(|p| p.is_file()),
-        ffprobe_ok: ffmpeg.ffprobe.as_ref().is_some_and(|p| p.is_file()),
         encoder_ok: true,
         capture_target_ok: target_ok,
         translation_enabled: settings.translation_enabled,

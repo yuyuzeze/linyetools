@@ -28,7 +28,6 @@ pub enum DependencyKind {
     SpeakerModel,
     /// The multimodal LLM API used by the LLM API caption mode.
     AsrApi,
-    FFprobe,
     AudioOutputDevice,
     OutputDirectory,
     TranslationApi,

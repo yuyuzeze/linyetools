@@ -48,7 +48,6 @@ pub struct PreflightInputs {
     pub free_disk_gb: f64,
     pub required_disk_gb: f64,
     pub ffmpeg_ok: bool,
-    pub ffprobe_ok: bool,
     pub encoder_ok: bool,
     pub capture_target_ok: bool,
     pub translation_enabled: bool,
@@ -75,7 +74,6 @@ impl Default for PreflightInputs {
             free_disk_gb: 0.0,
             required_disk_gb: 0.0,
             ffmpeg_ok: false,
-            ffprobe_ok: false,
             encoder_ok: false,
             capture_target_ok: false,
             translation_enabled: false,
@@ -118,8 +116,8 @@ pub fn evaluate_preflight(inputs: &PreflightInputs) -> PreflightReport {
             &format!("可用 {:.1} GB < 需 {:.1} GB", inputs.free_disk_gb, inputs.required_disk_gb),
         ),
     ]);
-    let recording_available = inputs.ffmpeg_ok && inputs.ffprobe_ok && inputs.encoder_ok && inputs.capture_target_ok;
-    checks.push(warnable("FFmpeg", "FFmpeg / ffprobe", inputs.ffmpeg_ok && inputs.ffprobe_ok, "未找到 FFmpeg/ffprobe（可仅字幕，不录屏）"));
+    let recording_available = inputs.ffmpeg_ok && inputs.encoder_ok && inputs.capture_target_ok;
+    checks.push(warnable("FFmpeg", "FFmpeg", inputs.ffmpeg_ok, "未找到 FFmpeg（可仅字幕，不录屏）"));
     checks.push(warnable("Encoder", "视频编码器探测", inputs.encoder_ok, "编码器不可用（可仅字幕）"));
     checks.push(warnable("CaptureTarget", "捕获目标有效", inputs.capture_target_ok, "所选捕获目标无效（请重新选择）"));
 
@@ -432,7 +430,6 @@ mod tests {
             output_writable: true,
             disk_ok: true,
             ffmpeg_ok: true,
-            ffprobe_ok: true,
             encoder_ok: true,
             capture_target_ok: true,
             ..PreflightInputs::default()

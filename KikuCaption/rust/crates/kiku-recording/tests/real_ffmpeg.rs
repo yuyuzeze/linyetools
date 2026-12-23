@@ -2,7 +2,7 @@
 
 #![cfg(windows)]
 
-use kiku_recording::{probe, resolve, CaptureTargetType, RecordingAudio, RecordingOptions, ScreenRecorder};
+use kiku_recording::{mp4, probe, resolve, CaptureTargetType, RecordingAudio, RecordingOptions, ScreenRecorder};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -53,8 +53,8 @@ fn records_screen_with_mixed_audio_and_validates() {
 
     assert!(result.is_complete, "{result:?}");
     assert!(result.file_size_bytes > 0);
-    let p = probe::ffprobe(&resolve(None, Path::new(env!("CARGO_MANIFEST_DIR"))).ffprobe.unwrap(), &out).unwrap();
-    assert!(p.has_video() && p.has_audio(), "{p:?}");
+    let p = mp4::inspect(&out).unwrap();
+    assert!(p.is_playable() && p.has_audio, "{p:?}");
     let (v, a) = (result.video_duration.unwrap().as_secs_f64(), result.audio_duration.unwrap().as_secs_f64());
     // Audio covers the recording clock (~3 s); the video may run on through the shutdown sequence
     // (a short tail after the audio ends), never shorter.

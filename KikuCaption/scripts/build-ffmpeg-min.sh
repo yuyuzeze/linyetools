@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds a minimal, statically linked ffmpeg.exe + ffprobe.exe containing ONLY what KikuCaption uses,
-# and installs them into tools/ffmpeg (which publish-rust.ps1 bundles).
+# Builds a minimal, statically linked ffmpeg.exe containing ONLY what KikuCaption uses,
+# and installs it into tools/ffmpeg (which publish-rust.ps1 bundles).
 #
 # Run inside an MSYS2 **UCRT64** shell:
 #   pacman -S --needed make nasm diffutils mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-pkgconf \
@@ -12,10 +12,9 @@
 #                                      -> h264_qsv | libx264, aac -> mp4 (+faststart)
 #   QSV probe   FFmpegCapabilityProbe  -f lavfi color=... -> h264_qsv -> -f null
 #   Correction  PostMeetingCorrection  mp4 (mov demuxer, aac decoder) -> 16 kHz mono pcm_s16le wav
-#   Validation  FFprobe                -print_format json -show_format -show_streams on the mp4
 #   Tests       RealRecordingIntegrationTests  -af silencedetect (A/V drift check, KIKU_FFMPEG=1)
 # Static libvpl is C++ but its .pc omits libstdc++, hence --extra-libs=-lstdc++.
-# Anything not listed below is intentionally left out. libx264 makes the binaries GPL (as before).
+# Anything not listed below is intentionally left out. libx264 makes the binary GPL (as before).
 set -euo pipefail
 
 # Stay on 8.x: FFmpeg 9.0 made -thread_queue_size output-only, but FFmpegArgumentBuilder passes it
@@ -53,7 +52,7 @@ cd "$src"
   --enable-gpl --enable-libx264 --enable-libvpl \
   --disable-autodetect --enable-w32threads --enable-d3d11va --enable-dxva2 \
   --disable-debug --disable-doc --disable-network --disable-ffplay \
-  --enable-ffmpeg --enable-ffprobe \
+  --enable-ffmpeg --disable-ffprobe \
   --disable-everything \
   --enable-protocol=file,pipe \
   --enable-indev=gdigrab,lavfi \
@@ -66,9 +65,9 @@ cd "$src"
   --enable-swscale --enable-swresample --enable-avfilter --enable-avdevice
 
 make -j"$(nproc)"
-strip ffmpeg.exe ffprobe.exe
+strip ffmpeg.exe
 
 mkdir -p "$out"
-cp -f ffmpeg.exe ffprobe.exe "$out/"
-ls -l "$out"/ffmpeg.exe "$out"/ffprobe.exe
+cp -f ffmpeg.exe "$out/"
+ls -l "$out"/ffmpeg.exe
 "$out/ffmpeg.exe" -hide_banner -version | head -1
