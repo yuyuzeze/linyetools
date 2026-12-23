@@ -2051,6 +2051,7 @@ dependencies = [
  "kiku-config",
  "kiku-core",
  "kiku-ctc",
+ "kiku-recording",
  "kiku-sherpa",
  "kiku-speech",
  "serde_json",

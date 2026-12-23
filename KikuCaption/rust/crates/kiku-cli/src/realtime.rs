@@ -305,6 +305,8 @@ fn trim_samples(mut pcm: Vec<i16>, limit: usize) -> Vec<i16> {
     pcm
 }
 
+/// `--ffmpeg` when given (it must exist), else the app's lookup (`kiku_recording::resolve`):
+/// `tools/ffmpeg` found by walking up from the working directory, then PATH.
 fn find_ffmpeg(explicit: Option<&Path>) -> Result<PathBuf, CliError> {
     if let Some(path) = explicit {
         return if path.is_file() {
@@ -313,23 +315,9 @@ fn find_ffmpeg(explicit: Option<&Path>) -> Result<PathBuf, CliError> {
             Err(CliError::new(format!("找不到 ffmpeg：{}", path.display())))
         };
     }
-    let mut candidates = vec![
-        PathBuf::from("tools/ffmpeg/ffmpeg.exe"),
-        PathBuf::from("../tools/ffmpeg/ffmpeg.exe"),
-        PathBuf::from("../../tools/ffmpeg/ffmpeg.exe"),
-    ];
-    if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(cwd.join("tools/ffmpeg/ffmpeg.exe"));
-        if let Some(parent) = cwd.parent() {
-            candidates.push(parent.join("tools/ffmpeg/ffmpeg.exe"));
-            if let Some(grand) = parent.parent() {
-                candidates.push(grand.join("tools/ffmpeg/ffmpeg.exe"));
-            }
-        }
-    }
-    candidates
-        .into_iter()
-        .find(|path| path.is_file())
+    let cwd = std::env::current_dir().unwrap_or_default();
+    kiku_recording::resolve(None, &cwd)
+        .ffmpeg
         .ok_or_else(|| CliError::new("找不到 ffmpeg.exe。16 kHz 单声道 WAV 可以直接作为输入；其他格式请传 --ffmpeg。"))
 }
 

@@ -11,6 +11,7 @@ kiku-ai = { path = "../kiku-ai" }
 kiku-components = { path = "../kiku-components" }
 kiku-config = { path = "../kiku-config" }
 kiku-core = { path = "../kiku-core" }
+kiku-recording = { path = "../kiku-recording" }
 kiku-sherpa = { path = "../kiku-sherpa" }
 kiku-ctc = { path = "../kiku-ctc" }
 kiku-speech = { path = "../kiku-speech" }
