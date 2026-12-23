@@ -3,7 +3,7 @@
 
 use crate::{CaptionMode, SessionState};
 use serde::Serialize;
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum PreflightSeverity {
@@ -231,12 +231,9 @@ impl SessionCapabilities {
     }
 }
 
-type Listener = Box<dyn Fn(SessionState, SessionState) + Send>;
-
 /// Legal transitions only. Duplicate starts fail; stop is idempotent.
 pub struct SessionStateMachine {
     state: Mutex<SessionState>,
-    listeners: Mutex<Vec<Listener>>,
 }
 
 impl Default for SessionStateMachine {
@@ -247,7 +244,7 @@ impl Default for SessionStateMachine {
 
 impl SessionStateMachine {
     pub fn new() -> Self {
-        Self { state: Mutex::new(SessionState::Idle), listeners: Mutex::new(Vec::new()) }
+        Self { state: Mutex::new(SessionState::Idle) }
     }
 
     pub fn state(&self) -> SessionState {
@@ -258,29 +255,16 @@ impl SessionStateMachine {
         matches!(self.state(), SessionState::Idle | SessionState::Completed | SessionState::Faulted)
     }
 
-    pub fn can_stop(&self) -> bool {
-        matches!(self.state(), SessionState::Preflight | SessionState::Starting | SessionState::Running)
-    }
-
     pub fn is_busy(&self) -> bool {
         matches!(self.state(), SessionState::Preflight | SessionState::Starting | SessionState::Running | SessionState::Stopping)
     }
 
-    pub fn on_state_changed(&self, listener: impl Fn(SessionState, SessionState) + Send + 'static) {
-        self.listeners.lock().unwrap_or_else(|p| p.into_inner()).push(Box::new(listener));
-    }
-
     pub fn try_transition(&self, to: SessionState) -> bool {
-        let from = {
-            let mut state = self.lock();
-            if !legal(*state, to) {
-                return false;
-            }
-            let from = *state;
-            *state = to;
-            from
-        };
-        self.emit(from, to);
+        let mut state = self.lock();
+        if !legal(*state, to) {
+            return false;
+        }
+        *state = to;
         true
     }
 
@@ -300,17 +284,7 @@ impl SessionStateMachine {
     fn lock(&self) -> std::sync::MutexGuard<'_, SessionState> {
         self.state.lock().unwrap_or_else(|p| p.into_inner())
     }
-
-    fn emit(&self, from: SessionState, to: SessionState) {
-        let listeners = self.listeners.lock().unwrap_or_else(|p| p.into_inner());
-        for listener in listeners.iter() {
-            listener(from, to);
-        }
-    }
 }
-
-/// Shared machine for the UI and the session host.
-pub type SharedSession = Arc<SessionStateMachine>;
 
 fn legal(from: SessionState, to: SessionState) -> bool {
     matches!(
@@ -397,17 +371,14 @@ mod tests {
     }
 
     #[test]
-    fn illegal_transitions_do_not_notify() {
+    fn illegal_transitions_leave_the_state_alone() {
         let machine = SessionStateMachine::new();
-        let seen = Arc::new(Mutex::new(None));
-        let slot = seen.clone();
-        machine.on_state_changed(move |from, to| *slot.lock().unwrap() = Some((from, to)));
         assert!(!machine.try_transition(SessionState::Running));
         assert!(!machine.try_transition(SessionState::Completed));
         assert!(!machine.try_transition(SessionState::Stopping));
-        assert!(seen.lock().unwrap().is_none());
+        assert_eq!(machine.state(), SessionState::Idle);
         assert!(machine.begin_preflight());
-        assert_eq!(*seen.lock().unwrap(), Some((SessionState::Idle, SessionState::Preflight)));
+        assert_eq!(machine.state(), SessionState::Preflight);
     }
 
     #[test]

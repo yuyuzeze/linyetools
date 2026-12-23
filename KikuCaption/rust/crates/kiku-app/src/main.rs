@@ -97,8 +97,6 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::bootstrap,
-            commands::app_version,
-            commands::session_state,
             commands::get_settings,
             commands::save_settings,
             commands::list_dictionaries,
@@ -125,7 +123,6 @@ fn main() {
             commands::meter_stop,
             commands::meeting_start,
             commands::meeting_stop,
-            commands::preflight,
             commands::set_live_translation,
             commands::recent_meetings,
             commands::meeting_detail,

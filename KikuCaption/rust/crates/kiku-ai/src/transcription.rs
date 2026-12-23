@@ -357,13 +357,6 @@ impl ApiSegmentTranscriber {
         Self { client: ChatClient::new(settings, keys), retry_base: Duration::from_secs(1), retry_max: Duration::from_secs(30) }
     }
 
-    /// Overrides the retry backoff (base doubles per attempt, capped at `max`).
-    pub fn with_retry_timing(mut self, base: Duration, max: Duration) -> Self {
-        self.retry_base = base;
-        self.retry_max = max;
-        self
-    }
-
     pub fn settings(&self) -> &SharedSettings {
         self.client.settings()
     }

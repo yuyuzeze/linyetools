@@ -14,11 +14,10 @@ use kiku_audio::mixer::Chunk;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-const STDERR_CAP: usize = 20_000;
 const STALL: Duration = Duration::from_secs(3);
 const MAX_CLOCK_ERROR_MS: f64 = 2000.0;
 
@@ -46,7 +45,6 @@ pub struct ScreenRecorder {
     options: RecordingOptions,
     child: Option<Child>,
     job: Option<JobObject>,
-    stderr: Arc<Mutex<String>>,
     stderr_thread: Option<JoinHandle<()>>,
     timeline: Option<Arc<AudioTimeline>>,
     clock: Instant,
@@ -76,7 +74,6 @@ impl ScreenRecorder {
             options,
             child: None,
             job: None,
-            stderr: Arc::new(Mutex::new(String::new())),
             stderr_thread: None,
             timeline: None,
             clock: Instant::now(),
@@ -122,20 +119,9 @@ impl ScreenRecorder {
             Err(e) => tracing::warn!(error = %e, "Job Object unavailable; relying on explicit kill"),
         }
         if let Some(err) = child.stderr.take() {
-            let buf = self.stderr.clone();
             self.stderr_thread = Some(std::thread::spawn(move || {
                 for line in BufReader::new(err).lines().map_while(Result::ok) {
                     tracing::debug!(target: "ffmpeg", "{line}");
-                    let mut b = buf.lock().unwrap_or_else(|p| p.into_inner());
-                    b.push_str(&line);
-                    b.push('\n');
-                    if b.len() > STDERR_CAP {
-                        let mut cut = b.len() - STDERR_CAP / 2;
-                        while !b.is_char_boundary(cut) {
-                            cut += 1;
-                        }
-                        b.drain(..cut);
-                    }
                 }
             }));
         }
@@ -163,10 +149,6 @@ impl ScreenRecorder {
         if self.result.is_some() { RecorderState::Stopped } else { RecorderState::Recording }
     }
 
-    pub fn process_id(&self) -> Option<u32> {
-        self.child.as_ref().map(Child::id)
-    }
-
     /// True while FFmpeg is still running.
     pub fn is_running(&mut self) -> bool {
         self.child.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None)))
@@ -174,11 +156,6 @@ impl ScreenRecorder {
 
     pub fn audio_metrics(&self) -> Option<AudioTimelineMetrics> {
         self.timeline.as_ref().map(|t| t.metrics(self.clock.elapsed()))
-    }
-
-    /// Recent FFmpeg stderr (diagnostics only).
-    pub fn stderr_tail(&self) -> String {
-        self.stderr.lock().map(|s| s.clone()).unwrap_or_default()
     }
 
     /// Stops gracefully: end the audio (tail padded to the session end, EOF so FFmpeg drains it),

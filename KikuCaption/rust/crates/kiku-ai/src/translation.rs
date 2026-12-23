@@ -22,10 +22,6 @@ use uuid::Uuid;
 /// Version stamped on new jobs.
 pub const PROMPT_VERSION: i32 = 2;
 
-pub fn prompt_supported(version: i32) -> bool {
-    matches!(version, 1 | 2)
-}
-
 /// The prompt version to stamp for a language pair. Version 1 is a fixed Japanese→Chinese prompt,
 /// so it is used only for ja→zh; every other pair needs the language-aware [`PROMPT_VERSION`].
 /// (Callers must not hard-code `1`: a zh→ja or ja→en test would otherwise ask for Chinese output.)

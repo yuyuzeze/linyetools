@@ -72,11 +72,6 @@ impl TranslationErrorCode {
 }
 
 text_enum!(
-    /// Kind of a streaming recognition update.
-    TranscriptUpdateKind { Partial, FinalCandidate }
-);
-
-text_enum!(
     /// The meeting-session lifecycle.
     SessionState { Idle, Preflight, Starting, Running, Stopping, Completed, Faulted, Recovering }
 );
@@ -209,18 +204,6 @@ impl SessionTranslationOptions {
     pub fn effective_enabled(&self) -> bool {
         self.enabled && !self.is_same_language()
     }
-}
-
-/// A streaming recognition update (partial or final candidate).
-#[derive(Debug, Clone, PartialEq)]
-pub struct TranscriptUpdate {
-    pub session_id: Uuid,
-    pub kind: TranscriptUpdateKind,
-    pub start: Duration,
-    pub end: Duration,
-    pub text: String,
-    pub confidence: Option<f64>,
-    pub sequence: i64,
 }
 
 /// GUID "N" format (32 lowercase hex digits), used for every id in the database and files.

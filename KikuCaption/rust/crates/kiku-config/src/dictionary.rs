@@ -301,10 +301,6 @@ impl DictionaryStore {
         self.state.lock().unwrap().profiles.iter().find(|p| p.id == id).cloned()
     }
 
-    pub fn active_id(&self, language: &str) -> Uuid {
-        self.resolve_active(&self.state.lock().unwrap(), language).id
-    }
-
     pub fn active_profile(&self, language: &str) -> DictionaryProfile {
         self.resolve_active(&self.state.lock().unwrap(), language)
     }
@@ -752,7 +748,7 @@ mod tests {
         assert!(store.set_active("zh", mine.id).is_err());
         store.set_active("ja", mine.id).unwrap();
         store.delete(mine.id).unwrap();
-        assert_eq!(store.active_id("ja"), BUILT_IN_JA);
+        assert_eq!(store.active_profile("ja").id, BUILT_IN_JA);
 
         // Reopen: state persisted.
         let again = DictionaryStore::open(dir.path(), seeds()).unwrap();

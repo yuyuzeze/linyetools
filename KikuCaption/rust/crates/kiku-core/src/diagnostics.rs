@@ -3,7 +3,6 @@
 
 use serde::{Deserialize, Serialize};
 use std::path::Path;
-use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum EnvironmentCheckStatus {
@@ -88,139 +87,6 @@ pub fn disk_status(free_bytes: u64, minimum_gb: f64) -> EnvironmentCheckStatus {
     }
 }
 
-/// 100 × cpuDelta / (elapsed × logical cores), clamped to 0..=100.
-pub fn cpu_percent(cpu_delta: Duration, elapsed: Duration, logical_cores: i32) -> f64 {
-    if elapsed.is_zero() || logical_cores <= 0 {
-        return 0.0;
-    }
-    let pct = 100.0 * cpu_delta.as_secs_f64() / (elapsed.as_secs_f64() * f64::from(logical_cores));
-    pct.clamp(0.0, 100.0)
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ScanFinding {
-    pub file: String,
-    pub line: usize,
-    pub pattern: &'static str,
-}
-
-/// Likely secret *values*. Bare header names (`Authorization`, `api-key`) are not findings.
-pub fn scan_text(file: &str, content: &str) -> Vec<ScanFinding> {
-    let mut findings = Vec::new();
-    for (index, line) in content.split('\n').enumerate() {
-        if has_bearer_token(line) {
-            findings.push(ScanFinding {
-                file: file.into(),
-                line: index + 1,
-                pattern: "bearer-token",
-            });
-        }
-        if has_api_key_assignment(line) {
-            findings.push(ScanFinding {
-                file: file.into(),
-                line: index + 1,
-                pattern: "api-key-assignment",
-            });
-        }
-        if has_openai_key(line) {
-            findings.push(ScanFinding {
-                file: file.into(),
-                line: index + 1,
-                pattern: "openai-style-key",
-            });
-        }
-    }
-    findings
-}
-
-fn has_bearer_token(line: &str) -> bool {
-    let lower = line.to_ascii_lowercase();
-    let Some(at) = lower.find("authorization") else {
-        return false;
-    };
-    let rest = lower[at + "authorization".len()..].trim_start();
-    let Some(rest) = rest.strip_prefix([':', '=']).map(str::trim_start) else {
-        return false;
-    };
-    let Some(token) = rest.strip_prefix("bearer").map(str::trim_start) else {
-        return false;
-    };
-    token
-        .chars()
-        .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
-        .take(12)
-        .count()
-        >= 12
-}
-
-fn has_api_key_assignment(line: &str) -> bool {
-    let lower = line.to_ascii_lowercase();
-    let Some(at) = find_api_key_word(&lower) else {
-        return false;
-    };
-    let mut rest = lower[at..].trim_start_matches(['"', '\'']).trim_start();
-    rest = rest
-        .strip_prefix([':', '='])
-        .map(str::trim_start)
-        .unwrap_or("");
-    rest = rest.trim_start_matches(['"', '\'']);
-    rest.chars()
-        .take_while(|c| c.is_ascii_alphanumeric())
-        .take(16)
-        .count()
-        >= 16
-}
-
-fn find_api_key_word(lower: &str) -> Option<usize> {
-    let bytes = lower.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if lower[i..].starts_with("api") {
-            let after = i + 3;
-            let word_end =
-                if lower[after..].starts_with("-key") || lower[after..].starts_with("_key") {
-                    after + 4
-                } else if lower[after..].starts_with("key") {
-                    after + 3
-                } else {
-                    i += 1;
-                    continue;
-                };
-            let boundary_before = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
-            let boundary_after =
-                word_end >= bytes.len() || !bytes[word_end].is_ascii_alphanumeric();
-            if boundary_before && boundary_after {
-                return Some(word_end);
-            }
-        }
-        i += 1;
-    }
-    None
-}
-
-fn has_openai_key(line: &str) -> bool {
-    let bytes = line.as_bytes();
-    let mut i = 0;
-    while let Some(rel) = line[i..].find("sk-") {
-        let at = i + rel;
-        let boundary = at == 0 || !bytes[at - 1].is_ascii_alphanumeric();
-        if boundary {
-            let token = &line[at + 3..];
-            let len = token
-                .chars()
-                .take_while(|c| c.is_ascii_alphanumeric())
-                .count();
-            let end = at + 3 + len;
-            let after_ok = end >= bytes.len() || !bytes[end].is_ascii_alphanumeric();
-            if len >= 16 && after_ok {
-                return true;
-            }
-        }
-        i = at + 3;
-    }
-    false
-}
-
 /// Deletes `app-yyyyMMdd.log` files whose date is strictly older than `retention_days`.
 /// `today` is `YYYYMMDD`. Returns how many files were removed.
 pub fn cleanup_old_logs(directory: &Path, retention_days: i32, today_yyyymmdd: u32) -> usize {
@@ -268,7 +134,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn disk_and_cpu_thresholds() {
+    fn disk_thresholds() {
         assert_eq!(
             disk_status((BYTES_PER_GB * 3.0) as u64, 2.0),
             EnvironmentCheckStatus::Ok
@@ -277,28 +143,6 @@ mod tests {
             disk_status((BYTES_PER_GB * 1.0) as u64, 2.0),
             EnvironmentCheckStatus::Warning
         );
-        assert_eq!(
-            cpu_percent(Duration::from_millis(500), Duration::from_secs(1), 4),
-            12.5
-        );
-        assert_eq!(
-            cpu_percent(Duration::from_secs(10), Duration::from_secs(1), 1),
-            100.0
-        );
-        assert_eq!(cpu_percent(Duration::from_secs(1), Duration::ZERO, 4), 0.0);
-    }
-
-    #[test]
-    fn scanner_ignores_header_names_and_catches_values() {
-        let text = "Authorization: Bearer\napi-key header\nAuthorization: Bearer abcdefghijkl\nsk-abcdefghijklmnopqrst";
-        let found = scan_text("appsettings.json", text);
-        assert!(
-            found
-                .iter()
-                .any(|f| f.pattern == "bearer-token" && f.line == 3)
-        );
-        assert!(found.iter().any(|f| f.pattern == "openai-style-key"));
-        assert!(!found.iter().any(|f| f.line == 1 || f.line == 2));
     }
 
     #[test]

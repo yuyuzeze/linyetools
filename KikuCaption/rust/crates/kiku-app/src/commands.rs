@@ -63,16 +63,6 @@ pub(crate) fn bootstrap(state: State<AppState>) -> Bootstrap {
 }
 
 #[tauri::command]
-pub(crate) fn app_version() -> &'static str {
-    env!("CARGO_PKG_VERSION")
-}
-
-#[tauri::command]
-pub(crate) fn session_state(state: State<AppState>) -> String {
-    host::session_label(&state)
-}
-
-#[tauri::command]
 pub(crate) fn get_settings(state: State<AppState>) -> UserSettings {
     state.settings()
 }
@@ -267,11 +257,6 @@ pub(crate) async fn meeting_start(
 #[tauri::command]
 pub(crate) async fn meeting_stop(app: AppHandle, state: State<'_, AppState>) -> Res<()> {
     host::stop(&state, &app).await
-}
-
-#[tauri::command]
-pub(crate) fn preflight(state: State<AppState>) -> kiku_core::session::PreflightReport {
-    host::preflight(&state, &state.settings())
 }
 
 #[tauri::command]

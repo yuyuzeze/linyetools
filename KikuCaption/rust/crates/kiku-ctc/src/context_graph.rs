@@ -70,15 +70,6 @@ impl ContextGraph {
         self.nodes.len() == 1
     }
 
-    pub fn state(&self, id: usize) -> &ContextState {
-        &self.nodes[id]
-    }
-
-    /// Tokens that continue a match from `state`.
-    pub fn next_tokens(&self, state: usize) -> impl Iterator<Item = u32> + '_ {
-        self.nodes[state].next.keys().copied()
-    }
-
     /// Continuations from `state` with the bonus each would earn.
     pub fn next_with_scores(&self, state: usize) -> impl Iterator<Item = (u32, f32)> + '_ {
         self.nodes[state].next.iter().map(|(&t, &n)| (t, self.nodes[n].token_score))

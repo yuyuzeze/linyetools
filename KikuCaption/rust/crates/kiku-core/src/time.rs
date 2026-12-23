@@ -4,13 +4,11 @@
 //!   fractional digits, numeric offset — never `Z`).
 //! * Media offsets are .NET `TimeSpan` ticks (100 ns units) in the database.
 
-use chrono::{DateTime, FixedOffset, Local, SecondsFormat, Utc};
+use chrono::{DateTime, FixedOffset, Local, Utc};
 use std::time::Duration;
 
 /// A wall-clock instant with its UTC offset (the .NET `DateTimeOffset`).
 pub type Instant = DateTime<FixedOffset>;
-
-pub const TICKS_PER_SECOND: i64 = 10_000_000;
 
 /// Now, in the local offset (what `DateTimeOffset.Now` gives).
 pub fn now_local() -> Instant {
@@ -33,11 +31,6 @@ pub fn to_iso(value: &Instant) -> String {
 /// Parses the .NET "O" format (and any RFC 3339 timestamp, including a `Z` suffix).
 pub fn parse_iso(value: &str) -> Option<Instant> {
     DateTime::parse_from_rfc3339(value.trim()).ok()
-}
-
-/// RFC 3339 with milliseconds, for JSON the UI reads.
-pub fn to_display_iso(value: &Instant) -> String {
-    value.to_rfc3339_opts(SecondsFormat::Millis, false)
 }
 
 pub fn duration_to_ticks(d: Duration) -> i64 {

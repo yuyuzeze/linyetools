@@ -39,7 +39,6 @@ struct Shared {
     stop: AtomicBool,
     saved: AtomicU64,
     last_write: Mutex<std::time::Instant>,
-    last_saved_at: Mutex<Option<Instant>>,
     error: Mutex<Option<String>>,
 }
 
@@ -65,18 +64,6 @@ impl SessionRecorder {
 
     pub fn is_running(&self) -> bool {
         self.lock().is_some()
-    }
-
-    pub fn saved_final_count(&self) -> u64 {
-        self.lock().as_ref().map_or(0, |r| r.shared.saved.load(Ordering::Relaxed))
-    }
-
-    pub fn last_saved_at(&self) -> Option<Instant> {
-        self.lock().as_ref().and_then(|r| *r.shared.last_saved_at.lock().unwrap())
-    }
-
-    pub fn storage_error(&self) -> Option<String> {
-        self.lock().as_ref().and_then(|r| r.shared.error.lock().unwrap().clone())
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Option<Running>> {
@@ -126,7 +113,6 @@ impl SessionRecorder {
             stop: AtomicBool::new(false),
             saved: AtomicU64::new(0),
             last_write: Mutex::new(std::time::Instant::now()),
-            last_saved_at: Mutex::new(None),
             error: Mutex::new(None),
         });
         let (tx, rx) = sync_channel(self.options.queue_capacity.max(1));
@@ -244,7 +230,6 @@ fn writer_loop(shared: &Shared, rx: Receiver<Write>) {
         match shared.store.upsert_segment(&segment) {
             Ok(()) => {
                 let count = shared.saved.fetch_add(1, Ordering::AcqRel) + 1;
-                *shared.last_saved_at.lock().unwrap() = Some(now_local());
                 *shared.last_write.lock().unwrap() = std::time::Instant::now();
                 shared.dirty.store(true, Ordering::Release);
                 (shared.sink)(RecorderEvent::SavedFinal { count });

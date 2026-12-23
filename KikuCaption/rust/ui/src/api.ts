@@ -535,7 +535,6 @@ export const api = {
 
   start: (options: StartOptions) => invoke<PreflightReport>("meeting_start", { options }),
   stop: () => invoke<void>("meeting_stop"),
-  preflight: () => invoke<PreflightReport>("preflight"),
   setLiveTranslation: (enabled: boolean) => invoke<void>("set_live_translation", { enabled }),
   recentMeetings: (limit = 30) => invoke<Meeting[]>("recent_meetings", { limit }),
   meetingDetail: (sessionId: string) => invoke<{ meeting: Meeting; segments: Segment[] }>("meeting_detail", { sessionId }),
@@ -556,7 +555,6 @@ export const api = {
   showOverlay: () => invoke<void>("show_overlay"),
   hideOverlay: () => invoke<void>("hide_overlay"),
   overlayVisible: () => invoke<boolean>("overlay_visible"),
-  setClickThrough: (enabled: boolean) => invoke<void>("set_click_through", { enabled }),
   openPlayback: (sessionId: string, startMs: number | null = null) => invoke<void>("open_playback", { sessionId, startMs }),
 
   minutes: (sessionId: string) => invoke<MinutesView>("minutes_get", { sessionId }),

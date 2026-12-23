@@ -236,10 +236,6 @@ impl TranscriptStore {
         })
     }
 
-    pub fn get_most_recent_session(&self) -> Result<Option<StoredSession>> {
-        Ok(self.get_recent_sessions(1)?.into_iter().next())
-    }
-
     /// Newest first; `limit` is clamped to 1..=100.
     pub fn get_recent_sessions(&self, limit: i64) -> Result<Vec<StoredSession>> {
         let limit = limit.clamp(1, 100);

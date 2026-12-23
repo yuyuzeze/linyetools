@@ -140,10 +140,6 @@ impl SecretStore {
         self.endpoint.read()
     }
 
-    pub fn delete_endpoint(&self) -> std::io::Result<()> {
-        self.endpoint.delete()
-    }
-
     // ----- speech recognition API (LLM API caption mode) -----
 
     pub fn has_asr_api_key(&self) -> bool {

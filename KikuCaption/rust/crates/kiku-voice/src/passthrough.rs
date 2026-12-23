@@ -148,13 +148,6 @@ impl OutputMixer {
         (d.as_micros() as u64 * self.rate as u64 / 1_000_000) as usize
     }
 
-    pub fn set_passthrough(&mut self, on: bool) {
-        self.passthrough_enabled = on;
-        if !on {
-            self.pass.clear();
-        }
-    }
-
     pub fn set_held(&mut self, held: bool) {
         self.held = held;
         if held {

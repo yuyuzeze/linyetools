@@ -638,18 +638,6 @@ fn millis(value: Duration) -> u64 {
     value.as_millis() as u64
 }
 
-pub fn session_label(state: &AppState) -> String {
-    let live = state.live.lock().unwrap_or_else(|p| p.into_inner());
-    match live.as_ref() {
-        Some(live) => format!(
-            "{} {}",
-            state.machine.state().as_str(),
-            id_n(&live.session_id)
-        ),
-        None => state.machine.state().as_str().into(),
-    }
-}
-
 /// Turns translation on or off for the running meeting (the queue skips a disabled session).
 pub fn set_live_translation(state: &AppState, enabled: bool) -> Result<(), String> {
     let mut live = state.live.lock().unwrap_or_else(|p| p.into_inner());
