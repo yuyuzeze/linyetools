@@ -97,7 +97,7 @@ jobs:
         if: success() || failure()
         shell: bash
         run: |
-          ../scripts/fetch-sherpa-onnx.sh osx-arm64
+          bash ../scripts/fetch-sherpa-onnx.sh osx-arm64
           files=$(ls -l ../tools/sherpa-onnx | tail -n +2 | awk '{print $1, $9, $10, $11}' | tr '\n' ';')
           echo "::notice title=sherpa-onnx runtime files::$files"
           KIKU_SHERPA_REAL=1 cargo test -p kiku-sherpa --test real runtime_reports_pinned_version -- --exact --nocapture 2>&1 | tee sherpa-real.log
