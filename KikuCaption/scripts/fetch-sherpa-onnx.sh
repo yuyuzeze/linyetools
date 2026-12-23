@@ -54,7 +54,12 @@ trap 'rm -rf "$work"' EXIT
 echo "downloading $url"
 curl -fL --retry 3 -o "$work/archive.tar.bz2" "$url"
 
-actual="$(sha256sum "$work/archive.tar.bz2" | cut -d' ' -f1)"
+# macOS ships `shasum`, not `sha256sum`.
+if command -v sha256sum >/dev/null 2>&1; then
+  actual="$(sha256sum "$work/archive.tar.bz2" | cut -d' ' -f1)"
+else
+  actual="$(shasum -a 256 "$work/archive.tar.bz2" | cut -d' ' -f1)"
+fi
 if [[ "$actual" != "$sha" ]]; then
   echo "SHA-256 mismatch for $name.tar.bz2: expected $sha, got $actual" >&2
   exit 1

@@ -91,6 +91,23 @@ jobs:
           done
           exit $failed
 
+      # The real sherpa-onnx runtime for macOS (official osx-arm64 release, SHA-256 checked): it
+      # must load and report the pinned version. No models are downloaded.
+      - name: sherpa-onnx runtime loads
+        if: success() || failure()
+        shell: bash
+        run: |
+          ../scripts/fetch-sherpa-onnx.sh osx-arm64
+          files=$(ls -l ../tools/sherpa-onnx | tail -n +2 | awk '{print $1, $9, $10, $11}' | tr '\n' ';')
+          echo "::notice title=sherpa-onnx runtime files::$files"
+          KIKU_SHERPA_REAL=1 cargo test -p kiku-sherpa --test real runtime_reports_pinned_version -- --exact --nocapture 2>&1 | tee sherpa-real.log
+          status=${PIPESTATUS[0]}
+          if [ $status -ne 0 ]; then
+            msg=$(grep -E "panicked|error|Error|FAILED" sherpa-real.log | head -20 | sed -e 's/%/%25/g' | awk 'BEGIN{ORS="%0A"} {print}')
+            echo "::error title=sherpa-onnx runtime::$msg"
+          fi
+          exit $status
+
       - name: Logs
         if: always()
         uses: actions/upload-artifact@v4

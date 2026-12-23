@@ -160,7 +160,7 @@ impl SherpaRuntimeProbe {
 pub fn probe_sherpa_runtime(directory: &Path) -> SherpaRuntimeProbe {
     let missing = SHERPA_RUNTIME_FILES
         .iter()
-        .filter(|name| !directory.join(name).is_file())
+        .filter(|name| !runtime_file_present(directory, name))
         .map(|name| name.to_string())
         .collect();
     SherpaRuntimeProbe {
@@ -168,6 +168,26 @@ pub fn probe_sherpa_runtime(directory: &Path) -> SherpaRuntimeProbe {
         missing,
         version: runtime_version(directory),
     }
+}
+
+/// `name` exists in `directory`. On macOS/Linux the prebuilt archives may ship onnxruntime only
+/// under a versioned name (`libonnxruntime.1.23.2.dylib`, `libonnxruntime.so.1.23.2`), which the C
+/// API library binds to through its rpath, so any `libonnxruntime*` library counts.
+fn runtime_file_present(directory: &Path, name: &str) -> bool {
+    if directory.join(name).is_file() {
+        return true;
+    }
+    if cfg!(windows) || !name.starts_with("libonnxruntime") {
+        return false;
+    }
+    let suffix = if cfg!(target_os = "macos") { ".dylib" } else { ".so" };
+    std::fs::read_dir(directory).is_ok_and(|entries| {
+        entries.flatten().any(|e| {
+            let n = e.file_name();
+            let n = n.to_string_lossy();
+            n.starts_with("libonnxruntime") && n.contains(suffix) && e.path().is_file()
+        })
+    })
 }
 
 fn runtime_version(directory: &Path) -> Option<String> {
@@ -718,6 +738,16 @@ mod tests {
             .status,
             EnvironmentCheckStatus::Missing
         );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_versioned_onnxruntime_dylib_counts() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("libsherpa-onnx-c-api.dylib"), b"lib").unwrap();
+        assert_eq!(probe_sherpa_runtime(dir.path()).missing, ["libonnxruntime.dylib"]);
+        std::fs::write(dir.path().join("libonnxruntime.1.23.2.dylib"), b"lib").unwrap();
+        assert!(probe_sherpa_runtime(dir.path()).is_complete());
     }
 
     #[test]
