@@ -68,10 +68,11 @@ fn render_json(captions: &[FileCaption], language: &str) -> String {
         .iter()
         .filter(|c| !c.text.trim().is_empty())
         .map(|caption| {
+            // The language the desktop app stores on an API caption (Cantonese is `yue`).
             let detected = if kiku_core::is_auto_language(language) {
-                kiku_core::detect_language(&caption.text).unwrap_or("und")
+                kiku_core::segment_language(language, &caption.text)
             } else {
-                language
+                language.to_string()
             };
             let mut item = serde_json::json!({
                 "start": num(seconds_3(caption.start)),

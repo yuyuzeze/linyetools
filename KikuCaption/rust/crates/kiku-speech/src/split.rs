@@ -11,10 +11,12 @@
 //! segments are trimmed so nothing is emitted twice. Callers already treat a segment closed while
 //! speech continues as a max-length cut, so both pipelines work unchanged.
 //!
-//! A cut is held for [`SplitOptions::merge`] before it is emitted. When the speech after it ends
-//! within that time (a forced cut just before the last syllable: 思いま / す), the cut is undone and
-//! the two parts go out as one segment, so no caption line holds a lone fragment. Speech that
-//! goes on past it releases the held piece unchanged. While a piece is held the detector still
+//! A cut is held before it is emitted. When the speech after it ends within [`SplitOptions::merge`]
+//! (a forced cut just before the last syllable: 思いま / す), the cut is undone and the two parts go
+//! out as one segment, so no caption line holds a lone fragment. Speech that goes on past that
+//! (plus the inner detector's closing silence) releases the held piece unchanged. The decision
+//! rests on the length of the rest, not on when it closed, so a caller feeding large chunks (file
+//! transcription) gets the same segments as live audio. While a piece is held the detector still
 //! reports speech and emits nothing, so a caller's open window still starts before the cut.
 //!
 //! [`split_long_speech_switchable`] adds a switch the caller can flip while audio flows. Off, no
@@ -42,8 +44,7 @@ pub struct SplitOptions {
     pub dip: Duration,
     /// ...below this fraction of the open speech's median loudness.
     pub dip_ratio: f32,
-    /// A cut waits this long; speech ending sooner is merged back into the piece before it. It
-    /// covers the inner detector's closing silence (500 ms in the app) plus about 1 s of speech.
+    /// Speech after a cut that ends within this is merged back into the piece before it.
     pub merge: Duration,
 }
 
@@ -55,7 +56,7 @@ impl Default for SplitOptions {
             min_piece: Duration::from_secs(2),
             dip: Duration::from_millis(240),
             dip_ratio: 0.2,
-            merge: Duration::from_millis(1500),
+            merge: Duration::from_millis(1000),
         }
     }
 }
@@ -81,6 +82,8 @@ const SEARCH_GUARD: usize = (SAMPLE_RATE / 10) as usize;
 const CHECK_EVERY: u64 = (SAMPLE_RATE / 10) as u64;
 /// Audio before the speech edge that the first piece starts with.
 const PREROLL: u64 = (SAMPLE_RATE / 2) as u64;
+/// How long a held cut also waits for the inner detector's closing silence (500 ms in the app).
+const CLOSE_WAIT: u64 = (SAMPLE_RATE * 6 / 10) as u64;
 /// A trimmed remainder shorter than this is dropped (it is the tail of an already cut piece).
 const MIN_REMAINDER: usize = (SAMPLE_RATE * 3 / 10) as usize;
 
@@ -226,13 +229,14 @@ impl SplittingVad {
         let Some(mut piece) = self.pending.take() else { return };
         // Segments of an earlier utterance not popped yet stay ahead of the piece.
         let at = self.ready.iter().position(|s| s.start >= piece.start).unwrap_or(self.ready.len());
-        let closed = self.ready.get(at).is_some_and(|s| samples(s.start) == self.cut);
-        if closed {
+        let limit = samples(self.options.merge);
+        let short_rest = self.ready.get(at).is_some_and(|s| samples(s.start) == self.cut && s.samples.len() as u64 <= limit);
+        if short_rest {
             if let Some(rest) = self.ready.remove(at) {
                 piece.samples.extend(rest.samples);
             }
             self.ready.insert(at, piece);
-        } else if now || at < self.ready.len() || self.fed - self.cut > samples(self.options.merge) {
+        } else if now || at < self.ready.len() || self.fed - self.cut > limit + CLOSE_WAIT {
             self.ready.insert(at, piece);
         } else {
             self.pending = Some(piece);
@@ -446,6 +450,34 @@ mod tests {
         let segs = run(&audio);
         assert_eq!(segs.len(), 1, "{:?}", segs.iter().map(secs).collect::<Vec<_>>());
         assert_whole(&segs, 9.4..9.41);
+    }
+
+    #[test]
+    fn large_chunks_merge_only_a_short_rest() {
+        // File transcription feeds 1 s at a time: the rest closes in the same chunk either way,
+        // so only its length decides. 0.4 s after the cut merges; about 2 s does not.
+        let feed = |speech: f32| {
+            let mut vad = SplittingVad::new(Box::new(EnergyVad::new(500)), SplitOptions::default());
+            let mut audio = tone(speech, 0.5);
+            audio.extend(tone(1.5, 0.0));
+            let mut out = Vec::new();
+            for chunk in audio.chunks(16_000) {
+                vad.accept(chunk);
+                while let Some(s) = vad.pop() {
+                    out.push(s);
+                }
+            }
+            vad.flush();
+            while let Some(s) = vad.pop() {
+                out.push(s);
+            }
+            out
+        };
+        let short = feed(9.4);
+        assert_eq!(short.len(), 1, "{:?}", short.iter().map(secs).collect::<Vec<_>>());
+        let long = feed(11.0);
+        assert_eq!(long.len(), 2, "{:?}", long.iter().map(secs).collect::<Vec<_>>());
+        assert_whole(&long, 11.0..11.01);
     }
 
     #[test]
