@@ -113,6 +113,9 @@ pub(crate) fn split_options() -> kiku_speech::SplitOptions {
     if let Some(r) = secs("KIKU_SPLIT_DIP_RATIO") {
         o.dip_ratio = r as f32;
     }
+    if let Some(ms) = secs("KIKU_SPLIT_MERGE_MS") {
+        o.merge = std::time::Duration::from_secs_f64(ms.max(0.0) / 1000.0);
+    }
     if let Some(s) = secs("KIKU_SPLIT_HARD") {
         o.hard = std::time::Duration::from_secs_f64(if s <= 0.0 { 1e6 } else { s });
     }
