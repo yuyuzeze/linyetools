@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import PickOrType from "./PickOrType.svelte";
+  import { VOICE_NAMES } from "../voices";
   import {
     api,
     ASR_PROTOCOLS,
@@ -569,10 +571,7 @@
             <label class="field">
               <span>{t("Api.Model")}</span>
               {#if needsModel(f, s)}
-                <input bind:value={s.Model} list={`models-${f}`} placeholder={fp?.model ?? ""} />
-                <datalist id={`models-${f}`}>
-                  {#each fp?.models ?? [] as m (m)}<option value={m}></option>{/each}
-                </datalist>
+                <PickOrType bind:value={s.Model} options={fp?.models ?? []} emptyLabel={fp?.model ? t("Api.DefaultValue", fp.model) : ""} />
               {:else}
                 <span class="small muted">{t("Api.NoModelNeeded")}</span>
               {/if}
@@ -580,10 +579,12 @@
             {#if f === "tts" || (f === "speech-translation" && (proto === "qwen-livetranslate" || proto === "azure-speech-translation"))}
               <label class="field">
                 <span>{t("Api.Voice")}</span>
-                <input bind:value={s.Voice} list={`voices-${f}`} placeholder={fp?.voice || (proto === "azure-speech-translation" ? t("Api.AzureVoiceAuto") : "")} />
-                <datalist id={`voices-${f}`}>
-                  {#each fp?.voices ?? [] as v (v)}<option value={v}></option>{/each}
-                </datalist>
+                <PickOrType
+                  bind:value={s.Voice}
+                  options={fp?.voices ?? []}
+                  labels={VOICE_NAMES}
+                  emptyLabel={fp?.voice ? t("Api.DefaultValue", fp.voice) : proto === "azure-speech-translation" ? t("Api.AzureVoiceAuto") : ""}
+                />
               </label>
             {/if}
             {#if f === "asr" && !streaming}

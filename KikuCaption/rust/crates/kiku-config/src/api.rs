@@ -428,6 +428,26 @@ const fn chat(model: &'static str, models: &'static [&'static str]) -> Option<Fe
 
 /// Azure Speech voices offered as suggestions (verified on the language-support page, 2026-12-16).
 /// The multilingual voice speaks the language of the text, so it is the TTS default.
+/// Qwen3-TTS system voices (help.aliyun.com/zh/model-studio/qwen-tts-voice-list, read 2026-12-23):
+/// the same list for `qwen3-tts-flash` and `qwen3-tts-flash-realtime`; the last ten speak a dialect.
+pub const QWEN_TTS_VOICES: &[&str] = &[
+    "Cherry", "Serena", "Ethan", "Chelsie", "Momo", "Vivian", "Moon", "Maia", "Kai", "Nofish",
+    "Bella", "Jennifer", "Ryan", "Katerina", "Aiden", "Eldric Sage", "Mia", "Mochi", "Bellona",
+    "Vincent", "Bunny", "Neil", "Elias", "Arthur", "Nini", "Seren", "Pip", "Stella", "Bodega",
+    "Sonrisa", "Alek", "Dolce", "Sohee", "Ono Anna", "Lenn", "Emilien", "Andre", "Radio Gol",
+    "Jada", "Dylan", "Li", "Marcus", "Roy", "Peter", "Sunny", "Eric", "Rocky", "Kiki",
+];
+
+/// Qwen LiveTranslate 3.5 / 3.8 realtime voices (help.aliyun.com/zh/model-studio/omni-voice-list,
+/// read 2026-12-23). `Tina` is the default.
+pub const LIVETRANSLATE_VOICES: &[&str] = &[
+    "Tina", "Cindy", "Liora Mira", "Sunnybobi", "Raymond", "Ethan", "Theo Calm", "Serena", "Harvey",
+    "Maia", "Evan", "Qiao", "Momo", "Wil", "Angel", "Li Cassian", "Mia", "Joyner", "Gold",
+    "Katerina", "Ryan", "Jennifer", "Aiden", "Mione", "Sohee", "Lenn", "Ono Anna", "Sonrisa",
+    "Bodega", "Emilien", "Andre", "Radio Gol", "Alek", "Rizky", "Roya", "Arda", "Hana", "Dolce",
+    "Jakub", "Griet", "Eliška", "Marina", "Siiri", "Ingrid", "Sigga", "Bea", "Chloe",
+];
+
 pub const AZURE_VOICES: &[&str] = &[
     "en-US-AvaMultilingualNeural",
     "ja-JP-NanamiNeural",
@@ -533,16 +553,16 @@ pub const PRESETS: [Preset; 4] = [
         tts: Some(FeaturePreset {
             protocol: "dashscope-tts",
             model: "qwen3-tts-flash",
-            models: &["qwen3-tts-flash", "qwen-tts"],
+            models: &["qwen3-tts-flash"],
             voice: "Cherry",
-            voices: &["Cherry"],
+            voices: QWEN_TTS_VOICES,
         }),
         speech_translation: Some(FeaturePreset {
             protocol: "qwen-livetranslate",
             model: "qwen3.5-livetranslate-flash-realtime",
             models: &["qwen3.5-livetranslate-flash-realtime", "qwen3.8-livetranslate-flash-realtime"],
             voice: "Tina",
-            voices: &["Tina"],
+            voices: LIVETRANSLATE_VOICES,
         }),
         free_region: false,
         docs: &[

@@ -318,7 +318,6 @@
           </div>
         {/if}
       </div>
-      <label class="check"><input type="checkbox" bind:checked={draft.TranslationEnabled} /> {t("General.DefaultTranslationEnabled")}</label>
       <div class="field">
         <label class="check"><input type="checkbox" bind:checked={draft.SentenceSplitEnabled} /> {t("General.SentenceSplit")}</label>
         <span>{t("General.SentenceSplitHint")}</span>
