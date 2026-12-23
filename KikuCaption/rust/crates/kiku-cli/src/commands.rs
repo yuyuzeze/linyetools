@@ -66,6 +66,7 @@ pub(crate) async fn run_transcribe(job: TranscribeJob) -> Result<(), CliError> {
         progress_reporter(),
     )
     .await?;
+    let captions = join_fragments(captions);
     let text = render(&captions, job.format, &job.language);
     write_output(job.out.as_deref(), &text)?;
     eprintln!(
@@ -99,6 +100,26 @@ fn vad_factory(runtime: Arc<SherpaRuntime>, model: &Path) -> VadFactory {
     kiku_speech::split_long_speech(silero, split_options())
 }
 
+/// Joins a caption of a few characters to the one before it, as the desktop app does live
+/// (`kiku_core::fragment`). `KIKU_NO_FRAGMENT_JOIN=1` keeps every line, for comparison.
+fn join_fragments(captions: Vec<kiku_speech::FileCaption>) -> Vec<kiku_speech::FileCaption> {
+    if std::env::var_os("KIKU_NO_FRAGMENT_JOIN").is_some() {
+        return captions;
+    }
+    let mut out: Vec<kiku_speech::FileCaption> = Vec::with_capacity(captions.len());
+    for c in captions {
+        if let Some(prev) = out.last_mut()
+            && let Some(joined) = kiku_core::fragment::join_fragment(&prev.text, prev.end, &c.text, c.start)
+        {
+            prev.text = joined;
+            prev.end = c.end;
+            continue;
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// The desktop app's split lengths. `KIKU_SPLIT_SOFT` / `KIKU_SPLIT_HARD` (seconds; `0` turns
 /// splitting off) override them for tuning.
 pub(crate) fn split_options() -> kiku_speech::SplitOptions {
@@ -112,9 +133,6 @@ pub(crate) fn split_options() -> kiku_speech::SplitOptions {
     }
     if let Some(r) = secs("KIKU_SPLIT_DIP_RATIO") {
         o.dip_ratio = r as f32;
-    }
-    if let Some(ms) = secs("KIKU_SPLIT_MERGE_MS") {
-        o.merge = std::time::Duration::from_secs_f64(ms.max(0.0) / 1000.0);
     }
     if let Some(s) = secs("KIKU_SPLIT_HARD") {
         o.hard = std::time::Duration::from_secs_f64(if s <= 0.0 { 1e6 } else { s });

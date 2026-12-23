@@ -311,6 +311,22 @@ impl TranscriptStore {
         })
     }
 
+    /// Gives a line new text and end (a fragment joined to it, see `kiku_core::fragment`). The
+    /// translation is left alone: a pending job reads the text when it runs. False when the line
+    /// is gone.
+    pub fn extend_segment(&self, segment_id: Uuid, text: &str, end: std::time::Duration) -> Result<bool> {
+        self.with(|c| {
+            let tx = c.transaction()?;
+            let n = tx.execute(
+                "UPDATE TranscriptSegment SET Text=?1, EndTicks=?2, UpdatedAt=?3 WHERE Id=?4",
+                params![text, duration_to_ticks(end), to_iso(&now_utc()), id_n(&segment_id)],
+            )?;
+            crate::search::reindex_segment(&tx, segment_id)?;
+            tx.commit()?;
+            Ok(n > 0)
+        })
+    }
+
     /// Deletes one line with its translation jobs and search entries. Later lines keep their
     /// sequence numbers. False when the line was already gone.
     pub fn delete_segment(&self, segment_id: Uuid) -> Result<bool> {

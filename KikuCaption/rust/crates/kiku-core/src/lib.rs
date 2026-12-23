@@ -1,6 +1,7 @@
 //! KikuCaption domain model shared by every crate.
 
 pub mod diagnostics;
+pub mod fragment;
 pub mod hotwords;
 pub mod lang;
 pub mod materials;

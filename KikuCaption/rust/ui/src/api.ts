@@ -111,7 +111,8 @@ export interface Segment {
 }
 
 export interface Caption {
-  kind: "partial" | "final";
+  /** `extend`: a fragment was joined to the line `segmentId`; `text` is its whole new text. */
+  kind: "partial" | "final" | "extend";
   text: string;
   segmentId: string | null;
   startMs: number;

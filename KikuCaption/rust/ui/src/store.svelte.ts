@@ -143,6 +143,14 @@ class TimelineStore {
     this.partialActive = false;
     this.partialSpeaker = null;
     if (!c.text.trim() || !c.segmentId) return;
+    if (c.kind === "extend") {
+      const entry = this.entries.find((e) => e.id === c.segmentId);
+      if (entry) {
+        entry.text = c.text;
+        entry.endMs = c.endMs;
+      }
+      return;
+    }
     this.entries.push({
       id: c.segmentId,
       sequence: this.entries.length + 1,

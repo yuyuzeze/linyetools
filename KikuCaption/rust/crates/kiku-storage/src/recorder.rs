@@ -45,7 +45,7 @@ struct Shared {
 
 struct Running {
     shared: Arc<Shared>,
-    tx: SyncSender<TranscriptSegment>,
+    tx: SyncSender<Write>,
     seen: Mutex<HashSet<Uuid>>,
     writer: JoinHandle<()>,
     exporter: JoinHandle<()>,
@@ -168,7 +168,21 @@ impl SessionRecorder {
             }
             r.tx.clone()
         };
-        tx.send(segment).map_err(|_| StorageError::msg("not_running", "没有活动的保存会话。"))
+        tx.send(Write::Final(segment)).map_err(|_| StorageError::msg("not_running", "没有活动的保存会话。"))
+    }
+
+    /// Queues new text and end for a line recorded before (a fragment joined to it). Written after
+    /// that line, in order.
+    pub fn extend_final(&self, id: Uuid, text: &str, end: Duration) -> Result<(), StorageError> {
+        let tx = {
+            let guard = self.lock();
+            let r = guard.as_ref().ok_or_else(|| StorageError::msg("not_running", "没有活动的保存会话。"))?;
+            if !r.shared.accepting.load(Ordering::Acquire) {
+                return Err(StorageError::msg("not_accepting", "存储已停止接收字幕（磁盘不足或写入错误）。"));
+            }
+            r.tx.clone()
+        };
+        tx.send(Write::Extend { id, text: text.to_string(), end }).map_err(|_| StorageError::msg("not_running", "没有活动的保存会话。"))
     }
 
     /// Drains the queue, marks the session ended and writes the final files.
@@ -205,8 +219,28 @@ fn fail(shared: &Shared, message: String) {
     (shared.sink)(RecorderEvent::StorageFailed { message });
 }
 
-fn writer_loop(shared: &Shared, rx: Receiver<TranscriptSegment>) {
-    for segment in rx {
+/// What the writer thread does, in arrival order.
+enum Write {
+    Final(TranscriptSegment),
+    /// A fragment joined to a line already queued (`kiku_core::fragment`).
+    Extend { id: Uuid, text: String, end: Duration },
+}
+
+fn writer_loop(shared: &Shared, rx: Receiver<Write>) {
+    for write in rx {
+        let segment = match write {
+            Write::Final(segment) => segment,
+            Write::Extend { id, text, end } => {
+                match shared.store.extend_segment(id, &text, end) {
+                    Ok(_) => {
+                        *shared.last_write.lock().unwrap() = std::time::Instant::now();
+                        shared.dirty.store(true, Ordering::Release);
+                    }
+                    Err(e) => tracing::warn!(error = %e, segment = %id, "failed to extend a saved line"),
+                }
+                continue;
+            }
+        };
         match shared.store.upsert_segment(&segment) {
             Ok(()) => {
                 let count = shared.saved.fetch_add(1, Ordering::AcqRel) + 1;

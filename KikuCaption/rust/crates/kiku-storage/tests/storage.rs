@@ -520,3 +520,22 @@ fn one_line_can_change_speaker_or_be_deleted() {
     store.upsert_segment(&final_seg(s.id, "第四句", 7.0, 8.0)).unwrap();
     assert_eq!(store.get_segments(s.id).unwrap().last().unwrap().sequence_number, 4);
 }
+
+#[test]
+fn a_fragment_extends_a_saved_line_and_keeps_its_translation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = TranscriptStore::new(tmp.path().join("db.sqlite"));
+    let s = session(tmp.path(), "ja");
+    store.create_session(&s).unwrap();
+    let mut a = final_seg(s.id, "と思いま", 1.0, 9.0);
+    a.translation = Some("我想".into());
+    store.upsert_segment(&a).unwrap();
+
+    assert!(store.extend_segment(a.id, "と思います。", std::time::Duration::from_secs_f64(9.4)).unwrap());
+    let got = &store.get_segments(s.id).unwrap()[0].segment;
+    assert_eq!(got.text, "と思います。");
+    assert_eq!(got.end, std::time::Duration::from_secs_f64(9.4));
+    assert_eq!(got.translation.as_deref(), Some("我想"));
+    assert_eq!(store.search("思います", 0).unwrap().hits.len(), 1);
+    assert!(!store.extend_segment(uuid::Uuid::new_v4(), "x", std::time::Duration::ZERO).unwrap());
+}

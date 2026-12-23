@@ -84,6 +84,11 @@
         partialActive = false;
         partialSpeaker = null;
         if (!c.text.trim() || !c.segmentId) return;
+        if (c.kind === "extend") {
+          const line = lines.find((l) => l.id === c.segmentId);
+          if (line) line.text = c.text;
+          return;
+        }
         lines.push({ id: c.segmentId, text: c.text, translation: null, speaker: c.speaker ?? null });
         // Keep a little history beyond what is shown so late translations still find their line.
         if (lines.length > 20) lines = lines.slice(-20);

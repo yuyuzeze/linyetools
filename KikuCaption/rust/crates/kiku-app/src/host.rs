@@ -357,6 +357,8 @@ fn spawn_events(
     let settings = Arc::clone(&state.settings);
     let api = state.api.clone();
     tokio::spawn(async move {
+        // The last line saved: (id, end, text), for joining a fragment to it.
+        let mut last: Option<(Uuid, Duration, String)> = None;
         while let Some(event) = rx.recv().await {
             match event {
                 CaptionEvent::Partial {
@@ -396,6 +398,33 @@ fn spawn_events(
                     } else {
                         language
                     };
+                    // A few characters right after a cut finish the line before (思いま / す): that
+                    // line grows instead of a new one appearing. Its translation stays as it is.
+                    if let Some((prev_id, prev_end, prev_text)) = &mut last
+                        && let Some(joined) = kiku_core::fragment::join_fragment(prev_text, *prev_end, &text, start)
+                    {
+                        match storage.extend_final(*prev_id, &joined, end) {
+                            Ok(()) => {
+                                let _ = app.emit(
+                                    "caption",
+                                    &CaptionView {
+                                        kind: "extend",
+                                        text: joined.clone(),
+                                        segment_id: Some(id_n(prev_id)),
+                                        start_ms: 0,
+                                        end_ms: millis(end),
+                                        created_at: None,
+                                        translating: false,
+                                        speaker: None,
+                                    },
+                                );
+                                *prev_end = end;
+                                *prev_text = joined;
+                                continue;
+                            }
+                            Err(e) => tracing::warn!(error = %e, "fragment was not joined; saved as its own line"),
+                        }
+                    }
                     let segment = TranscriptSegment {
                         id: Uuid::new_v4(),
                         session_id,
@@ -413,6 +442,7 @@ fn spawn_events(
                     if let Err(e) = &saved {
                         tracing::warn!(error = %e, "caption was not saved");
                     }
+                    last = saved.is_ok().then(|| (segment.id, end, segment.text.clone()));
                     // The line first, so the queue's `Pending` event finds it in the UI.
                     let _ = app.emit(
                         "caption",
