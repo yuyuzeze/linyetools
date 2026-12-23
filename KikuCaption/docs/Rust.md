@@ -63,7 +63,7 @@ rust/
 │  ├─ kiku-recording       # FFmpeg 录屏，音频经私有命名管道送入
 │  ├─ kiku-speech          # 两种字幕模式（本地 VAD+CTC、分段 API）、说话人聚类、文件转写
 │  ├─ kiku-sherpa          # sherpa-onnx C API（运行时加载）：CTC、transducer（可带热词）、Silero VAD、说话人嵌入
-│  ├─ kiku-ctc             # 本地热词识别：ort + fbank + CTC 前缀束搜索 + 热词图（Aho-Corasick）
+│  ├─ kiku-ctc             # 本地热词识别：ort + fbank + CTC 前缀束搜索 + 热词图（Aho-Corasick）；本地识别器的统一构建（build_local_recognizer）
 │  ├─ kiku-ai              # 云端 API：翻译队列、会议要点、分段转写（4 种协议）、语音合成、按服务商拼 URL
 │  ├─ kiku-voice           # 按键同传会话：预录、百炼实时同传 WebSocket / 识别→翻译→合成、播放队列、原声直通
 │  ├─ kiku-components      # 环境检查、sherpa 模型目录与下载
@@ -137,7 +137,7 @@ final 字幕 ─► SQLite + 导出（防抖）─► 事件 caption ─► 前�
 | 英语 | Parakeet TDT 0.6B v3（`parakeet-tdt-0.6b-v3`） | `nemo_transducer` | sherpa 贪心 | sherpa `modified_beam_search`，热词由 sherpa 用模型的 `bpe.vocab` 编码 |
 | 中文 | X-ASR zh-en，带标点（`x-asr-zh-en`） | `transducer` | sherpa 贪心 | sherpa `modified_beam_search`，热词在应用里切成 `tokens.txt` 的片段（中文逐字 `▁自 ▁制 ▁力`） |
 
-非 CTC 的模型由 `kiku_sherpa::OfflineRecognizer` 加载（`kiku-app` 的 `local_loader` 与 `kiku-cli` 的 `local_transcriber` 按 catalog 的 `LocalModelType` 选择）。transducer 的热词随每个识别流传入（`SherpaOnnxCreateOfflineStreamWithHotwords`，`/` 分隔，每行 `词 :分数`），默认分 1.5。英语必须用 `bpe.vocab` 编码：按 `tokens.txt` 自己切的写法可能和模型实际输出的切法不同，长短语尾巴对不上时会把后半句吞掉（bench 实测 WER 4.45% → 6.21%；改用 `bpe.vocab` 后 3.86%）。sherpa 只要有一个词编码成 `<unk>` 就会丢掉整份热词表，所以含有词表外字符的词在交给 sherpa 前被跳过（日志里有计数）。sherpa 对 X-ASR 输出的全角标点后会多一个空格，`OfflineRecognizer` 会去掉紧挨全角标点的空格。本地字幕段的语言就是本地识别语言，所以翻译目标（界面语言）相同的段不翻译。
+本地识别器统一由 `kiku_ctc::build_local_recognizer` 构建（`kiku-app` 的 `local_loader` 与 `kiku-cli` 的 `local_transcriber` 都调用它，按 catalog 的 `LocalModelType` 选择）；非 CTC 的模型由 `kiku_sherpa::OfflineRecognizer` 加载。transducer 的热词随每个识别流传入（`SherpaOnnxCreateOfflineStreamWithHotwords`，`/` 分隔，每行 `词 :分数`），默认分 1.5。英语必须用 `bpe.vocab` 编码：按 `tokens.txt` 自己切的写法可能和模型实际输出的切法不同，长短语尾巴对不上时会把后半句吞掉（bench 实测 WER 4.45% → 6.21%；改用 `bpe.vocab` 后 3.86%）。sherpa 只要有一个词编码成 `<unk>` 就会丢掉整份热词表，所以含有词表外字符的词在交给 sherpa 前被跳过（日志里有计数）。sherpa 对 X-ASR 输出的全角标点后会多一个空格，`OfflineRecognizer` 会去掉紧挨全角标点的空格。本地字幕段的语言就是本地识别语言，所以翻译目标（界面语言）相同的段不翻译。
 
 日语热词（`kiku-ctc`）：开始会议（或文件转写）时，如果当前日语词典里有热词，本地识别改用 `kiku-ctc`，不再创建 sherpa 的 `CtcRecognizer`；词典为空时仍是 sherpa 贪心解码。词典在会话开始时取一次快照。`kiku-ctc` 用 `ort`（`load-dynamic`）打开**与 sherpa 同一个** `onnxruntime.dll`（`SherpaRuntime::onnxruntime_path()` 给出完整路径，必须在 sherpa 之后加载；一个进程只能初始化一次）。前端与 sherpa 一致（80 维 fbank、per-feature 归一化，与 knf 最大差 6e-5），解码只取前 `T/8` 帧。束搜索默认 beam 32、每帧候选 60、热词分 3.0（每个词可写 `词 :2.5` 单独设分）。未完成的热词前缀超过 3 个输出帧没有进展会退回奖励，另保留 8 条「退回后」排序的备用路径（同 sherpa-onnx PR #4193），避免半个热词吞掉后面的句子。LLM API 模式不做热词解码，词典只进提示词。
 

@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 kiku-core = { path = "../kiku-core" }
 kiku-speech = { path = "../kiku-speech" }
+kiku-sherpa = { path = "../kiku-sherpa" }
 thiserror.workspace = true
 tracing.workspace = true
 realfft = "3"
@@ -18,5 +19,3 @@ realfft = "3"
 # so the version is pinned exactly.
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-24"] }
 
-[dev-dependencies]
-kiku-sherpa = { path = "../kiku-sherpa" }

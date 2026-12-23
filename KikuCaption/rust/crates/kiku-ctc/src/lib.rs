@@ -12,6 +12,8 @@
 //! * [`decode`] — greedy and CTC prefix beam search with hotword bonuses and a guard that refunds
 //!   an unfinished hotword prefix after a few idle frames.
 //! * [`HotwordCtcRecognizer`] — `kiku_speech::OfflineTranscriber` tying it together.
+//! * [`build_local_recognizer`] — the local recognizer of a catalog model (sherpa-onnx, or the
+//!   above for NeMo CTC with hotwords), shared by the app and the CLI.
 //!
 //! Decoding stops at `num_frames / subsampling_factor` output frames like sherpa-onnx, so greedy
 //! output stays comparable with the sherpa path (the int8 model is numerically chaotic at
@@ -22,6 +24,7 @@ pub mod decode;
 mod error;
 pub mod fbank;
 mod hotwords;
+mod local;
 mod model;
 mod recognizer;
 mod tokens;
@@ -30,6 +33,7 @@ pub use context_graph::{ContextGraph, ContextState};
 pub use decode::{BeamOptions, greedy, prefix_beam_search};
 pub use error::CtcError;
 pub use hotwords::{HotwordEntry, encode_hotwords, parse_hotword};
+pub use local::{LocalDecoder, LocalModelSpec, LocalRecognizer, build_local_recognizer, offline_model};
 pub use model::{CtcModel, LogProbs, init_onnxruntime};
 pub use recognizer::{HotwordCtcConfig, HotwordCtcRecognizer};
 pub use tokens::TokenTable;

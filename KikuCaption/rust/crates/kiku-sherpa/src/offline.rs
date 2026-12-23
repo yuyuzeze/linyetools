@@ -20,27 +20,13 @@ pub enum OfflineModel {
     NemoTransducer { encoder: PathBuf, decoder: PathBuf, joiner: PathBuf },
     /// icefall / k2 transducer, e.g. a Zipformer (`transducer`).
     Transducer { encoder: PathBuf, decoder: PathBuf, joiner: PathBuf },
-    /// SenseVoice. `language` is `zh`, `en`, `ja`, `ko`, `yue` or empty for automatic detection.
-    SenseVoice { model: PathBuf, language: String, use_itn: bool },
-    /// FireRedASR CTC branch.
-    FireRedCtc { model: PathBuf },
-    /// Paraformer (non-autoregressive).
-    Paraformer { model: PathBuf },
 }
 
 impl OfflineModel {
-    /// Transducers decode per-stream hotwords with modified beam search; the others ignore them.
-    pub fn supports_hotwords(&self) -> bool {
-        matches!(self, Self::NemoTransducer { .. } | Self::Transducer { .. })
-    }
-
     fn kind(&self) -> &'static str {
         match self {
             Self::NemoTransducer { .. } => "NeMo transducer",
             Self::Transducer { .. } => "transducer",
-            Self::SenseVoice { .. } => "SenseVoice",
-            Self::FireRedCtc { .. } => "FireRedASR CTC",
-            Self::Paraformer { .. } => "Paraformer",
         }
     }
 
@@ -48,7 +34,6 @@ impl OfflineModel {
     fn main_file(&self) -> &PathBuf {
         match self {
             Self::NemoTransducer { encoder, .. } | Self::Transducer { encoder, .. } => encoder,
-            Self::SenseVoice { model, .. } | Self::FireRedCtc { model } | Self::Paraformer { model } => model,
         }
     }
 }
@@ -59,8 +44,7 @@ pub struct OfflineModelConfig {
     pub tokens: PathBuf,
     pub num_threads: i32,
     /// Decode with modified beam search so the terms from [`OfflineRecognizer::set_hotwords`]
-    /// bias recognition. Only for models where [`OfflineModel::supports_hotwords`]; greedy
-    /// otherwise.
+    /// bias recognition; greedy otherwise.
     pub hotwords: bool,
     /// Boost per hotword token for terms without their own `:score`.
     pub hotword_score: f32,
@@ -75,7 +59,7 @@ impl OfflineModelConfig {
     }
 
     fn beam(&self) -> bool {
-        self.hotwords && self.model.supports_hotwords()
+        self.hotwords
     }
 }
 
@@ -104,21 +88,18 @@ struct Strings {
     provider: CString,
     model_type: CString,
     decoding_method: CString,
-    language: CString,
     bpe_vocab: Option<CString>,
 }
 
 impl Strings {
     fn new(cfg: &OfflineModelConfig) -> Result<Self, SherpaError> {
-        let (files, model_type, language) = match &cfg.model {
+        let (files, model_type) = match &cfg.model {
             OfflineModel::NemoTransducer { encoder, decoder, joiner } => {
-                (vec![model_path(encoder)?, model_path(decoder)?, model_path(joiner)?], "nemo_transducer", "")
+                (vec![model_path(encoder)?, model_path(decoder)?, model_path(joiner)?], "nemo_transducer")
             }
             OfflineModel::Transducer { encoder, decoder, joiner } => {
-                (vec![model_path(encoder)?, model_path(decoder)?, model_path(joiner)?], "transducer", "")
+                (vec![model_path(encoder)?, model_path(decoder)?, model_path(joiner)?], "transducer")
             }
-            OfflineModel::SenseVoice { model, language, .. } => (vec![model_path(model)?], "", language.as_str()),
-            OfflineModel::FireRedCtc { model } | OfflineModel::Paraformer { model } => (vec![model_path(model)?], "", ""),
         };
         Ok(Self {
             files,
@@ -126,7 +107,6 @@ impl Strings {
             provider: c"cpu".into(),
             model_type: CString::new(model_type).expect("no NUL"),
             decoding_method: if cfg.beam() { c"modified_beam_search".into() } else { c"greedy_search".into() },
-            language: CString::new(language).map_err(|_| SherpaError::InvalidInput("language".into()))?,
             bpe_vocab: match &cfg.bpe_vocab {
                 Some(path) if cfg.beam() => Some(model_path(path)?),
                 _ => None,
@@ -151,13 +131,6 @@ fn recognizer_config(strings: &Strings, cfg: &OfflineModelConfig) -> OfflineReco
                 c.feat_config.feature_dim = NEMO_TRANSDUCER_FEATURE_DIM;
             }
         }
-        OfflineModel::SenseVoice { use_itn, .. } => {
-            m.sense_voice.model = f(0);
-            m.sense_voice.language = strings.language.as_ptr();
-            m.sense_voice.use_itn = i32::from(*use_itn);
-        }
-        OfflineModel::FireRedCtc { .. } => m.fire_red_asr_ctc.model = f(0),
-        OfflineModel::Paraformer { .. } => m.paraformer.model = f(0),
     }
     m.tokens = strings.tokens.as_ptr();
     m.num_threads = cfg.num_threads.max(1);
@@ -340,37 +313,6 @@ mod tests {
         assert!(s(c.model_config.bpe_vocab).ends_with("bpe.vocab"));
         cfg.bpe_vocab = Some(dir.path().join("missing.vocab"));
         assert_eq!(Strings::new(&cfg).err().unwrap().code(), "model_not_found");
-    }
-
-    #[test]
-    fn sense_voice_sets_language_and_itn_and_stays_greedy_with_hotwords() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut cfg = OfflineModelConfig::new(
-            OfflineModel::SenseVoice { model: file(&dir, "m.onnx"), language: "zh".into(), use_itn: true },
-            file(&dir, "tokens.txt"),
-            0,
-        );
-        cfg.hotwords = true;
-        assert!(!cfg.model.supports_hotwords());
-        let strings = Strings::new(&cfg).unwrap();
-        let c = recognizer_config(&strings, &cfg);
-        assert_eq!(s(c.model_config.sense_voice.language), "zh");
-        assert_eq!(c.model_config.sense_voice.use_itn, 1);
-        assert_eq!(s(c.decoding_method), "greedy_search");
-        assert!(c.model_config.model_type.is_null());
-        assert_eq!(c.model_config.num_threads, 1);
-    }
-
-    #[test]
-    fn fire_red_ctc_and_paraformer_use_their_own_fields() {
-        let dir = tempfile::tempdir().unwrap();
-        let tokens = file(&dir, "tokens.txt");
-        let fr = OfflineModelConfig::new(OfflineModel::FireRedCtc { model: file(&dir, "f.onnx") }, tokens.clone(), 2);
-        let strings = Strings::new(&fr).unwrap();
-        assert!(s(recognizer_config(&strings, &fr).model_config.fire_red_asr_ctc.model).ends_with("f.onnx"));
-        let pf = OfflineModelConfig::new(OfflineModel::Paraformer { model: file(&dir, "p.onnx") }, tokens, 2);
-        let strings = Strings::new(&pf).unwrap();
-        assert!(s(recognizer_config(&strings, &pf).model_config.paraformer.model).ends_with("p.onnx"));
     }
 
     #[test]

@@ -3,8 +3,8 @@
 //!
 //! * [`SherpaRuntime`] — the loaded library, version-pinned to [`SHERPA_ONNX_VERSION`]; share the `Arc`.
 //! * [`CtcRecognizer`] — offline NeMo CTC recognition (`kiku_speech::OfflineTranscriber`), `Send + Sync`.
-//! * [`OfflineRecognizer`] — the other offline models (NeMo / Zipformer transducers with optional
-//!   per-stream hotwords, SenseVoice, FireRedASR CTC, Paraformer), `Send + Sync`.
+//! * [`OfflineRecognizer`] — NeMo / Zipformer transducers with optional per-stream hotwords,
+//!   `Send + Sync`.
 //! * [`SileroVad`] — streaming VAD (`kiku_speech::VoiceActivityDetector`), `Send`, one per stream.
 //! * [`SpeakerEmbedder`] — speaker voiceprints (`kiku_speech::SpeakerEmbedder`), `Send + Sync`.
 //!

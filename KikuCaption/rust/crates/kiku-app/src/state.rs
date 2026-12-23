@@ -4,16 +4,14 @@ use kiku_ai::translation::QueueTiming;
 use kiku_ai::{ApiSegmentTranscriber, ApiSettings, ChatClient, GlossaryProvider, KeySource, RealtimeAsr, SharedSettings, TranslationQueue};
 use kiku_config::api::{resolve_feature, Feature, LegacyDefaults, ResolvedFeature};
 use kiku_components::{
-    model_directory, probe_sherpa_runtime, sherpa_runtime_dir, LocalModelType, ModelCatalog, ModelDownloadCoordinator,
+    model_directory, probe_sherpa_runtime, sherpa_runtime_dir, ModelCatalog, ModelDownloadCoordinator,
     ModelDownloadOptions, ModelLease, ModelUsageRegistry, ReqwestTransport, SecureDownloader, SILERO_VAD, SPEAKER_CAMPPLUS,
 };
 use kiku_config::{user_data_dir, AppConfig, DictionaryStore, SecretStore, UserSettings, UserSettingsStore};
 use kiku_core::session::SessionStateMachine;
 use kiku_core::CaptionMode;
-use kiku_ctc::{HotwordCtcConfig, HotwordCtcRecognizer};
 use kiku_sherpa::{
-    CtcModelConfig, CtcRecognizer, OfflineModel, OfflineModelConfig, OfflineRecognizer, SherpaRuntime, SileroVad,
-    SpeakerEmbedder as SherpaSpeaker, SpeakerEmbedderConfig, VadConfig,
+    SherpaRuntime, SileroVad, SpeakerEmbedder as SherpaSpeaker, SpeakerEmbedderConfig, VadConfig,
 };
 use kiku_speech::{
     ApiPipelineOptions, CaptionEngine, FileBackend, LocalVadOptions, LocalVadPipeline, SegmentTranscriber, SegmentedApiPipeline,
@@ -700,8 +698,8 @@ fn onnx_name(id: &str) -> Result<String, String> {
         .ok_or_else(|| format!("{id} 没有模型文件。"))
 }
 
-/// Loads the local recognizer of `opts.local_model`: sherpa-onnx for every model type, or
-/// `kiku-ctc` for a NeMo CTC model with dictionary hotwords.
+/// Loads the local recognizer of `opts.local_model` (see `kiku_ctc::build_local_recognizer`):
+/// sherpa-onnx for every model type, or `kiku-ctc` for a NeMo CTC model with dictionary hotwords.
 fn local_loader(sherpa: Arc<SherpaSlot>, fallback_dir: PathBuf) -> TranscriberLoader {
     Arc::new(move |opts: &SpeechOptions| {
         let rt = sherpa.get()?;
@@ -712,76 +710,23 @@ fn local_loader(sherpa: Arc<SherpaSlot>, fallback_dir: PathBuf) -> TranscriberLo
         if catalog.installed_files(&entry).is_none() {
             return Err(SpeechError::new("model_not_found", "本地识别模型未安装（环境页可下载）。"));
         }
+        let model_type = entry
+            .model_type
+            .ok_or_else(|| SpeechError::new("model_not_found", format!("{} 不是识别模型。", entry.component_id)))?;
         let file = |name: &str| catalog.installed_file(&entry, name).ok_or_else(|| SpeechError::new("model_not_found", format!("本地识别模型缺少 {name}。")));
-        match entry.model_type {
-            Some(LocalModelType::NemoCtc) => {}
-            Some(model_type) => {
-                let model = local_offline_model(model_type, &opts.language, &file)?;
-                let mut cfg = OfflineModelConfig::new(model, file("tokens.txt")?, opts.num_threads.max(1) as i32);
-                cfg.hotwords = opts.local_hotwords() && model_type.supports_hotwords();
-                cfg.bpe_vocab = entry.file("bpe.vocab").map(|_| file("bpe.vocab")).transpose()?;
-                let recognizer = OfflineRecognizer::new(&rt, &cfg)?;
-                let sequences = recognizer.set_hotwords(&opts.hotwords);
-                tracing::info!(model = %entry.component_id, hotwords = cfg.hotwords, sequences, "local recognizer: sherpa-onnx");
-                return Ok(Arc::new(recognizer));
-            }
-            None => return Err(SpeechError::new("model_not_found", format!("{} 不是识别模型。", entry.component_id))),
-        }
-        let onnx = entry
-            .files
-            .iter()
-            .find(|f| f.name.ends_with(".onnx"))
-            .map(|f| f.name.as_str())
-            .ok_or_else(|| SpeechError::new("model_not_found", "本地识别模型没有 ONNX 文件。"))?;
-        let model = file(onnx)?;
-        let tokens = file("tokens.txt")?;
-        if opts.local_hotwords() {
-            // A non-empty dictionary: ort + prefix beam search with hotword biasing, on the same
-            // onnxruntime sherpa-onnx loaded. sherpa's own CTC recognizer is not created, so the
-            // model is resident once.
-            let onnxruntime = rt
-                .onnxruntime_path()
-                .ok_or_else(|| SpeechError::new("onnxruntime_load_failed", "语音识别运行库目录中没有 onnxruntime。"))?
-                .to_path_buf();
-            let recognizer =
-                HotwordCtcRecognizer::new(&HotwordCtcConfig::new(model, tokens, onnxruntime, opts.num_threads.max(1)))?;
-            let sequences = recognizer.set_hotwords(&opts.hotwords);
-            tracing::info!(terms = opts.hotwords.len(), sequences, "local recognizer: hotword beam search");
-            return Ok(Arc::new(recognizer));
-        }
-        let recognizer = CtcRecognizer::new(
+        let local = kiku_ctc::build_local_recognizer(
             &rt,
-            &CtcModelConfig { model, tokens, num_threads: opts.num_threads.max(1) as i32 },
+            &kiku_ctc::LocalModelSpec {
+                model_type,
+                file: &file,
+                bpe_vocab: entry.file("bpe.vocab").map(|_| file("bpe.vocab")).transpose()?,
+                num_threads: opts.num_threads,
+                hotwords: opts.local_hotwords().then_some(opts.hotwords.as_slice()),
+                hotword_score: None,
+            },
         )?;
-        tracing::info!("local recognizer: sherpa-onnx greedy");
-        Ok(Arc::new(recognizer))
-    })
-}
-
-/// The sherpa-onnx files of a non-CTC local model, by catalog file name.
-fn local_offline_model(
-    model_type: LocalModelType,
-    language: &str,
-    file: &dyn Fn(&str) -> Result<PathBuf, SpeechError>,
-) -> Result<OfflineModel, SpeechError> {
-    Ok(match model_type {
-        LocalModelType::NemoTransducer => OfflineModel::NemoTransducer {
-            encoder: file("encoder.int8.onnx")?,
-            decoder: file("decoder.int8.onnx")?,
-            joiner: file("joiner.int8.onnx")?,
-        },
-        LocalModelType::Transducer => OfflineModel::Transducer {
-            encoder: file("encoder.int8.onnx")?,
-            decoder: file("decoder.onnx")?,
-            joiner: file("joiner.int8.onnx")?,
-        },
-        LocalModelType::SenseVoice => OfflineModel::SenseVoice {
-            model: file("model.int8.onnx")?,
-            language: kiku_core::local_language(language).into(),
-            use_itn: true,
-        },
-        LocalModelType::FireRedCtc => OfflineModel::FireRedCtc { model: file("model.int8.onnx")? },
-        LocalModelType::NemoCtc => unreachable!("NeMo CTC is loaded by the caller"),
+        tracing::info!(model = %entry.component_id, decoder = ?local.decoder, terms = opts.hotwords.len(), sequences = local.sequences, "local recognizer loaded");
+        Ok(local.transcriber)
     })
 }
 

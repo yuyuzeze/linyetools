@@ -38,28 +38,7 @@ const PARAKEET_EN_BASE: &str = "https://huggingface.co/csukuangfj/sherpa-onnx-ne
 const XASR_ZH_BASE: &str = "https://huggingface.co/csukuangfj2/sherpa-onnx-x-asr-zipformer-transducer-zh-en-punct-int8-2026-06-03/resolve/ce812cc05d858539a68dd42e86f4fd7a9ce1acf0";
 const SHERPA_RELEASES: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download";
 
-/// How sherpa-onnx loads a local recognition model, and which decoders it supports.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub enum LocalModelType {
-    /// NeMo CTC (`model.int8.onnx`): sherpa greedy, or `kiku-ctc` prefix beam search with hotwords.
-    NemoCtc,
-    /// NeMo transducer (`encoder`/`decoder`/`joiner`): greedy, or modified beam search with hotwords.
-    NemoTransducer,
-    /// icefall / k2 transducer (Zipformer): greedy, or modified beam search with hotwords.
-    Transducer,
-    /// SenseVoice (`model.int8.onnx`): greedy only, no hotwords.
-    SenseVoice,
-    /// FireRedASR CTC branch: greedy only, no hotwords.
-    FireRedCtc,
-}
-
-impl LocalModelType {
-    /// Whether dictionary hotwords bias this model's decoding (otherwise they only reach the API
-    /// hints and the minutes / translation glossaries).
-    pub fn supports_hotwords(self) -> bool {
-        !matches!(self, Self::SenseVoice | Self::FireRedCtc)
-    }
-}
+pub use kiku_core::LocalModelType;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum ComponentKind {
@@ -425,9 +404,7 @@ mod tests {
                 entry.component_id
             );
             let needed: &[&str] = match entry.model_type.unwrap() {
-                LocalModelType::NemoCtc
-                | LocalModelType::SenseVoice
-                | LocalModelType::FireRedCtc => &["model.int8.onnx", "tokens.txt"],
+                LocalModelType::NemoCtc => &["model.int8.onnx", "tokens.txt"],
                 LocalModelType::NemoTransducer => &[
                     "encoder.int8.onnx",
                     "decoder.int8.onnx",
@@ -457,28 +434,6 @@ mod tests {
         assert_eq!(
             ModelCatalog::local_model_for("auto").component_id,
             PARAKEET_JA
-        );
-        assert!(
-            ModelCatalogEntry::parakeet_ja()
-                .model_type
-                .unwrap()
-                .supports_hotwords()
-        );
-        assert!(
-            ModelCatalogEntry::parakeet_en()
-                .model_type
-                .unwrap()
-                .supports_hotwords()
-        );
-        assert!(
-            ModelCatalogEntry::xasr_zh()
-                .model_type
-                .unwrap()
-                .supports_hotwords()
-        );
-        assert!(
-            !LocalModelType::SenseVoice.supports_hotwords()
-                && !LocalModelType::FireRedCtc.supports_hotwords()
         );
         assert!(ModelCatalogEntry::silero_vad().language.is_none());
     }

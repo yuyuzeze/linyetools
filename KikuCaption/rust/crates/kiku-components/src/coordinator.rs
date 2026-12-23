@@ -127,7 +127,8 @@ impl ModelDownloadCoordinator {
             path: path.map(|p| p.display().to_string()),
             verification_level,
             language: entry.language.clone(),
-            supports_hotwords: entry.model_type.is_some_and(|t| t.supports_hotwords()),
+            // Every local recognition model decodes dictionary hotwords (see `LocalModelType`).
+            supports_hotwords: entry.model_type.is_some(),
         }
     }
 

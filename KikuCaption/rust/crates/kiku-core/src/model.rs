@@ -111,6 +111,19 @@ pub mod stored_state {
     pub const STOPPED_DISK_FULL: &str = "StoppedDiskFull";
 }
 
+/// How a local recognition model of the catalog is loaded. Every type decodes dictionary
+/// hotwords: NeMo CTC through `kiku-ctc` prefix beam search, the transducers through sherpa-onnx
+/// modified beam search.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum LocalModelType {
+    /// NeMo CTC (`model.int8.onnx`): sherpa greedy, or `kiku-ctc` prefix beam search with hotwords.
+    NemoCtc,
+    /// NeMo transducer (`encoder`/`decoder`/`joiner`): greedy, or modified beam search with hotwords.
+    NemoTransducer,
+    /// icefall / k2 transducer (Zipformer): greedy, or modified beam search with hotwords.
+    Transducer,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct MeetingSession {
     pub id: Uuid,
