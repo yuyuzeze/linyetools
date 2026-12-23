@@ -2,7 +2,10 @@
 //! microphone, delivered as 16 kHz mono i16. The Windows audio engine does the format conversion
 //! and resampling (AUTOCONVERTPCM + SRC_DEFAULT_QUALITY), so there is no resampler in-process.
 
-use crate::{AudioError, SAMPLE_RATE};
+use crate::AudioError;
+#[cfg(windows)]
+use crate::SAMPLE_RATE;
+#[cfg(windows)]
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -12,8 +15,9 @@ use std::thread::JoinHandle;
 pub enum Source {
     /// Loopback of the default render device (what the user hears).
     System,
-    /// A capture device by WASAPI endpoint id; `None` or a missing id falls back to the default
-    /// communications (then multimedia) input.
+    /// A capture device by WASAPI endpoint id (Windows) or Core Audio device UID (macOS); `None`
+    /// or a missing id falls back to the default communications (then multimedia) input, or the
+    /// default input device on macOS.
     Microphone(Option<String>),
 }
 
@@ -71,6 +75,7 @@ impl Drop for Capture {
     }
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn bytes_to_i16(bytes: &[u8], out: &mut Vec<i16>) {
     out.clear();
     out.extend(bytes.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes([b[0], b[1]])));
@@ -174,7 +179,12 @@ mod imp {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+mod imp {
+    pub use crate::macos::capture::run;
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 mod imp {
     use super::*;
     pub fn run(

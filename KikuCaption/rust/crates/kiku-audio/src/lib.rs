@@ -1,4 +1,4 @@
-//! Meeting audio: WASAPI capture (system loopback and microphone), clock-driven mixing with
+//! Meeting audio: WASAPI (Windows) or Core Audio (macOS) capture (system loopback and microphone), clock-driven mixing with
 //! fan-out, a microphone level meter, device enumeration, and WAV I/O. Everything downstream works
 //! in 16 kHz mono i16.
 
@@ -9,6 +9,9 @@ pub mod mixer;
 pub mod render;
 pub mod timeline;
 pub mod wav;
+
+#[cfg(target_os = "macos")]
+mod macos;
 
 pub const SAMPLE_RATE: u32 = 16_000;
 

@@ -87,7 +87,45 @@ mod imp {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+mod imp {
+    //! Core Audio HAL: devices with input (capture) or output (render) streams, by device UID.
+    //! macOS has no separate "communications" default; the default input device stands in.
+    use super::*;
+    use crate::macos::hal::{self, Scope};
+
+    pub fn default_output() -> Option<OutputDevice> {
+        let d = hal::default_device(false)?;
+        Some(OutputDevice { name: hal::name(d), is_active: hal::is_alive(d) })
+    }
+
+    pub fn default_communications_capture_id() -> Option<String> {
+        hal::uid(hal::default_device(true)?)
+    }
+
+    pub fn capture_devices() -> Vec<CaptureDevice> {
+        let default_id = default_communications_capture_id();
+        hal::listed_devices(Scope::Input)
+            .into_iter()
+            .map(|(_, id, name)| CaptureDevice { is_default_communications: default_id.as_deref() == Some(id.as_str()), name, id })
+            .collect()
+    }
+
+    pub fn render_devices() -> Result<Vec<super::RenderDevice>, crate::AudioError> {
+        let default_id = hal::default_device(false).and_then(hal::uid);
+        Ok(hal::listed_devices(Scope::Output)
+            .into_iter()
+            .map(|(_, id, name)| super::RenderDevice {
+                is_default: default_id.as_deref() == Some(id.as_str()),
+                is_vb_cable: super::is_cable_input_name(&name),
+                name,
+                id,
+            })
+            .collect())
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 mod imp {
     use super::*;
     pub fn default_output() -> Option<OutputDevice> {
