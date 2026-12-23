@@ -1,4 +1,10 @@
-//! Windows DPAPI (`CryptProtectData`) for the current user. Outside Windows every call fails.
+//! Encryption of small secrets for the current user.
+//!
+//! * Windows: DPAPI (`CryptProtectData`), current-user scope.
+//! * macOS: [`mac`] — a per-user random key kept in the login Keychain, and authenticated
+//!   encryption with CommonCrypto (AES-256-CBC, then HMAC-SHA256 over everything). Blobs start
+//!   with their own magic, so they are never mistaken for DPAPI blobs (and vice versa).
+//! * Elsewhere every call fails, so callers refuse to write plain text.
 
 #[cfg(windows)]
 pub(crate) fn protect(plain: &[u8], entropy: &[u8]) -> Option<Vec<u8>> {
@@ -47,12 +53,18 @@ fn take(out: windows_sys::Win32::Security::Cryptography::CRYPT_INTEGER_BLOB) -> 
     v
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+mod mac;
+
+#[cfg(target_os = "macos")]
+pub(crate) use mac::{protect, unprotect};
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub(crate) fn protect(_: &[u8], _: &[u8]) -> Option<Vec<u8>> {
     None
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub(crate) fn unprotect(_: &[u8], _: &[u8]) -> Option<Vec<u8>> {
     None
 }

@@ -9,7 +9,9 @@
 //! * provider profiles: `provider-<id>.url` / `provider-<id>.key`, entropy
 //!   `KikuCaption.Provider.<id>.v1` (a file renamed to another provider never decrypts).
 //!
-//! Outside Windows there is no DPAPI: saving fails with [`SecretError::Encrypt`].
+//! On macOS the same files hold blobs sealed with a per-user key from the login Keychain (see
+//! `dpapi::mac`); the secrets folder is the app's data folder there. On other platforms saving
+//! fails with [`SecretError::Encrypt`] rather than writing plain text.
 
 use crate::dpapi;
 use std::path::{Path, PathBuf};
@@ -279,7 +281,7 @@ mod tests {
     }
 }
 
-#[cfg(all(test, not(windows)))]
+#[cfg(all(test, not(any(windows, target_os = "macos"))))]
 #[test]
 fn saving_without_dpapi_fails_instead_of_writing_plain_text() {
     let dir = tempfile::tempdir().unwrap();

@@ -323,10 +323,23 @@ fn clamp(value: i32, range: &std::ops::RangeInclusive<i32>) -> i32 {
     value.clamp(*range.start(), *range.end())
 }
 
-/// The per-user data directory: `%LOCALAPPDATA%\KikuCaption`.
+/// The per-user data directory: `%LOCALAPPDATA%\KikuCaption` on Windows,
+/// `~/Library/Application Support/KikuCaption` on macOS.
+#[cfg(not(target_os = "macos"))]
 pub fn user_data_dir() -> PathBuf {
     std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("KikuCaption")
+}
+
+/// The per-user data directory: `%LOCALAPPDATA%\KikuCaption` on Windows,
+/// `~/Library/Application Support/KikuCaption` on macOS.
+#[cfg(target_os = "macos")]
+pub fn user_data_dir() -> PathBuf {
+    std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .map(|h| PathBuf::from(h).join("Library").join("Application Support"))
         .unwrap_or_else(std::env::temp_dir)
         .join("KikuCaption")
 }

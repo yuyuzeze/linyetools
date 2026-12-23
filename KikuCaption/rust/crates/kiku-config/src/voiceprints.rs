@@ -767,7 +767,7 @@ mod tests {
         assert!(!store.path().exists());
     }
 
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     #[test]
     fn saving_without_dpapi_does_not_write_plaintext() {
         let dir = tempfile::tempdir().unwrap();
