@@ -13,7 +13,7 @@
 //! ([`apply_names`]), so renaming a speaker never needs a new request.
 
 use crate::chat::{with_retries, ApiError, ChatClient, ChatRequest};
-use kiku_core::{StoredSegment, TranscriptStatus, TranslationErrorCode};
+use kiku_core::{language_name, StoredSegment, TranscriptStatus, TranslationErrorCode};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -294,14 +294,6 @@ pub fn drop_known_terms(terms: &mut Vec<Term>, glossary: &Glossary) {
 }
 
 // ----- prompt -----
-
-fn language_name(code: &str) -> &'static str {
-    match code {
-        "ja" => "Japanese",
-        "en" => "English",
-        _ => "Simplified Chinese",
-    }
-}
 
 pub fn meeting_type_of(value: &str) -> MeetingType {
     if value == "single" { MeetingType::SinglePresenter } else { MeetingType::GroupDiscussion }

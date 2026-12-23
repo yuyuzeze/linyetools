@@ -20,6 +20,21 @@ pub fn language_tag(code: &str) -> String {
     }
 }
 
+/// English name of a language for model prompts (translation, transcription, minutes). `zh` is
+/// explicitly Simplified Chinese; `auto` / `und` read as "the spoken language"; an unknown code is
+/// returned as its tag.
+pub fn language_name(code: &str) -> String {
+    match language_tag(code).as_str() {
+        "ja" => "Japanese".into(),
+        "zh" => "Simplified Chinese".into(),
+        "en" => "English".into(),
+        "ko" => "Korean".into(),
+        "yue" => "Cantonese".into(),
+        "auto" | "und" => "the spoken language".into(),
+        other => other.to_string(),
+    }
+}
+
 /// True when both sides are a concrete language and they match (`ja` and `ja-JP` match).
 pub fn same_language(a: &str, b: &str) -> bool {
     let a = language_tag(a);
@@ -164,6 +179,25 @@ pub fn segment_language(requested: &str, text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn language_names_for_prompts() {
+        for (code, name) in [
+            ("ja", "Japanese"),
+            ("ja-JP", "Japanese"),
+            ("zh", "Simplified Chinese"),
+            ("zh-CN", "Simplified Chinese"),
+            ("cmn", "Simplified Chinese"),
+            ("en-US", "English"),
+            ("ko", "Korean"),
+            ("yue", "Cantonese"),
+            ("auto", "the spoken language"),
+            ("und", "the spoken language"),
+            ("fr", "fr"),
+        ] {
+            assert_eq!(language_name(code), name, "{code}");
+        }
+    }
 
     #[test]
     fn tags_and_ui_targets() {

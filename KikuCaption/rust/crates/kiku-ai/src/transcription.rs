@@ -16,7 +16,7 @@
 
 use crate::chat::{with_retries, ApiError, AsrProtocol, ChatClient, ChatDialect, ChatRequest, ContentPart, KeySource, SharedSettings, UserContent};
 use crate::multipart::Multipart;
-use crate::translation::language_name;
+use kiku_core::language_name;
 use async_trait::async_trait;
 use base64::Engine as _;
 use kiku_core::TranslationErrorCode;

@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use kiku_core::hotwords::utf16_len;
 use kiku_core::time::{now_utc, Instant};
 use kiku_core::{
-    SessionTranslationOptions, TranscriptSegment, TranscriptStatus, TranslationErrorCode, TranslationJob,
+    language_name, SessionTranslationOptions, TranscriptSegment, TranscriptStatus, TranslationErrorCode, TranslationJob,
     TranslationJobState,
 };
 use std::collections::HashSet;
@@ -88,19 +88,6 @@ pub fn output_requirement(target: &str) -> String {
         "Output only the translation, in {} ({target}). The glossary never changes the output language.",
         language_name(target)
     )
-}
-
-/// English name used inside the prompt; `zh` is explicitly Simplified Chinese.
-pub fn language_name(code: &str) -> String {
-    match kiku_core::language_tag(code).as_str() {
-        "ja" => "Japanese".into(),
-        "zh" => "Simplified Chinese".into(),
-        "en" => "English".into(),
-        "ko" => "Korean".into(),
-        "yue" => "Cantonese".into(),
-        "auto" | "und" => "the spoken language".into(),
-        other => other.to_string(),
-    }
 }
 
 // ----- enqueue rule -----
