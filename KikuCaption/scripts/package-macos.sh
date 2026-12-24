@@ -181,7 +181,12 @@ stage="$work/dmg"
 mkdir -p "$stage"
 ditto "$app" "$stage/KikuCaption.app"
 ln -s /Applications "$stage/Applications"
-hdiutil create -volname "KikuCaption $version" -srcfolder "$stage" -fs HFS+ -format UDZO -ov "$out/$name.dmg"
+# hdiutil sometimes fails with "Resource busy" on hosted runners: retry.
+for attempt in 1 2 3; do
+  hdiutil create -volname "KikuCaption $version" -srcfolder "$stage" -fs HFS+ -format UDZO -ov "$out/$name.dmg" && break
+  [[ $attempt -eq 3 ]] && { echo "hdiutil create failed" >&2; exit 1; }
+  sleep 5
+done
 [[ "$identity" == "-" ]] || codesign --force $ts --sign "$identity" "$out/$name.dmg"
 hdiutil verify "$out/$name.dmg"
 mnt="$work/mnt"
