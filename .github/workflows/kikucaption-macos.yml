@@ -130,3 +130,164 @@ jobs:
           name: crate-logs-${{ matrix.os }}
           path: KikuCaption/rust/*.log
           retention-days: 14
+
+  # KikuCaption.app / .dmg. Runs after the crate jobs unless one of them failed (an arm64 runner
+  # GitHub could not acquire, i.e. a cancelled leg, does not block packaging).
+  # macos-latest (arm64) builds the universal app (arm64 + x86_64; the x86_64 slice is exercised
+  # through Rosetta when available); macos-15-intel builds an x86_64-only app as a fallback.
+  package:
+    needs: crates
+    if: ${{ !cancelled() && needs.crates.result != 'failure' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: universal-apple-darwin
+            arch: universal
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+            arch: x86_64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target == 'universal-apple-darwin' && 'aarch64-apple-darwin,x86_64-apple-darwin' || matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: KikuCaption/rust
+          key: package-${{ matrix.target }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: KikuCaption/rust/ui/package-lock.json
+
+      - name: Version
+        id: version
+        shell: bash
+        run: |
+          v=$(awk -F'"' '/^\[workspace.package\]/{p=1} p && /^version *=/{print $2; exit}' KikuCaption/rust/Cargo.toml)
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      # UI build, tauri build, runtime into Contents/Frameworks, ad-hoc signature with the hardened
+      # runtime, codesign/otool/self-check checks, zip + dmg (all in the script).
+      - name: Package
+        shell: bash
+        run: |
+          bash KikuCaption/scripts/package-macos.sh ${{ matrix.target }} 2>&1 | tee package.log
+          status=${PIPESTATUS[0]}
+          if [ $status -ne 0 ]; then
+            # Logs need a login to read; the annotation does not.
+            msg=$(grep -v '^\s*Compiling ' package.log | tail -n 45 | cut -c1-300 | sed -e 's/%/%25/g' | awk 'BEGIN{ORS="%0A"} {print}')
+            echo "::error title=package (${{ matrix.arch }})::$msg"
+          fi
+          # The bundle's Mach-O listing (deps / rpaths) is short; keep it readable without logs too.
+          echo "::notice title=macho ${{ matrix.arch }}::$(grep -E '^-- |^   (dep|rpath) |C API links' package.log | head -40 | tr '\n' ';')"
+          exit $status
+
+      # The real app starts (window server is available on the hosted runners) and is still running
+      # after 15 s; then it is stopped. Its log is shown for diagnosis.
+      - name: Launch smoke test
+        shell: bash
+        run: |
+          app=KikuCaption/publish/macos/KikuCaption.app
+          "$app/Contents/MacOS/KikuCaption" > launch.log 2>&1 &
+          pid=$!
+          sleep 15
+          if kill -0 $pid 2>/dev/null; then
+            echo "still running after 15 s"; kill $pid; wait $pid 2>/dev/null || true; status=0
+          else
+            wait $pid; echo "exited early with $?"; status=1
+          fi
+          cat launch.log
+          logs="$HOME/Library/Application Support/KikuCaption/logs"
+          ls -la "$logs" 2>/dev/null && tail -n 40 "$logs"/* 2>/dev/null || true
+          if [ $status -ne 0 ]; then
+            msg=$(tail -n 30 launch.log | sed -e 's/%/%25/g' | awk 'BEGIN{ORS="%0A"} {print}')
+            echo "::error title=launch (${{ matrix.arch }})::$msg"
+          fi
+          exit $status
+
+      - name: Summary
+        shell: bash
+        run: |
+          out=KikuCaption/publish/macos
+          {
+            echo "### KikuCaption ${{ steps.version.outputs.version }} macOS ${{ matrix.arch }}"
+            echo '```'
+            ls -l "$out"
+            echo
+            (cd "$out/KikuCaption.app" && find Contents -type f -exec ls -l {} \; | awk '{print $5, $9}')
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          files=$(cd "$out" && ls -l *.dmg *.zip | awk '{print $9 " " $5}' | tr '\n' ';')
+          tree=$(cd "$out/KikuCaption.app" && find Contents -type f -exec ls -l {} \; | awk '{print $5, $9}' | tr '\n' ';')
+          echo "::notice title=package ${{ matrix.arch }}::$files"
+          echo "::notice title=bundle ${{ matrix.arch }}::$tree"
+          echo "::notice title=self-check ${{ matrix.arch }}::$(grep -E 'sherpa-onnx .* from|^\[' package.log | tr '\n' ';')"
+
+      # Notarization (needs an Apple Developer account; not set up yet). With these repository
+      # secrets, import the certificate before "Package" and sign with it, then notarize here:
+      #   APPLE_CERTIFICATE (base64 .p12 "Developer ID Application"), APPLE_CERTIFICATE_PASSWORD,
+      #   KEYCHAIN_PASSWORD, APPLE_SIGNING_IDENTITY ("Developer ID Application: Name (TEAMID)"),
+      #   APPLE_ID, APPLE_PASSWORD (app-specific password), APPLE_TEAM_ID.
+      # - name: Import signing certificate          # (place before "Package")
+      #   env:
+      #     APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+      #     APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      #     KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+      #   run: |
+      #     kc=$RUNNER_TEMP/signing.keychain-db
+      #     echo "$APPLE_CERTIFICATE" | base64 --decode > $RUNNER_TEMP/cert.p12
+      #     security create-keychain -p "$KEYCHAIN_PASSWORD" $kc
+      #     security set-keychain-settings -lut 21600 $kc
+      #     security unlock-keychain -p "$KEYCHAIN_PASSWORD" $kc
+      #     security import $RUNNER_TEMP/cert.p12 -P "$APPLE_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k $kc
+      #     security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" $kc
+      #     security list-keychains -d user -s $kc $(security list-keychains -d user | tr -d '"')
+      #     rm $RUNNER_TEMP/cert.p12
+      #   (and give "Package" env KIKU_SIGN_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }})
+      # - name: Notarize and staple
+      #   env:
+      #     APPLE_ID: ${{ secrets.APPLE_ID }}
+      #     APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+      #     APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      #   run: |
+      #     dmg=KikuCaption/publish/macos/KikuCaption-${{ steps.version.outputs.version }}-macos-${{ matrix.arch }}.dmg
+      #     xcrun notarytool submit "$dmg" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait
+      #     xcrun stapler staple "$dmg"
+      #     spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
+
+      - name: Upload dmg
+        uses: actions/upload-artifact@v4
+        with:
+          name: KikuCaption-${{ steps.version.outputs.version }}-macos-${{ matrix.arch }}.dmg
+          path: KikuCaption/publish/macos/KikuCaption-${{ steps.version.outputs.version }}-macos-${{ matrix.arch }}.dmg
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Upload app zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: KikuCaption-${{ steps.version.outputs.version }}-macos-${{ matrix.arch }}.app.zip
+          path: KikuCaption/publish/macos/KikuCaption-${{ steps.version.outputs.version }}-macos-${{ matrix.arch }}.app.zip
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: package-logs-${{ matrix.arch }}
+          path: |
+            package.log
+            launch.log
+          retention-days: 14
