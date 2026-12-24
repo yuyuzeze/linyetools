@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- 1024 canvas, ~10% transparent margin (artwork 100..924) -->
+  <rect x="100" y="100" width="824" height="824" rx="186" ry="186" fill="#163A4C"/>
+
+  <!-- Two concentric sound-wave arcs with a visible gap -->
+  <g transform="translate(16 0)" fill="none" stroke="#4FD1C5" stroke-width="28" stroke-linecap="round">
+    <path d="M222 468 A 44 44 0 0 0 222 556"/>
+    <path d="M222 426 A 86 86 0 0 0 222 598"/>
+  </g>
+
+  <g transform="translate(-26 0)">
+  <!-- Caption bubble with a wider, readable tail -->
+  <path fill="#F4F0E6" d="
+    M 384 232
+    H 816
+    C 868 232 904 268 904 320
+    V 624
+    C 904 676 868 712 816 712
+    H 572
+    L 500 808
+    L 468 712
+    H 384
+    C 332 712 296 676 296 624
+    V 320
+    C 296 268 332 232 384 232
+    Z
+  "/>
+
+  <!-- Three caption bars -->
+  <rect x="360" y="320" width="480" height="80" rx="40" fill="#1C746E"/>
+  <rect x="360" y="432" width="376" height="80" rx="40" fill="#1C746E"/>
+  <rect x="360" y="544" width="256" height="80" rx="40" fill="#1C746E"/>
+  </g>
+</svg>
