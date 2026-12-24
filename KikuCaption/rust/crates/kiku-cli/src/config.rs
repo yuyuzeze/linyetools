@@ -275,6 +275,10 @@ pub(crate) fn resolve_layout(
 fn default_runtime_dir(exe_dir: Option<&Path>, is_dir: &impl Fn(&Path) -> bool) -> PathBuf {
     let fallback = SherpaRuntime::default_dir(Path::new("."));
     let Some(dir) = exe_dir else { return fallback };
+    // Run from inside a macOS `.app`: the runtime the app ships.
+    if let Some(bundled) = SherpaRuntime::bundled_dir(dir) {
+        return bundled;
+    }
     let primary = SherpaRuntime::default_dir(dir);
     if is_dir(&primary) || !is_dir(&fallback) {
         primary

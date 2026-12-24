@@ -4,7 +4,7 @@ use kiku_ai::translation::QueueTiming;
 use kiku_ai::{ApiSegmentTranscriber, ApiSettings, ChatClient, GlossaryProvider, KeySource, RealtimeAsr, SharedSettings, TranslationQueue};
 use kiku_config::api::{resolve_feature, Feature, LegacyDefaults, ResolvedFeature};
 use kiku_components::{
-    model_directory, probe_sherpa_runtime, sherpa_runtime_dir, ModelCatalog, ModelDownloadCoordinator,
+    model_directory, probe_sherpa_runtime, ModelCatalog, ModelDownloadCoordinator,
     ModelDownloadOptions, ModelLease, ModelUsageRegistry, ReqwestTransport, SecureDownloader, SILERO_VAD, SPEAKER_CAMPPLUS,
 };
 use kiku_config::{user_data_dir, AppConfig, DictionaryStore, SecretStore, UserSettings, UserSettingsStore};
@@ -31,7 +31,8 @@ use tauri::{AppHandle, Emitter};
 /// Set once in `setup`, after the state is managed; background services emit through it.
 pub type AppSlot = Arc<OnceLock<AppHandle>>;
 
-/// sherpa-onnx loaded on first use from `<app>/tools/sherpa-onnx` and then shared.
+/// sherpa-onnx loaded on first use from `<app>/tools/sherpa-onnx` (inside a macOS `.app`:
+/// `Contents/Frameworks`) and then shared.
 struct SherpaSlot {
     dir: PathBuf,
     loaded: Mutex<Option<Arc<SherpaRuntime>>>,
@@ -186,7 +187,7 @@ impl AppState {
         let dictionaries = Arc::new(DictionaryStore::open(&data, Default::default()).map_err(|e| e.to_string())?);
 
         let model_dir = model_directory(base, config.speech.model_directory.as_deref());
-        let sherpa = Arc::new(SherpaSlot::new(sherpa_runtime_dir(base)));
+        let sherpa = Arc::new(SherpaSlot::new(SherpaRuntime::app_dir(base)));
         let loader = local_loader(sherpa.clone(), model_dir.clone());
         let prewarmer = Arc::new(SpeechRecognizerPrewarmer::new(loader.clone()));
         let partial_interval = Duration::from_millis(config.speech.partial_interval_ms.clamp(200, 5_000) as u64);

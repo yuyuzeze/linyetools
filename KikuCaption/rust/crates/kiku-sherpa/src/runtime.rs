@@ -37,6 +37,27 @@ impl SherpaRuntime {
         base.join("tools").join("sherpa-onnx")
     }
 
+    /// The runtime for an app whose data folder is `base`: the copy shipped inside the running
+    /// macOS `.app` ([`Self::bundled_dir`]) when there is one, otherwise [`Self::default_dir`].
+    pub fn app_dir(base: &Path) -> PathBuf {
+        std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().and_then(Self::bundled_dir))
+            .unwrap_or_else(|| Self::default_dir(base))
+    }
+
+    /// `Contents/Frameworks` of the `.app` whose `Contents/MacOS` is `exe_dir`, when the C API
+    /// library is there. A packaged macOS app ships the runtime in its (signed, read-only) bundle;
+    /// its writable data folder is elsewhere, so `default_dir` does not apply. `None` everywhere
+    /// else, Windows included.
+    pub fn bundled_dir(exe_dir: &Path) -> Option<PathBuf> {
+        if !exe_dir.ends_with("Contents/MacOS") {
+            return None;
+        }
+        let dir = exe_dir.parent()?.join("Frameworks");
+        dir.join(LIBRARY_FILE_NAME).is_file().then_some(dir)
+    }
+
     /// Loads [`LIBRARY_FILE_NAME`] from `lib_dir` (with its onnxruntime from the same directory)
     /// and refuses any version other than [`SHERPA_ONNX_VERSION`].
     pub fn load(lib_dir: &Path) -> Result<Arc<SherpaRuntime>, SherpaError> {
@@ -218,6 +239,21 @@ fn preload_onnxruntime(_lib_dir: &Path) -> Result<Option<Library>, libloading::E
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bundled_dir_is_contents_frameworks_with_the_library() {
+        let app = tempfile::tempdir().unwrap();
+        let macos = app.path().join("KikuCaption.app").join("Contents").join("MacOS");
+        let frameworks = macos.parent().unwrap().join("Frameworks");
+        std::fs::create_dir_all(&macos).unwrap();
+        std::fs::create_dir_all(&frameworks).unwrap();
+        assert_eq!(SherpaRuntime::bundled_dir(&macos), None);
+        std::fs::write(frameworks.join(LIBRARY_FILE_NAME), b"lib").unwrap();
+        assert_eq!(SherpaRuntime::bundled_dir(&macos), Some(frameworks.clone()));
+        // A portable folder (Windows, dev builds) is never a bundle, even with a Frameworks next to it.
+        assert_eq!(SherpaRuntime::bundled_dir(macos.parent().unwrap()), None);
+        assert_eq!(SherpaRuntime::bundled_dir(app.path()), None);
+    }
 
     #[test]
     fn default_dir_is_under_tools() {

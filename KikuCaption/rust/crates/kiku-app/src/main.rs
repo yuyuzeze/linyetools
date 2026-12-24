@@ -47,7 +47,43 @@ fn app_base_dir() -> std::path::PathBuf {
     exe_dir
 }
 
+/// `--version`, and `--self-check`: loads the sherpa-onnx runtime the app would use (inside a
+/// `.app`, the one in `Contents/Frameworks`) and reports it, without opening a window. Packaging
+/// runs it on the signed bundle to prove the bundled libraries load under its signature.
+fn command_line_mode() -> Option<i32> {
+    let arg = std::env::args().nth(1)?;
+    let version = env!("CARGO_PKG_VERSION");
+    match arg.as_str() {
+        "--version" => {
+            println!("KikuCaption {version}");
+            Some(0)
+        }
+        "--self-check" => {
+            let dir = kiku_sherpa::SherpaRuntime::app_dir(&app_base_dir());
+            match kiku_sherpa::SherpaRuntime::load(&dir) {
+                Ok(rt) => {
+                    println!(
+                        "KikuCaption {version}: sherpa-onnx {} (onnxruntime {}) from {}",
+                        rt.version(),
+                        rt.onnxruntime_version(),
+                        dir.display()
+                    );
+                    Some(0)
+                }
+                Err(e) => {
+                    eprintln!("KikuCaption {version}: {e}");
+                    Some(1)
+                }
+            }
+        }
+        _ => None,
+    }
+}
+
 fn main() {
+    if let Some(code) = command_line_mode() {
+        std::process::exit(code);
+    }
     let base = app_base_dir();
     let retention = kiku_config::AppConfig::load(&base.join("appsettings.json"))
         .map(|c| c.storage.log_retention_days)
