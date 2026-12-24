@@ -57,7 +57,7 @@ Linux 仍是返回「不支持」的桩。
 逐个 crate `cargo check --all-targets` + `cargo test`，任一失败则 job 失败；每个失败的 crate 生成一条多行错误
 annotation（可在不登录的情况下通过 check-runs annotations API 读取）。随后真实下载 osx-arm64 的
 sherpa-onnx 运行库并加载、核对版本（不下载模型）。之后（crate job 没有失败时；arm64 runner 被 GitHub 取消
-不算失败）`package` job 生成 `.app` / `.dmg`（macos-latest 上 universal，macos-15-intel 上 x86_64），见下文「安装」。
+不算失败）`package` job 生成 `.app` / `.dmg`（macos-15-intel 上 universal，macos-latest 上 arm64），见下文「安装」。
 
 CI 上**不能**验证：真实音频设备、TCC 权限、钥匙串弹窗（CI 上钥匙串测试在不可用时自动跳过）。
 
@@ -111,9 +111,9 @@ CI（`.github/workflows/kikucaption-macos.yml` 的 `package` job）每次 push �
 
 | Artifact | 内容 |
 |---|---|
-| `KikuCaption-<版本>-macos-universal.dmg` | Apple silicon + Intel 通用版（macos-latest / arm64 上构建）。**一般下载这个** |
+| `KikuCaption-<版本>-macos-universal.dmg` | Apple silicon + Intel 通用版（在 macos-15-intel 上交叉编译 arm64，每次都有）。**一般下载这个** |
 | `KikuCaption-<版本>-macos-universal.app.zip` | 同一个 `.app` 的 zip（`ditto` 打包，保留签名） |
-| `KikuCaption-<版本>-macos-x86_64.dmg` / `.app.zip` | 仅 Intel（macos-15-intel 上构建；arm64 runner 不可用时的后备） |
+| `KikuCaption-<版本>-macos-arm64.dmg` / `.app.zip` | 仅 Apple silicon（macos-latest 上原生构建并在 Apple silicon 上跑过自检与启动测试；GitHub 分配不到 arm64 runner 时这一项会缺） |
 
 保留 14 天。GitHub 下载 artifact **必须登录**：打开仓库 → Actions → 「KikuCaption macOS」→ 对应的 run →
 页面底部 Artifacts。下载得到的是 zip，解压后才是 `.dmg`（或 `.app.zip`）。
@@ -144,7 +144,7 @@ KikuCaption.app/Contents/
   MacOS/KikuCaption               # 应用本体（universal：arm64 + x86_64）
   Frameworks/
     libsherpa-onnx-c-api.dylib    # 官方 sherpa-onnx v2.0.4 shared-no-tts 构建
-    libonnxruntime.<版本>.dylib    # sherpa-onnx 所链接的 onnxruntime
+    libonnxruntime.dylib          # sherpa-onnx 所链接的 onnxruntime（1.28.2）
   Resources/icon.icns
   Resources/sherpa-onnx-NOTICE.txt
   _CodeSignature/CodeResources
@@ -158,8 +158,8 @@ KikuCaption.app/Contents/
   `@rpath` / `@loader_path` / `@executable_path` / `/usr/lib` / `/System`。
 - 不含：识别模型、FFmpeg（macOS 上录制属于第二期）、`kiku-cli`（Windows 发布包也不带）。
 - `KikuCaption --version` 打印版本；`KikuCaption --self-check` 不开窗口，只加载应用会用的运行库并打印
-  sherpa-onnx / onnxruntime 版本与目录。CI 把签好名的应用复制到别处后运行它（universal 包分别以 arm64 与
-  经 Rosetta 的 x86_64 运行），再把真正的应用启动 15 秒确认没有崩溃。
+  sherpa-onnx / onnxruntime 版本与目录。CI 把签好名的应用复制到别处后运行它（universal 包在 Intel runner 上
+  只能执行 x86_64 切片；arm64 切片由 arm64 job 原生验证），再把真正的应用启动 15 秒确认没有崩溃。
 
 ### 签名
 

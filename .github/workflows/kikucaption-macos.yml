@@ -133,8 +133,10 @@ jobs:
 
   # KikuCaption.app / .dmg. Runs after the crate jobs unless one of them failed (an arm64 runner
   # GitHub could not acquire, i.e. a cancelled leg, does not block packaging).
-  # macos-latest (arm64) builds the universal app (arm64 + x86_64; the x86_64 slice is exercised
-  # through Rosetta when available); macos-15-intel builds an x86_64-only app as a fallback.
+  # macos-15-intel builds the universal app (arm64 + x86_64; Intel runners are reliably acquired, so
+  # an Apple silicon dmg exists on every run; its arm64 slice is signed and checked but cannot be
+  # executed there). macos-latest (arm64, when GitHub acquires one) builds an arm64-only app and runs
+  # the self-check and launch test natively on Apple silicon.
   package:
     needs: crates
     if: ${{ !cancelled() && needs.crates.result != 'failure' }}
@@ -142,12 +144,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
+          - os: macos-15-intel
             target: universal-apple-darwin
             arch: universal
-          - os: macos-15-intel
-            target: x86_64-apple-darwin
-            arch: x86_64
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            arch: arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
