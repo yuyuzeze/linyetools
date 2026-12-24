@@ -35,6 +35,9 @@ KikuCaption 是一款面向 Windows 11 的本地会议录制与实时字幕工�
 
 本地模型在开始识别时加载，加载后会多占用内存；退出会议后释放。没有单独的后台预热开关。
 
+macOS 14.4+（Apple silicon / Intel）版本正在移植中：实时字幕可用，屏幕录制尚不可用。CI 构建的
+`.dmg` 尚未经 Apple 公证，安装方法（首次打开、麦克风与系统录音权限）见 [`docs/macOS.md`](docs/macOS.md#安装未签名的-ci-构建第三期)。
+
 ## 安装发布版
 
 1. 将 `KikuCaption-<版本>-full-rust-x86_64-pc-windows-gnu.zip` 解压到桌面、文档等当前用户可写目录
@@ -185,6 +188,7 @@ scripts/cargo-ucrt.sh test --workspace
 ## 文档
 
 - [`docs/UserGuide.md`](docs/UserGuide.md)：详细用户操作说明
+- [`docs/macOS.md`](docs/macOS.md)：macOS 版移植进度、安装（未签名构建）、打包签名与真机验证清单
 - [`docs/Rust.md`](docs/Rust.md)：程序结构（Tauri 2 + Svelte）、构建、测试与发布
 - [`docs/Delivery.md`](docs/Delivery.md)：发布与交付说明
 - [`docs/Storage.md`](docs/Storage.md)、[`docs/Recording.md`](docs/Recording.md)、[`docs/Translation.md`](docs/Translation.md)、[`docs/Recovery.md`](docs/Recovery.md)、[`docs/FFmpeg.md`](docs/FFmpeg.md)、[`docs/Security.md`](docs/Security.md)：各模块说明
