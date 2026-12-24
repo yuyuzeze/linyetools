@@ -3,6 +3,7 @@
 # (libloading, no build-time linking) into tools/sherpa-onnx/.
 #   scripts/fetch-sherpa-onnx.sh            # platform of this machine (Windows x64 by default)
 #   scripts/fetch-sherpa-onnx.sh linux-x64  # or osx-arm64 / osx-x64
+#   SHERPA_ONNX_DEST=dir scripts/fetch-sherpa-onnx.sh osx-x64   # somewhere else
 #
 # The version must match kiku_sherpa::SHERPA_ONNX_VERSION: the C structs are declared by hand
 # for exactly this version, and the crate refuses any other library at load time.
@@ -14,7 +15,7 @@ set -euo pipefail
 
 version="2.0.4"
 repo="$(cd "$(dirname "$0")/.." && pwd)"
-dest="$repo/tools/sherpa-onnx"
+dest="${SHERPA_ONNX_DEST:-$repo/tools/sherpa-onnx}"   # override: scripts/package-macos.sh (universal build)
 
 platform="${1:-}"
 if [[ -z "$platform" ]]; then
