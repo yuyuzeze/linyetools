@@ -171,8 +171,8 @@ impl Writer {
         }
     }
 
-    /// Appends 16 kHz mono PCM starting at `at`. Waits up to 200 ms for the encoder; `Ok(false)`
-    /// when it stayed busy (that piece is dropped), `Err` when the writer failed.
+    /// Appends 16 kHz mono PCM starting at `at` without waiting: `Ok(false)` when the encoder is
+    /// not ready for more (the caller keeps the piece and retries), `Err` when the writer failed.
     pub(crate) fn append_pcm(&self, pcm: &[i16], at: CMTime) -> Result<bool, String> {
         let Some((input, format)) = &self.audio else {
             return Ok(true);
@@ -221,22 +221,16 @@ impl Writer {
                 Some(s) if status == 0 => CFRetained::from_raw(s),
                 _ => return Err(format!("CMAudioSampleBufferCreateWithPacketDescriptions {status}")),
             };
-            for _ in 0..40 {
-                if input.isReadyForMoreMediaData() {
-                    return if input.appendSampleBuffer(&sample) {
-                        Ok(true)
-                    } else {
-                        Err(self.failed().unwrap_or_else(|| "appendSampleBuffer 失败".into()))
-                    };
-                }
-                if self.failed().is_some() {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(5));
+            if !input.isReadyForMoreMediaData() {
+                return match self.failed() {
+                    Some(why) => Err(why),
+                    None => Ok(false),
+                };
             }
-            match self.failed() {
-                Some(why) => Err(why),
-                None => Ok(false),
+            if input.appendSampleBuffer(&sample) {
+                Ok(true)
+            } else {
+                Err(self.failed().unwrap_or_else(|| "appendSampleBuffer 失败".into()))
             }
         }
     }

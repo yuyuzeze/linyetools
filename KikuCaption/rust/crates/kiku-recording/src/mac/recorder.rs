@@ -27,6 +27,7 @@ use objc2_screen_capture_kit::{
     SCStreamOutput, SCStreamOutputType,
 };
 use std::ptr::NonNull;
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
@@ -92,8 +93,8 @@ impl Shared {
         };
         if s.epoch.is_none() {
             writer.start_session(cm_time(pts));
-            // Align the monotonic audio clock with the frame's host time (delivery lag ≤ 1 s).
-            let lag = ticks(host_now()).map(|now| now.since(pts)).unwrap_or_default().min(Duration::from_secs(1));
+            // Align the monotonic audio clock with the frame's host time (delivery lag ≤ 3 s).
+            let lag = ticks(host_now()).map(|now| now.since(pts)).unwrap_or_default().min(Duration::from_secs(3));
             let instant = Instant::now().checked_sub(lag).unwrap_or_else(Instant::now);
             if let Some(t) = &self.timeline {
                 t.reset(); // drop the warm-up backlog, as on Windows at FFmpeg launch
@@ -184,7 +185,7 @@ pub struct ScreenRecorder {
     _queue: Option<DispatchRetained<DispatchQueue>>,
     timeline: Option<Arc<AudioTimeline>>,
     pump: Option<Pump>,
-    audio_thread: Option<JoinHandle<u64>>,
+    audio_thread: Option<JoinHandle<PendingAudio>>,
     stop_flag: Arc<AtomicBool>,
     audio_faulted: Arc<AtomicBool>,
     epoch: Option<Epoch>,
@@ -366,7 +367,7 @@ impl ScreenRecorder {
         let end = ticks(host_now());
         self.stop_flag.store(true, Ordering::SeqCst);
         stop_pump(self.pump.take());
-        let audio_written = self.audio_thread.take().and_then(|t| t.join().ok());
+        let audio_pending = self.audio_thread.take().and_then(|t| t.join().ok());
         self.stop_stream();
 
         let mut finish_error = None;
@@ -380,12 +381,24 @@ impl ScreenRecorder {
             _ => None,
         };
         if let Some(writer) = writer {
-            if let (Some(epoch), Some(end), Some(written)) = (epoch, end, audio_written) {
+            if let (Some(epoch), Some(end), Some(mut pending)) = (epoch, end, audio_pending) {
                 if let Some(t) = self.timeline.as_ref().filter(|_| !self.audio_faulted.load(Ordering::SeqCst)) {
-                    let tail = t.flush(end.since(epoch.pts));
-                    if let Err(why) = writer.append_pcm(&tail, cm_time(epoch.pts.plus_samples(written, SAMPLE_RATE as u32))) {
-                        tracing::warn!(error = %why, "could not write the final audio tail");
+                    pending.push(t.flush(end.since(epoch.pts)), epoch.pts);
+                    // The stream has stopped, so only audio is left: give the encoder up to 2 s.
+                    let deadline = Instant::now() + Duration::from_secs(2);
+                    loop {
+                        if let Err(why) = pending.drain(&writer) {
+                            tracing::warn!(error = %why, "could not write the final audio");
+                            break;
+                        }
+                        if pending.pieces.is_empty() || Instant::now() >= deadline {
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(10));
                     }
+                }
+                if !pending.pieces.is_empty() || pending.dropped > 0 {
+                    tracing::warn!(left = pending.pieces.len(), dropped = pending.dropped, "recording audio incomplete");
                 }
             }
             // Hold the last picture until the end (a static screen delivers no new frames).
@@ -538,37 +551,69 @@ fn resolve_filter(options: &RecordingOptions) -> Result<Retained<SCContentFilter
     }
 }
 
-/// Writes exactly the PCM due per the monotonic clock, timestamped from the sample count.
-/// Returns how many samples were written (the tail continues from there).
-fn audio_loop(shared: Arc<Shared>, timeline: Arc<AudioTimeline>, epoch: Epoch, stop: Arc<AtomicBool>, faulted: Arc<AtomicBool>) -> u64 {
-    let mut written = 0u64;
+/// Audio produced but not yet accepted by the encoder, oldest first, with its timestamps.
+#[derive(Default)]
+struct PendingAudio {
+    pieces: VecDeque<(Vec<i16>, Ticks)>,
+    /// Samples produced so far (the next piece starts at epoch + written / 16 kHz).
+    written: u64,
+    dropped: u64,
+}
+
+impl PendingAudio {
+    fn push(&mut self, pcm: Vec<i16>, epoch: Ticks) {
+        if pcm.is_empty() {
+            return;
+        }
+        let at = epoch.plus_samples(self.written, SAMPLE_RATE as u32);
+        self.written += pcm.len() as u64;
+        self.pieces.push_back((pcm, at));
+        // Bounded: past MAX_PENDING the oldest pieces go (the track then has a gap, never a shift).
+        while self.pieces.iter().map(|(p, _)| p.len() as u64).sum::<u64>() > MAX_PENDING_SAMPLES {
+            if let Some((p, _)) = self.pieces.pop_front() {
+                self.dropped += p.len() as u64;
+            }
+        }
+    }
+
+    /// Hands pieces to the writer in order until it is busy. `Err` when the writer failed.
+    fn drain(&mut self, writer: &Writer) -> Result<(), String> {
+        while let Some((pcm, at)) = self.pieces.front() {
+            if !writer.append_pcm(pcm, cm_time(*at))? {
+                break;
+            }
+            self.pieces.pop_front();
+        }
+        Ok(())
+    }
+}
+
+const MAX_PENDING_SAMPLES: u64 = SAMPLE_RATE * 5;
+
+/// Writes exactly the PCM due per the monotonic clock, timestamped from the sample count. Pieces
+/// the encoder is not ready for wait in order for the next round (never dropped while < 5 s).
+fn audio_loop(shared: Arc<Shared>, timeline: Arc<AudioTimeline>, epoch: Epoch, stop: Arc<AtomicBool>, faulted: Arc<AtomicBool>) -> PendingAudio {
+    let mut pending = PendingAudio::default();
     while !stop.load(Ordering::SeqCst) {
-        let pcm = timeline.produce_up_to(epoch.instant.elapsed());
-        if !pcm.is_empty() {
-            let at = cm_time(epoch.pts.plus_samples(written, SAMPLE_RATE as u32));
-            let result = {
-                let s = shared.lock();
-                match (&s.writer, s.closed) {
-                    (Some(w), false) => w.append_pcm(&pcm, at),
-                    _ => Ok(true),
-                }
-            };
-            written += pcm.len() as u64;
-            if result == Ok(false) {
-                tracing::debug!(samples = pcm.len(), "audio encoder busy; a piece of recording audio was dropped");
+        pending.push(timeline.produce_up_to(epoch.instant.elapsed()), epoch.pts);
+        let result = {
+            let s = shared.lock();
+            match (&s.writer, s.closed) {
+                (Some(w), false) => pending.drain(w),
+                _ => Ok(()),
             }
-            if let Err(why) = result {
-                tracing::warn!(error = %why, "recording audio could not be written; stopping recording audio");
-                faulted.store(true, Ordering::SeqCst);
-                return written;
-            }
+        };
+        if let Err(why) = result {
+            tracing::warn!(error = %why, "recording audio could not be written; stopping recording audio");
+            faulted.store(true, Ordering::SeqCst);
+            return pending;
         }
         if timeline.metrics(epoch.instant.elapsed()).clock_error_ms > MAX_CLOCK_ERROR_MS {
             tracing::warn!("audio timeline fell behind real time (>2 s); stopping recording audio");
             faulted.store(true, Ordering::SeqCst);
-            return written;
+            return pending;
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-    written
+    pending
 }

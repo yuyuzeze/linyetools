@@ -59,15 +59,21 @@ fn recording_is_complete_or_cleanly_refused() {
             assert!(recorder.is_running());
             let metrics = recorder.audio_metrics().expect("audio timeline");
             let result = recorder.stop();
-            println!("SCK recorded: {result:?} audio={metrics:?}");
-            assert!(result.is_complete, "{}", result.message);
+            let summary = format!(
+                "SCK recorded: complete={} video={:?} audio={:?} bytes={} | timeline at 2 s: written={} real={} silence={} dropped={} | {}",
+                result.is_complete, result.video_duration, result.audio_duration, result.file_size_bytes,
+                metrics.written_samples, metrics.real_samples_written, metrics.inserted_silence_samples,
+                metrics.dropped_late_samples, result.message
+            );
+            println!("{summary}");
+            assert!(result.is_complete, "{summary}");
             assert_eq!(result.encoder, "videotoolbox");
             let video = result.video_duration.expect("video track");
             let audio = result.audio_duration.expect("audio track");
             assert!(video >= Duration::from_millis(1500), "{video:?}");
             assert!(audio >= Duration::from_millis(1500), "{audio:?}");
             let gap = video.abs_diff(audio);
-            assert!(gap <= Duration::from_millis(250), "video {video:?} vs audio {audio:?}");
+            assert!(gap <= Duration::from_millis(250), "{summary}");
         }
     }
     let _ = feeder.join();
