@@ -125,7 +125,7 @@ jobs:
           cargo test -p kiku-recording --test mac_capture -- --nocapture --test-threads=1 > sck.log 2>&1
           status=$?
           cat sck.log
-          out=$(grep -E "^SCK |^test .*(ok|FAILED)$|panicked at|assertion" sck.log | head -12 | cut -c1-400 | sed -e 's/%/%25/g' | awk 'BEGIN{ORS="%0A"} {print}')
+          out=$(grep -E "^SCK |^test .* FAILED$" sck.log | head -6 | cut -c1-600 | sed -e 's/%/%25/g' | awk 'BEGIN{ORS="%0A"} {print}')
           if [ $status -eq 0 ]; then
             echo "::notice title=ScreenCaptureKit (${{ matrix.os }})::$out"
           else
