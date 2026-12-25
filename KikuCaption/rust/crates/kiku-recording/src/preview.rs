@@ -1,18 +1,22 @@
 //! Small PNG previews of each monitor and capturable window, so the start dialog can show the
-//! picture instead of only a name. Grabs go through GDI (`StretchBlt` / `PrintWindow`); nothing
-//! here is logged.
+//! picture instead of only a name. Windows grabs through GDI (`StretchBlt` / `PrintWindow`), macOS
+//! through ScreenCaptureKit (`SCScreenshotManager`); nothing here is logged.
 
 use base64::Engine;
 use serde::Serialize;
 
-/// `capture_target` prefix for one monitor (`display:\\.\DISPLAY1`).
+/// `capture_target` prefix for one monitor (`display:\\.\DISPLAY1` on Windows, the
+/// `CGDirectDisplayID` on macOS: `display:69733248`).
 pub const DISPLAY_PREFIX: &str = "display:";
 /// Id of the virtual desktop (every monitor together). Not stored: the dialog sends `null`.
 pub const DESKTOP_ID: &str = "desktop";
 
+#[cfg_attr(not(windows), allow(dead_code))]
 const THUMB_MAX_EDGE: i32 = 280;
+#[cfg_attr(not(windows), allow(dead_code))]
 const MAX_WINDOWS: usize = 64;
 /// Skip `PrintWindow` above this many pixels and copy the visible screen rect instead.
+#[cfg_attr(not(windows), allow(dead_code))]
 const MAX_PRINT_PIXELS: i64 = 3840 * 2160;
 
 /// One rectangle of the virtual screen, in the coordinates gdigrab uses for `-offset_*`.
@@ -108,7 +112,11 @@ pub fn capture_previews() -> Vec<CapturePreview> {
     {
         capture_previews_win()
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        crate::mac::content::capture_previews()
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         Vec::new()
     }
@@ -120,6 +128,7 @@ struct Monitor {
     y: i32,
     width: i32,
     height: i32,
+    #[cfg_attr(not(windows), allow(dead_code))]
     primary: bool,
 }
 
@@ -134,7 +143,14 @@ fn monitors() -> Vec<Monitor> {
     {
         monitors_win()
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        crate::mac::content::displays()
+            .into_iter()
+            .map(|d| Monitor { device: d.id.to_string(), x: d.x, y: d.y, width: d.width, height: d.height, primary: d.primary })
+            .collect()
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         Vec::new()
     }
@@ -147,11 +163,17 @@ fn virtual_rect() -> Option<(i32, i32, i32, i32)> {
     }
     #[cfg(not(windows))]
     {
-        None
+        // The bounding box of every monitor (macOS display coordinates, in points).
+        let all = monitors();
+        let x = all.iter().map(|m| m.x).min()?;
+        let y = all.iter().map(|m| m.y).min()?;
+        let right = all.iter().map(|m| m.x + m.width).max()?;
+        let bottom = all.iter().map(|m| m.y + m.height).max()?;
+        Some((x, y, right - x, bottom - y))
     }
 }
 
-fn png_data_url(width: u32, height: u32, rgba: &[u8]) -> Option<String> {
+pub(crate) fn png_data_url(width: u32, height: u32, rgba: &[u8]) -> Option<String> {
     if width == 0 || height == 0 || rgba.len() != (width as usize) * (height as usize) * 4 {
         return None;
     }
@@ -167,7 +189,7 @@ fn png_data_url(width: u32, height: u32, rgba: &[u8]) -> Option<String> {
     Some(format!("data:image/png;base64,{b64}"))
 }
 
-fn bgra_to_rgba(mut pixels: Vec<u8>) -> Vec<u8> {
+pub(crate) fn bgra_to_rgba(mut pixels: Vec<u8>) -> Vec<u8> {
     for px in pixels.chunks_exact_mut(4) {
         px.swap(0, 2);
         px[3] = 255;
@@ -175,6 +197,7 @@ fn bgra_to_rgba(mut pixels: Vec<u8>) -> Vec<u8> {
     pixels
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn mostly_blank(rgba: &[u8]) -> bool {
     let mut dark = 0u32;
     let mut n = 0u32;

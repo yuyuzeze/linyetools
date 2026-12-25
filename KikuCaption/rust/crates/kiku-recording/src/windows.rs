@@ -1,13 +1,16 @@
-//! Visible top-level windows that can be captured by title (gdigrab `title=`).
+//! Visible top-level windows that can be captured by title (gdigrab `title=` on Windows; on macOS
+//! the ScreenCaptureKit window labelled `"<title> - <app>"`, see [`crate::capture_plan::window_label`]).
 
 use serde::Serialize;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CaptureTarget {
+    /// `HWND` on Windows, `CGWindowID` on macOS.
     pub handle: isize,
     pub title: String,
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 const EXCLUDED: [&str; 4] = ["Program Manager", "Default IME", "MSCTFIME UI", "Windows Input Experience"];
 
 /// Visible titled windows, one per distinct title, sorted case-insensitively.
@@ -50,7 +53,13 @@ pub fn enumerate_windows() -> Vec<CaptureTarget> {
     found
 }
 
-#[cfg(not(windows))]
+/// Needs the Screen Recording permission; without it the list is empty (never prompts).
+#[cfg(target_os = "macos")]
+pub fn enumerate_windows() -> Vec<CaptureTarget> {
+    crate::mac::content::enumerate_windows()
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn enumerate_windows() -> Vec<CaptureTarget> {
     Vec::new()
 }

@@ -1,21 +1,9 @@
-//! Outside Windows: the same public API as `recorder`, but starting a recording fails with a
-//! clear error. macOS screen recording is planned on ScreenCaptureKit (phase 2 of the port).
+//! Neither Windows nor macOS: the same public API as `recorder`, but starting a recording fails
+//! with a clear error.
 
+use crate::source::{RecorderState, RecordingAudio};
 use crate::timeline::AudioTimelineMetrics;
 use crate::{RecordingError, RecordingOptions, RecordingResult};
-use kiku_audio::mixer::Chunk;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RecorderState {
-    Recording,
-    Stopped,
-}
-
-/// Where the recording's audio comes from (kept for API parity with Windows).
-pub enum RecordingAudio {
-    Mixed(tokio::sync::mpsc::Receiver<Chunk>),
-    OwnLoopback,
-}
 
 /// Never constructed on this platform: [`ScreenRecorder::start`] always fails.
 pub struct ScreenRecorder {
@@ -24,7 +12,7 @@ pub struct ScreenRecorder {
 
 impl ScreenRecorder {
     pub fn start(_options: RecordingOptions, _audio: RecordingAudio) -> Result<Self, RecordingError> {
-        Err(RecordingError::new("recording_unsupported", "此平台暂不支持屏幕录制（macOS 版计划使用 ScreenCaptureKit）。"))
+        Err(RecordingError::new("recording_unsupported", "此平台不支持屏幕录制（仅 Windows 和 macOS 支持）。"))
     }
 
     pub fn state(&self) -> RecorderState {
