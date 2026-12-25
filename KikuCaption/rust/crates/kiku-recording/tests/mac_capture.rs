@@ -64,7 +64,7 @@ fn recording_is_complete_or_cleanly_refused() {
                 result.is_complete, result.video_duration, result.audio_duration, result.file_size_bytes,
                 metrics.written_samples, metrics.real_samples_written, metrics.inserted_silence_samples,
                 metrics.dropped_late_samples, result.message
-            );
+            ) + &format!(" | boxes: {}", describe_tracks(&std::fs::read(&path).unwrap_or_default()));
             println!("{summary}");
             assert!(result.is_complete, "{summary}");
             assert_eq!(result.encoder, "videotoolbox");
@@ -77,4 +77,73 @@ fn recording_is_complete_or_cleanly_refused() {
         }
     }
     let _ = feeder.join();
+}
+
+/// Diagnostic: per track the handler, `mdhd` timescale/duration, the edit list and the first and
+/// last `stts` runs (count × delta), plus the `mvhd` duration.
+fn describe_tracks(file: &[u8]) -> String {
+    fn boxes(mut d: &[u8]) -> Vec<([u8; 4], &[u8])> {
+        let mut out = Vec::new();
+        while d.len() >= 8 {
+            let size = u32::from_be_bytes(d[0..4].try_into().unwrap()) as usize;
+            let kind: [u8; 4] = d[4..8].try_into().unwrap();
+            let (size, head) = match size {
+                0 => (d.len(), 8),
+                1 if d.len() >= 16 => (u64::from_be_bytes(d[8..16].try_into().unwrap()) as usize, 16),
+                n => (n, 8),
+            };
+            if size < head || size > d.len() {
+                break;
+            }
+            out.push((kind, &d[head..size]));
+            d = &d[size..];
+        }
+        out
+    }
+    fn child<'a>(d: &'a [u8], k: &[u8; 4]) -> Option<&'a [u8]> {
+        boxes(d).into_iter().find(|(kind, _)| kind == k).map(|(_, b)| b)
+    }
+    fn u32_at(b: &[u8], i: usize) -> u64 {
+        b.get(i..i + 4).map(|x| u32::from_be_bytes(x.try_into().unwrap()) as u64).unwrap_or(0)
+    }
+    fn u64_at(b: &[u8], i: usize) -> u64 {
+        b.get(i..i + 8).map(|x| u64::from_be_bytes(x.try_into().unwrap())).unwrap_or(0)
+    }
+    fn header(b: &[u8]) -> (u64, u64) {
+        if b.first() == Some(&1) { (u32_at(b, 20), u64_at(b, 24)) } else { (u32_at(b, 12), u32_at(b, 16)) }
+    }
+    let Some(moov) = child(file, b"moov") else {
+        return "no moov".into();
+    };
+    let mut out = String::new();
+    if let Some(mvhd) = child(moov, b"mvhd") {
+        out += &format!("mvhd {:?}", header(mvhd));
+    }
+    for (kind, trak) in boxes(moov) {
+        if &kind != b"trak" {
+            continue;
+        }
+        let Some(mdia) = child(trak, b"mdia") else { continue };
+        let handler = child(mdia, b"hdlr").and_then(|h| h.get(8..12)).map(|h| String::from_utf8_lossy(h).to_string()).unwrap_or_default();
+        let mdhd = child(mdia, b"mdhd").map(header).unwrap_or_default();
+        let mut elst = Vec::new();
+        if let Some(e) = child(trak, b"edts").and_then(|e| child(e, b"elst")) {
+            let v1 = e.first() == Some(&1);
+            let n = u32_at(e, 4) as usize;
+            for i in 0..n.min(4) {
+                elst.push(if v1 { (u64_at(e, 8 + i * 20), u64_at(e, 16 + i * 20) as i64) } else { (u32_at(e, 8 + i * 12), u32_at(e, 12 + i * 12) as u32 as i32 as i64) });
+            }
+        }
+        let mut stts = Vec::new();
+        if let Some(t) = child(mdia, b"minf").and_then(|m| child(m, b"stbl")).and_then(|s| child(s, b"stts")) {
+            let n = u32_at(t, 4) as usize;
+            for i in 0..n {
+                if i < 3 || i + 3 >= n {
+                    stts.push((u32_at(t, 8 + i * 8), u32_at(t, 12 + i * 8)));
+                }
+            }
+            out += &format!("; {handler} mdhd {mdhd:?} elst {elst:?} stts[{n}] {stts:?}");
+        }
+    }
+    out
 }

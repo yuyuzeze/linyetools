@@ -54,6 +54,9 @@ struct Session {
     last_frame: Option<(CFRetained<CMSampleBuffer>, Ticks)>,
     /// Set by `stop`: later callbacks append nothing.
     closed: bool,
+    /// The stop time, set first thing in `stop`: frames captured after it are not written
+    /// (the stream keeps delivering until `stopCapture` completes).
+    cutoff: Option<Ticks>,
 }
 
 // SAFETY: every access to the writer, its inputs and the retained frame goes through the
@@ -85,7 +88,7 @@ impl Shared {
             return;
         };
         let mut s = self.lock();
-        if s.closed {
+        if s.closed || s.cutoff.is_some_and(|end| pts.since(end) > Duration::ZERO || pts == end) {
             return;
         }
         let Some(writer) = s.writer.as_ref() else {
@@ -227,7 +230,7 @@ impl ScreenRecorder {
             timeline = Some(t);
         }
         let shared = Arc::new(Shared {
-            session: Mutex::new(Session { writer: Some(writer), epoch: None, last_frame: None, closed: false }),
+            session: Mutex::new(Session { writer: Some(writer), epoch: None, last_frame: None, closed: false, cutoff: None }),
             started: Condvar::new(),
             timeline: timeline.clone(),
             frames: AtomicU64::new(0),
@@ -365,6 +368,7 @@ impl ScreenRecorder {
             return r.clone();
         }
         let end = ticks(host_now());
+        self.shared.lock().cutoff = end;
         self.stop_flag.store(true, Ordering::SeqCst);
         stop_pump(self.pump.take());
         let audio_pending = self.audio_thread.take().and_then(|t| t.join().ok());
