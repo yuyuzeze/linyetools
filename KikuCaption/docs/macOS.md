@@ -1,10 +1,11 @@
 # macOS 版（移植进度与手工验证清单）
 
 macOS 移植分三期。本文件记录**第一期**（在 Mac 上跑通实时字幕）的实现方式、系统要求、权限、
-已知缺口、只能在真机上完成的手工验证清单，以及**第三期**（`.app` / `.dmg` 打包与签名）的安装说明。
-第二期（屏幕录制）尚未开始。
+已知缺口、只能在真机上完成的手工验证清单，**第二期**（用 ScreenCaptureKit 录屏，不需要 FFmpeg），
+以及**第三期**（`.app` / `.dmg` 打包与签名）的安装说明。
 
-原则：优先使用 macOS 自带的系统框架（Core Audio、AudioToolbox、Security、CommonCrypto、AppKit），
+原则：优先使用 macOS 自带的系统框架（Core Audio、AudioToolbox、Security、CommonCrypto、AppKit、
+ScreenCaptureKit、AVFoundation / VideoToolbox、CoreMedia），
 不引入 cpal / ffmpeg 一类的第三方封装。macOS 专用依赖只写在
 `[target.'cfg(target_os = "macos")'.dependencies]` 下（objc2 系列绑定 + libc），Windows 构建不受影响。
 Linux 仍是返回「不支持」的桩。
@@ -37,7 +38,59 @@ Linux 仍是返回「不支持」的桩。
 | 字幕浮窗（透明、置顶、无边框） | 直接支持 | 需要 Tauri 的 `macos-private-api` 特性 + `app.macOSPrivateApi: true`（tauri-build 在所有平台检查两者一致，所以写在公共配置里；对 Windows 无影响）。注意：使用私有 API 的应用不能上架 Mac App Store |
 | 图标 | `icons/icon.ico` | `icons/icon.icns`（应用包图标）；`icons/icon.png` 是窗口与菜单栏托盘的默认图标（Tauri 在 macOS 上取 `bundle.icon` 中第一个 PNG） |
 
-`kiku-recording` 在非 Windows 上提供同名 API 的桩：开始录制返回 `recording_unsupported`。
+录屏见下文「第二期」。`kiku-recording` 只在 Linux 上仍是桩：开始录制返回 `recording_unsupported`。
+
+## 第二期：屏幕录制（ScreenCaptureKit + AVAssetWriter，无 FFmpeg）
+
+macOS 上录屏完全使用系统框架，**不需要、也不查找 FFmpeg**：环境页的 FFmpeg 一行换成「屏幕录制权限」，
+会前预检的 FFmpeg 一项换成「屏幕录制权限」，编码器固定为 `videotoolbox`（不做 FFmpeg 能力探测）。
+所有 Objective-C / CoreMedia 的 `unsafe` 调用都集中在 `crates/kiku-recording/src/mac/`；
+与平台无关的部分（目标解析、输出尺寸、码率、音频时间戳）在 `capture_plan.rs`，在所有平台上做单元测试。
+
+| 位置 | Windows | macOS |
+|---|---|---|
+| 录制（`ScreenRecorder`） | FFmpeg gdigrab + 命名管道传 PCM | `SCStream`（一个显示器或一个窗口）→ `AVAssetWriterInput`（H.264，`AVVideoCodecTypeH264`，由 VideoToolbox 硬件编码）+ AAC 音轨（16 kHz 单声道），写 MP4 |
+| 显示器目标 | `display:\\.\DISPLAY1`；不选为整个虚拟桌面 | `display:<CGDirectDisplayID>`；不选为主显示器。一个 `SCStream` 只能录一个显示器，所以开始对话框里**没有**「整个桌面」卡片 |
+| 窗口目标 | 窗口标题 | `"<窗口标题> - <应用名>"`（与 Windows 标题栏的写法相同；无标题的窗口不列出），只列 layer 0、在屏幕上、不小于 40 pt 的窗口 |
+| 窗口列表 / 缩略图 | `EnumWindows` + GDI | `SCShareableContent`（排除桌面窗口，只取屏幕上的窗口）+ `SCScreenshotManager captureSampleBuffer…`（BGRA，最长边 280 px）|
+| 显示器几何 | `EnumDisplayMonitors` | `CGGetActiveDisplayList` / `CGDisplayBounds`（不需要权限） |
+| 音频 | `AudioTimeline` → 管道 → FFmpeg | 同一个 `AudioTimeline` → `CMSampleBuffer`（s16 PCM）→ AAC |
+
+设计要点：
+
+- **AVAssetWriter，而不是 SCRecordingOutput。** `SCRecordingOutput`（macOS 15+）只能写入 `SCStream`
+  自己捕获的系统声音 / 麦克风，无法写入会议的混音（`RecordingAudio::Mixed`，与实时字幕同一路混音），
+  而且最低系统要求是 14.4。用 AVAssetWriter 可以把 Windows 的「单调时钟音频时间线」原样搬过来。
+- **音视频同一时钟。** 录制起点（epoch）= 第一帧画面的呈现时间（host time 时钟，`CMClockGetHostTimeClock`）。
+  音频与 Windows 完全相同：采集先预热，epoch 时清空预热积压；之后每 20 ms 按单调时钟取出「应写的样本数」
+  （有真实 PCM 用真实的，没有就补数字静音，抖动缓冲 1 s），时间戳 = epoch + 已写样本数 / 16000
+  （在纳秒时间刻度上是精确整数），所以音轨不会漂移，也不会因为没有声音而变短。停止时把音频补齐到停止时刻。
+- **静止画面。** ScreenCaptureKit 只在画面变化时送帧；停止时把最后一帧以新时间戳再写一次，并
+  `endSessionAtSourceTime` 到停止时刻，视频轨与音轨等长。
+- **`OwnLoopback`**（只录屏不识别时）：与 Windows 一样用应用自己的系统声音采集（第一期的 Core Audio
+  process tap），不使用 `SCStreamConfiguration.capturesAudio`，两种模式的音轨格式一致。
+- **字幕浮窗不排除。** Windows 的 gdigrab 会录下屏幕上的一切（包括字幕浮窗和本应用窗口），macOS 保持一致：
+  显示器用 `initWithDisplay:excludingWindows:` 且排除列表为空。
+- **输出尺寸**：源像素（点 × `pointPixelScale`）等比缩小到 3840×2160 以内并取偶数；帧率取设置值（1–60）；
+  平均码率约 0.1 bit/像素/帧（1–24 Mbit/s），关键帧间隔 2 s。
+- **停止**：停止音频 → 补齐音频尾部 → `stopCapture` → 补最后一帧 → `markAsFinished` / `finishWriting`
+  （最多等 30 s）→ 用 `mp4::inspect` 检查文件。只有写入器正常完成**且** MP4 可播放（有视频轨等）时
+  `is_complete = true`；否则保留文件并标记「可能不完整」，消息里写明原因。启动失败时删除半成品。
+- 错误码（`RecordingError.code`，消息为中文）：`screen_recording_denied`（未获权限）、`target_missing`
+  （窗口已关闭 / 显示器已断开）、`capture_no_frames`（5 s 内没有画面，例如窗口被最小化）、
+  `capture_start_failed`、`capture_content_failed`、`capture_timeout`、`writer_failed`、`audio_start_failed`。
+
+### 屏幕录制权限
+
+- 录屏需要「系统设置 → 隐私与安全性 → **屏幕与系统录音**」（macOS 14 叫「屏幕录制」）中允许 KikuCaption。
+  这与第一期的「仅系统录音」是同一页上的**不同**开关：只授权了系统录音时字幕可用，但不能录屏。
+- 屏幕录制没有 Info.plist 用途说明键，也不需要额外的 entitlement（Hardened Runtime 下同样可用）。
+- 何时请求：开始会议的预检（`CGPreflightScreenCaptureAccess` 为假时调用一次 `CGRequestScreenCaptureAccess`，
+  系统只在第一次弹窗），以及打开开始对话框加载预览时。未授权时：预检给出警告「未获得屏幕录制权限（可仅字幕，不录屏）」，
+  本次会议只做字幕；环境页该行显示警告并给出设置路径；开始对话框只列出显示器（没有缩略图、没有窗口）。
+- 授权后必须**退出并重新打开应用**才生效（macOS 的限制）。
+- ad-hoc 签名的构建每次重新安装后签名身份会变，macOS 会要求重新授权（在设置里先删掉旧的 KikuCaption 条目再加）。
+- 用命令行 `cargo test` 测试时，权限归属于终端程序（Terminal / iTerm）。
 
 ## 权限
 
@@ -59,7 +112,12 @@ annotation（可在不登录的情况下通过 check-runs annotations API 读取
 sherpa-onnx 运行库并加载、核对版本（不下载模型）。之后（crate job 没有失败时；arm64 runner 被 GitHub 取消
 不算失败）`package` job 生成 `.app` / `.dmg`（macos-15-intel 上 universal，macos-latest 上 arm64），见下文「安装」。
 
-CI 上**不能**验证：真实音频设备、TCC 权限、钥匙串弹窗（CI 上钥匙串测试在不可用时自动跳过）。
+`kiku-recording` 的 `tests/mac_capture.rs`（只在 macOS 上编译）：没有屏幕录制权限时（CI 的通常情况）
+断言每个入口都**干净地**失败（`screen_recording_denied`，不崩溃、不挂起、不留下文件）；
+若 runner 恰好有权限，则真实录 2 秒主显示器（带生成的 440 Hz 会议音频），断言 MP4 完整可播放、
+音视频时长相差不超过 250 ms。工作流的「ScreenCaptureKit smoke」一步把走了哪条路写进 notice annotation。
+
+CI 上**不能**验证：真实音频设备、TCC 权限弹窗、钥匙串弹窗（CI 上钥匙串测试在不可用时自动跳过）。
 
 ## 真机手工验证清单（第一期）
 
@@ -91,10 +149,34 @@ CI 上**不能**验证：真实音频设备、TCC 权限、钥匙串弹窗（CI 
 10. **磁盘空间**：开始会议时的剩余空间提示数值与「关于本机 → 存储」一致。
 11. **翻译播放**（如启用 TTS）：能在默认输出与指定输出设备上播放；拔出指定设备时报「音频输出设备中断」。
 
+## 真机手工验证清单（第二期：录屏）
+
+1. **测试**：给终端授予「屏幕与系统录音」后运行
+   `cargo test -p kiku-recording --test mac_capture -- --nocapture`：应打印 `SCK recorded: …`
+   （而不是 `SCK start refused`），并通过（完整、可播放、音视频时长差 ≤ 250 ms）。
+2. **权限流程**（打包后的应用，先在设置里删掉 KikuCaption 的屏幕录制条目）：
+   - [ ] 第一次开始会议时系统弹出屏幕录制授权；预检显示「未获得屏幕录制权限」警告，本次只做字幕，不崩溃。
+   - [ ] 「环境」页「屏幕录制权限」一行为警告，并给出设置路径；授权并重开应用后变为正常，且整页没有 FFmpeg 相关内容。
+3. **开始对话框**：
+   - [ ] 每个显示器一张卡片（主显示器在前、有缩略图），没有「整个桌面」；窗口卡片名为「标题 - 应用」并有缩略图。
+   - [ ] 多显示器：选择副屏录制，录到的是副屏；拔掉副屏后开始会议，预检提示捕获目标无效。
+4. **录制显示器**（系统音频 + 麦克风混音，开字幕）：录 2–3 分钟，期间播放视频、说话、切换应用。
+   - [ ] `meeting.mp4` 可在 QuickTime 播放；画面清晰（Retina 下为物理像素，超过 4K 时缩到 3840×2160 以内）、鼠标可见。
+   - [ ] 音画同步（拍手 / 视频口型），结尾不错位；时长与会议时长一致。
+   - [ ] 中间有一段完全静音时，音轨仍连续（静音），后面的声音不提前。
+   - [ ] 字幕浮窗出现在录像里（与 Windows 一致）。
+5. **静止画面**：录制期间 1 分钟不动鼠标、不变画面 → 视频长度仍与音轨等长，最后一帧保持到结尾。
+6. **录制窗口**：选择一个窗口（如浏览器），录制中移动 / 缩放 / 遮挡它 → 只录到该窗口，大小变化时按比例缩放。
+   - [ ] 录制中关闭该窗口：录制停止后文件仍可播放（截止到关闭时）。
+   - [ ] 选择已最小化的窗口：开始时报 `capture_no_frames` 的中文提示，而不是卡住。
+7. **只录屏不识别**（关闭语音识别）：音轨是系统声音（process tap），没有本应用播放的译音。
+8. **性能**：4K / 60 fps 录制时 CPU 占用（活动监视器）明显低于软件编码，`VTEncoderXPCService` 承担编码；字幕延迟不受影响。
+9. **停止**：点停止后几秒内完成，`meeting.mp4` 完整；在录制中直接退出应用，下次打开会议列表不崩溃（文件可能不完整，会被标记）。
+
 ## 已知缺口（留给第二、三期）
 
-- **屏幕录制与窗口缩略图**（第二期）：计划用 ScreenCaptureKit（`SCStream` / `SCRecordingOutput`）+
-  AVAssetWriter 替代 FFmpeg；当前开始录制会返回「此平台暂不支持屏幕录制」，录制相关预览为空。
+- 录屏（第二期）只录**一个**显示器或一个窗口；Windows 的「整个虚拟桌面（多屏拼接）」在 macOS 上没有对应项。
+- 录制中修改显示器分辨率 / 把窗口移到另一台显示器时，输出尺寸不随之改变（按比例缩放进原尺寸）。
 - **Azure Speech SDK**（kiku-voice 的 Azure 推送说话翻译）在 macOS 上尚未接入。
 - **VB-CABLE / 虚拟麦克风**：Windows 专用；macOS 上需要另行评估（如 Core Audio AudioServerPlugIn 驱动），第一期不做。
 - **公证**：没有 Apple Developer 账号，CI 产物只有 ad-hoc 签名（见下文「安装」与「公证会改变什么」）。
@@ -156,7 +238,7 @@ KikuCaption.app/Contents/
 - 安装名：两个 dylib 的 id 都改成 `@rpath/<文件名>`，C API 库只保留一条 rpath `@loader_path`，
   因此它只会从 `Contents/Frameworks` 加载 onnxruntime。CI 检查包内所有 Mach-O 的依赖与 rpath 只含
   `@rpath` / `@loader_path` / `@executable_path` / `/usr/lib` / `/System`。
-- 不含：识别模型、FFmpeg（macOS 上录制属于第二期）、`kiku-cli`（Windows 发布包也不带）。
+- 不含：识别模型、FFmpeg（macOS 上录屏用 ScreenCaptureKit，不需要它）、`kiku-cli`（Windows 发布包也不带）。
 - `KikuCaption --version` 打印版本；`KikuCaption --self-check` 不开窗口，只加载应用会用的运行库并打印
   sherpa-onnx / onnxruntime 版本与目录。CI 把签好名的应用复制到别处后运行它（universal 包在 Intel runner 上
   只能执行 x86_64 切片；arm64 切片由 arm64 job 原生验证），再把真正的应用启动 15 秒确认没有崩溃。
@@ -191,7 +273,7 @@ KikuCaption.app/Contents/
   （base64 的 .p12）、`APPLE_CERTIFICATE_PASSWORD`、`KEYCHAIN_PASSWORD`、`APPLE_SIGNING_IDENTITY`、
   `APPLE_ID`、`APPLE_PASSWORD`（App 专用密码）、`APPLE_TEAM_ID`。仓库里不保存任何密钥。
 - 用户下载后可直接双击打开，不再需要右键打开或 `xattr`；Gatekeeper（`spctl`）通过。
-- 签名身份固定，更新版本后麦克风/系统录音授权得以保留。
+- 签名身份固定，更新版本后麦克风 / 系统录音 / 屏幕录制授权得以保留。
 - 可去掉 `disable-library-validation`（dylib 与应用同一 Team ID）。
 - 字幕浮窗用了 `macOSPrivateApi`，所以只能走 Developer ID 分发，不能上架 Mac App Store。
 
@@ -202,3 +284,4 @@ KikuCaption.app/Contents/
 - [ ] Hardened Runtime 下麦克风、系统录音授权弹窗正常出现，授权后有字幕（清单第 5–7 项）。
 - [ ] Intel Mac 上 universal 包同样可用。
 - [ ] 窗口、托盘、字幕浮窗（透明、置顶）在打包后的应用中与 `cargo run` 一致。
+- [ ] 打包后的应用（Hardened Runtime、ad-hoc 签名）能获得屏幕录制权限并录屏（第二期清单第 2–4 项）。
