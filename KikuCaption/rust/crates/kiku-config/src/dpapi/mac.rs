@@ -417,7 +417,8 @@ mod tests {
             assert_eq!(&blob[..5], b"KIKU\x01");
             assert_eq!((blob.len() - HEADER_LEN - IV_LEN - TAG_LEN) % 16, 0);
             assert_eq!(open(&KEY, &blob, b"ctx").unwrap(), plain);
-            if !plain.is_empty() {
+            // Short plaintexts can occur in random bytes by chance (one byte: ~25 % per blob).
+            if plain.len() >= 8 {
                 assert!(!blob.windows(plain.len()).any(|w| w == plain), "no plaintext in the blob");
             }
         }
