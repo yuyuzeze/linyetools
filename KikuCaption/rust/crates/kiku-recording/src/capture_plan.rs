@@ -88,6 +88,22 @@ impl Ticks {
     }
 }
 
+/// The closing video sample: the last captured picture repeated so the video *media* (not only
+/// the edit list) ends exactly at `end`. Placed one frame interval before `end` (but after the
+/// last frame), with an explicit duration up to `end`. `None` when `end` is not after `last`.
+/// Returns (presentation time, duration) on `end`'s timescale.
+pub fn closing_frame(last: Ticks, end: Ticks, fps: u32) -> Option<(Ticks, Ticks)> {
+    let scale = end.timescale.max(1);
+    let last_value = if last.timescale == scale {
+        last.value
+    } else {
+        (last.value as i128 * scale as i128 / last.timescale.max(1) as i128) as i64
+    };
+    let interval = (scale as i64 / frame_rate(fps) as i64).max(1);
+    let at = (end.value - interval).max(last_value + 1);
+    (at < end.value).then(|| (Ticks { value: at, timescale: scale }, Ticks { value: end.value - at, timescale: scale }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -132,6 +148,22 @@ mod tests {
         assert_eq!(video_bitrate(1920, 1080, 15), 3_110_400);
         assert_eq!(video_bitrate(320, 240, 1), 1_000_000);
         assert_eq!(video_bitrate(3840, 2160, 60), 24_000_000);
+    }
+
+    #[test]
+    fn the_closing_frame_ends_the_video_at_the_stop_time() {
+        let ns = |v: i64| Ticks { value: v, timescale: 1_000_000_000 };
+        // Static screen: last frame 2 s before the end, 15 fps → one interval before the end.
+        let (at, dur) = closing_frame(ns(1_000_000_000), ns(3_000_000_000), 15).unwrap();
+        assert_eq!((at.value, dur.value), (2_933_333_334, 66_666_666));
+        assert_eq!(at.value + dur.value, 3_000_000_000);
+        // A frame just before the end: the copy still comes after it and ends at `end`.
+        let (at, dur) = closing_frame(ns(2_990_000_000), ns(3_000_000_000), 15).unwrap();
+        assert_eq!((at.value, dur.value), (2_990_000_001, 9_999_999));
+        assert_eq!(closing_frame(ns(3_000_000_000), ns(3_000_000_000), 15), None);
+        // Different timescales are converted.
+        let (at, _) = closing_frame(Ticks { value: 60, timescale: 600 }, ns(3_000_000_000), 1).unwrap();
+        assert_eq!(at.value, 2_000_000_000);
     }
 
     #[test]

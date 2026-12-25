@@ -401,13 +401,11 @@ impl ScreenRecorder {
                     tracing::warn!(left = pending.pieces.len(), dropped = pending.dropped, "recording audio incomplete");
                 }
             }
-            // Hold the last picture until the end (a static screen delivers no new frames).
+            // Hold the last picture until the end (a static screen delivers no new frames), with
+            // an explicit duration so the video media ends at the stop time, like the audio.
             if let (Some((frame, at)), Some(end)) = (last_frame.as_ref(), end) {
-                let interval = Duration::from_secs_f64(1.0 / capture_plan::frame_rate(self.options.frame_rate) as f64);
-                if end.since(*at) > interval * 2 {
-                    let hold = Ticks { value: end.value, timescale: end.timescale };
-                    let hold = Ticks { value: hold.value - (interval.as_secs_f64() * hold.timescale as f64) as i64, ..hold };
-                    if !writer.append_video_copy(frame, cm_time(hold)) {
+                if let Some((hold, duration)) = capture_plan::closing_frame(*at, end, self.options.frame_rate) {
+                    if !writer.append_video_copy(frame, cm_time(hold), cm_time(duration)) {
                         tracing::warn!("could not hold the last frame to the end");
                     }
                 }

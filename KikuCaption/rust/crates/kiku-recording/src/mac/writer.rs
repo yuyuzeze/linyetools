@@ -150,10 +150,10 @@ impl Writer {
         unsafe { self.video.isReadyForMoreMediaData() && self.video.appendSampleBuffer(frame) }
     }
 
-    /// Re-appends `frame` at `at` (the last picture held until the end of a static screen).
-    pub(crate) fn append_video_copy(&self, frame: &CMSampleBuffer, at: CMTime) -> bool {
+    /// Re-appends `frame` at `at` lasting `duration` (the last picture held until the end).
+    pub(crate) fn append_video_copy(&self, frame: &CMSampleBuffer, at: CMTime, duration: CMTime) -> bool {
         let timing = CMSampleTimingInfo {
-            duration: CMTime { value: 0, timescale: 0, flags: CMTimeFlags::empty(), epoch: 0 },
+            duration,
             presentationTimeStamp: at,
             decodeTimeStamp: CMTime { value: 0, timescale: 0, flags: CMTimeFlags::empty(), epoch: 0 },
         };

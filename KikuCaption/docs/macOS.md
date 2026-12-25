@@ -65,8 +65,9 @@ macOS 上录屏完全使用系统框架，**不需要、也不查找 FFmpeg**：
   音频与 Windows 完全相同：采集先预热，epoch 时清空预热积压；之后每 20 ms 按单调时钟取出「应写的样本数」
   （有真实 PCM 用真实的，没有就补数字静音，抖动缓冲 1 s），时间戳 = epoch + 已写样本数 / 16000
   （在纳秒时间刻度上是精确整数），所以音轨不会漂移，也不会因为没有声音而变短。停止时把音频补齐到停止时刻。
-- **静止画面。** ScreenCaptureKit 只在画面变化时送帧；停止时把最后一帧以新时间戳再写一次，并
-  `endSessionAtSourceTime` 到停止时刻，视频轨与音轨等长。
+- **静止画面。** ScreenCaptureKit 只在画面变化时送帧；停止时把最后一帧以新时间戳（停止前一个帧间隔）
+  再写一次，并给它**显式时长**直到停止时刻，再 `endSessionAtSourceTime`。否则 AVAssetWriter 会猜最后一帧的
+  时长，只有 edit list 被截断，视频轨的媒体时长（`mdhd`）会比音轨长（CI 上实测曾长 0.65 s）。
 - **`OwnLoopback`**（只录屏不识别时）：与 Windows 一样用应用自己的系统声音采集（第一期的 Core Audio
   process tap），不使用 `SCStreamConfiguration.capturesAudio`，两种模式的音轨格式一致。
 - **字幕浮窗不排除。** Windows 的 gdigrab 会录下屏幕上的一切（包括字幕浮窗和本应用窗口），macOS 保持一致：
