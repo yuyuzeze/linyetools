@@ -116,6 +116,23 @@ jobs:
           fi
           exit $status
 
+      # ScreenCaptureKit: without the Screen Recording permission (usual on hosted runners) the
+      # recorder must refuse cleanly; with it, a real 2 s recording must be complete. Say which.
+      - name: ScreenCaptureKit smoke
+        if: success() || failure()
+        shell: bash
+        run: |
+          cargo test -p kiku-recording --test mac_capture -- --nocapture --test-threads=1 > sck.log 2>&1
+          status=$?
+          cat sck.log
+          out=$(grep -E "^SCK |^test .*(ok|FAILED)$|panicked at|assertion" sck.log | head -12 | cut -c1-400 | sed -e 's/%/%25/g' | awk 'BEGIN{ORS="%0A"} {print}')
+          if [ $status -eq 0 ]; then
+            echo "::notice title=ScreenCaptureKit (${{ matrix.os }})::$out"
+          else
+            echo "::error title=ScreenCaptureKit (${{ matrix.os }})::$out"
+          fi
+          exit $status
+
       # Tests that need a usable login Keychain skip themselves when there is none; say which way
       # it went (passing tests' output is captured by cargo, so ask for it explicitly).
       - name: Keychain tests ran or skipped
