@@ -47,6 +47,8 @@ pub struct PreflightInputs {
     pub disk_ok: bool,
     pub free_disk_gb: f64,
     pub required_disk_gb: f64,
+    /// The recorder's backend is usable: FFmpeg found (Windows) or the Screen Recording
+    /// permission granted (macOS, ScreenCaptureKit; no FFmpeg there).
     pub ffmpeg_ok: bool,
     pub encoder_ok: bool,
     pub capture_target_ok: bool,
@@ -117,8 +119,18 @@ pub fn evaluate_preflight(inputs: &PreflightInputs) -> PreflightReport {
         ),
     ]);
     let recording_available = inputs.ffmpeg_ok && inputs.encoder_ok && inputs.capture_target_ok;
-    checks.push(warnable("FFmpeg", "FFmpeg", inputs.ffmpeg_ok, "未找到 FFmpeg（可仅字幕，不录屏）"));
-    checks.push(warnable("Encoder", "视频编码器探测", inputs.encoder_ok, "编码器不可用（可仅字幕）"));
+    if cfg!(target_os = "macos") {
+        checks.push(warnable(
+            "ScreenCapture",
+            "屏幕录制权限",
+            inputs.ffmpeg_ok,
+            "未获得屏幕录制权限（可仅字幕，不录屏）：请在 系统设置 → 隐私与安全性 → 屏幕与系统录音 中允许 KikuCaption 后重新打开应用",
+        ));
+        checks.push(warnable("Encoder", "视频编码器（VideoToolbox）", inputs.encoder_ok, "编码器不可用（可仅字幕）"));
+    } else {
+        checks.push(warnable("FFmpeg", "FFmpeg", inputs.ffmpeg_ok, "未找到 FFmpeg（可仅字幕，不录屏）"));
+        checks.push(warnable("Encoder", "视频编码器探测", inputs.encoder_ok, "编码器不可用（可仅字幕）"));
+    }
     checks.push(warnable("CaptureTarget", "捕获目标有效", inputs.capture_target_ok, "所选捕获目标无效（请重新选择）"));
 
     let mut translation_available = false;

@@ -512,9 +512,14 @@ async fn start_recorder(
     path: PathBuf,
     audio: RecordingAudio,
 ) -> Result<ScreenRecorder, String> {
-    let ffmpeg = kiku_recording::resolve(settings.ffmpeg_path.as_deref(), base)
-        .ffmpeg
-        .ok_or_else(|| "未找到 FFmpeg。".to_string())?;
+    // macOS records with ScreenCaptureKit + AVAssetWriter: no FFmpeg, no encoder probe.
+    let ffmpeg = if kiku_recording::USES_SYSTEM_RECORDER {
+        PathBuf::new()
+    } else {
+        kiku_recording::resolve(settings.ffmpeg_path.as_deref(), base)
+            .ffmpeg
+            .ok_or_else(|| "未找到 FFmpeg。".to_string())?
+    };
     let capture_type = if settings.capture_type.eq_ignore_ascii_case("window") {
         CaptureTargetType::Window
     } else {
@@ -527,9 +532,13 @@ async fn start_recorder(
             .map_err(str::to_string)?;
     }
     options.frame_rate = settings.frame_rate.max(1) as u32;
-    options.encoder = kiku_recording::probe::probe_capabilities(&ffmpeg)
-        .preferred_encoder()
-        .into();
+    options.encoder = if kiku_recording::USES_SYSTEM_RECORDER {
+        kiku_recording::capture_plan::MAC_ENCODER.into()
+    } else {
+        kiku_recording::probe::probe_capabilities(&ffmpeg)
+            .preferred_encoder()
+            .into()
+    };
     tokio::task::spawn_blocking(move || ScreenRecorder::start(options, audio))
         .await
         .map_err(|e| e.to_string())?
@@ -625,7 +634,12 @@ pub fn preflight(state: &AppState, settings: &kiku_config::UserSettings) -> Pref
         disk_ok: kiku_storage::has_at_least_gb(&root, state.minimum_free_gb),
         free_disk_gb: kiku_storage::free_gb(&root),
         required_disk_gb: state.minimum_free_gb,
-        ffmpeg_ok: ffmpeg.ffmpeg.as_ref().is_some_and(|p| p.is_file()),
+        // macOS: the Screen Recording permission (asking for it the first time) instead of FFmpeg.
+        ffmpeg_ok: if kiku_recording::USES_SYSTEM_RECORDER {
+            kiku_recording::request_screen_capture()
+        } else {
+            ffmpeg.ffmpeg.as_ref().is_some_and(|p| p.is_file())
+        },
         encoder_ok: true,
         capture_target_ok: target_ok,
         translation_enabled: settings.translation_enabled,

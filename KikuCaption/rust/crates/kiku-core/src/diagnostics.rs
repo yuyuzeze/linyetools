@@ -16,6 +16,8 @@ pub enum EnvironmentCheckStatus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DependencyKind {
     FFmpeg,
+    /// macOS: the Screen Recording permission ScreenCaptureKit needs (replaces FFmpeg there).
+    ScreenCapture,
     DiskSpace,
     /// The sherpa-onnx shared runtime in `<app>/tools/sherpa-onnx`.
     SherpaRuntime,
