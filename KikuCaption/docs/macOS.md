@@ -115,12 +115,14 @@ annotation（可在不登录的情况下通过 check-runs annotations API 读取
 sherpa-onnx 运行库并加载、核对版本（不下载模型）。之后（crate job 没有失败时；arm64 runner 被 GitHub 取消
 不算失败）`package` job 生成 `.app` / `.dmg`（macos-15-intel 上 universal，macos-latest 上 arm64），见下文「安装」。
 
-`kiku-recording` 的 `tests/mac_capture.rs`（只在 macOS 上编译）：没有屏幕录制权限时（CI 的通常情况）
+`kiku-recording` 的 `tests/mac_capture.rs`（只在 macOS 上编译）：没有屏幕录制权限时
 断言每个入口都**干净地**失败（`screen_recording_denied`，不崩溃、不挂起、不留下文件）；
-若 runner 恰好有权限，则真实录 2 秒主显示器（带生成的 440 Hz 会议音频），断言 MP4 完整可播放、
-音视频时长相差不超过 250 ms。工作流的「ScreenCaptureKit smoke」一步把走了哪条路写进 notice annotation。
+有权限时真实录 2 秒主显示器（带生成的 440 Hz 会议音频），断言 MP4 完整可播放、音视频时长相差不超过 250 ms。
+GitHub 托管的 macOS runner（arm64 与 Intel）实际上**已授予**屏幕录制权限，所以 CI 走的是真实录制分支。
+工作流的「ScreenCaptureKit smoke」一步把结果（含各轨道的 mvhd / mdhd / elst / stts 摘要）写进 notice annotation，
+例如：视频 `mdhd` 2.092 s、edit list 从 0 开始、`mvhd` 2.092 s，音频 edit 2.092 s（另有 AAC 前置的 2112 个样本）。
 
-CI 上**不能**验证：真实音频设备、TCC 权限弹窗、钥匙串弹窗（CI 上钥匙串测试在不可用时自动跳过）。
+CI 上**不能**验证：真实音频设备、TCC 权限弹窗（及拒绝后的流程）、带声音内容的真实会议、钥匙串弹窗（CI 上钥匙串测试在不可用时自动跳过）。
 
 ## 真机手工验证清单（第一期）
 
