@@ -94,6 +94,14 @@ impl Shared {
         let Some(writer) = s.writer.as_ref() else {
             return;
         };
+        // Only frames newer than everything written so far (and not before the epoch) go in:
+        // ScreenCaptureKit can hand over an older frame after a newer one, and a real-time
+        // AVAssetWriter input would place it before the session start, lengthening the media.
+        let newest = s.last_frame.as_ref().map(|(_, t)| *t).or(s.epoch.map(|e| e.pts));
+        if newest.is_some_and(|newest| pts.since(newest).is_zero()) {
+            self.dropped_frames.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
         if s.epoch.is_none() {
             writer.start_session(cm_time(pts));
             // Align the monotonic audio clock with the frame's host time (delivery lag ≤ 3 s).
