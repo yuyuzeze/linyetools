@@ -73,7 +73,9 @@ macOS 上录屏完全使用系统框架，**不需要、也不查找 FFmpeg**：
 - **字幕浮窗不排除。** Windows 的 gdigrab 会录下屏幕上的一切（包括字幕浮窗和本应用窗口），macOS 保持一致：
   显示器用 `initWithDisplay:excludingWindows:` 且排除列表为空。
 - **输出尺寸**：源像素（点 × `pointPixelScale`）等比缩小到 3840×2160 以内并取偶数；帧率取设置值（1–60）；
-  平均码率约 0.1 bit/像素/帧（1–24 Mbit/s），关键帧间隔 2 s。
+  平均码率约 0.1 bit/像素/帧（1–24 Mbit/s），关键帧间隔 2 s，**不用 B 帧**（`AVVideoAllowFrameReorderingKey = NO`：
+  屏幕流是变帧率的，允许重排时编码器的合成时间偏移约等于一个帧间隔，CI 上实测让视频轨的媒体时长与 edit list
+  多出 0.6–2 s）。只接收比已写入帧更新的帧，停止时刻之后的帧不写。
 - **停止**：停止音频 → 补齐音频尾部 → `stopCapture` → 补最后一帧 → `markAsFinished` / `finishWriting`
   （最多等 30 s）→ 用 `mp4::inspect` 检查文件。只有写入器正常完成**且** MP4 可播放（有视频轨等）时
   `is_complete = true`；否则保留文件并标记「可能不完整」，消息里写明原因。启动失败时删除半成品。

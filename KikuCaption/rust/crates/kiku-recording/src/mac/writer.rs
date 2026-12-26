@@ -10,7 +10,7 @@ use objc2::runtime::AnyObject;
 use objc2::{AnyThread, Message};
 use objc2_av_foundation::{
     AVAssetWriter, AVAssetWriterInput, AVAssetWriterStatus, AVFileTypeMPEG4, AVMediaTypeAudio, AVMediaTypeVideo,
-    AVVideoAverageBitRateKey, AVVideoCodecKey, AVVideoCodecTypeH264, AVVideoCompressionPropertiesKey,
+    AVVideoAllowFrameReorderingKey, AVVideoAverageBitRateKey, AVVideoCodecKey, AVVideoCodecTypeH264, AVVideoCompressionPropertiesKey,
     AVVideoExpectedSourceFrameRateKey, AVVideoHeightKey, AVVideoMaxKeyFrameIntervalKey, AVVideoWidthKey,
 };
 use objc2_avf_audio::{AVFormatIDKey, AVNumberOfChannelsKey, AVSampleRateKey};
@@ -88,6 +88,10 @@ impl Writer {
                 (key(AVVideoAverageBitRateKey, "AverageBitRate"), num_i64(capture_plan::video_bitrate(width, height, fps) as i64)),
                 (key(AVVideoMaxKeyFrameIntervalKey, "MaxKeyFrameInterval"), num_i64(fps as i64 * 2)),
                 (key(AVVideoExpectedSourceFrameRateKey, "ExpectedFrameRate"), num_i64(fps as i64)),
+                // No B-frames: with reordering the encoder shifts composition times, and on a
+                // variable-rate screen stream the shift (≈ one frame gap, often a second or more)
+                // lands in the track's media duration and its edit list.
+                (key(AVVideoAllowFrameReorderingKey, "AllowFrameReordering"), any(NSNumber::new_bool(false))),
             ]);
             let video_settings = dict(&[
                 (key(AVVideoCodecKey, "AVVideoCodecKey"), any(key(AVVideoCodecTypeH264, "avc1"))),
