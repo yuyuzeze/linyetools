@@ -126,7 +126,9 @@ jobs:
           cargo test -p kiku-recording --test mac_capture -- --nocapture --test-threads=1 > sck.log 2>&1
           status=$?
           cat sck.log
-          out=$(grep -E "^SCK |^test .* FAILED$|panicked at|^error" sck.log | head -6 | cut -c1-600 | sed -e 's/%/%25/g' | awk 'BEGIN{ORS="%0A"} {print}')
+          # ASCII only (BSD cut counts bytes and could split a UTF-8 character, which drops the annotation).
+          out=$(grep -E "^SCK |^test .* FAILED$|panicked at|^error" sck.log | head -6 | LC_ALL=C tr -cd '\11\12\40-\176' | cut -c1-700 | sed -e 's/%/%25/g' | awk 'BEGIN{ORS="%0A"} {print}')
+          { echo "### ScreenCaptureKit smoke (${{ matrix.os }})"; echo '```'; grep -E "^SCK |^test " sck.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           if [ $status -eq 0 ]; then
             echo "::notice title=ScreenCaptureKit (${{ matrix.os }})::$out"
           else
